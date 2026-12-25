@@ -169,7 +169,7 @@ impl Look {
 }
 
 /// The link (by `front::LinkGen`) and welcome this level was built for.
-#[derive(Resource, Default)]
+#[derive(Resource, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Built(Option<(u32, u32)>);
 
 impl Built {

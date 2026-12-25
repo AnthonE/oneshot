@@ -29,7 +29,9 @@ struct One {
 #[derive(Resource, Default)]
 pub struct Nodes {
     /// The welcome they were made for (none yet: 0).
-    built: u32,
+    /// The level they were made with (`Built`): two Siege matches running are
+    /// both on welcome 1.
+    built: crate::Built,
     ones: Vec<One>,
 }
 
@@ -73,9 +75,9 @@ pub fn draw(
     let Some(at) = core.map.siege.filter(|_| core.rules.siege) else {
         return;
     };
-    if nodes.built != s.welcomes {
+    if nodes.built != *level {
         // The level's parts go with the level (`level::build`).
-        nodes.built = s.welcomes;
+        nodes.built = *level;
         nodes.ones.clear();
         let dark = mats.add(StandardMaterial {
             base_color: Color::srgb(0.16, 0.17, 0.19),
@@ -206,7 +208,9 @@ const MINION_SNAP_M: f32 = 4.0;
 /// The minions' bodies, one a slot, made with the level.
 #[derive(Resource, Default)]
 pub struct Minions {
-    built: u32,
+    /// The level they were made with (`Built`): two Siege matches running are
+    /// both on welcome 1.
+    built: crate::Built,
     bodies: Vec<Entity>,
 }
 
@@ -225,8 +229,8 @@ pub fn draw_minions(
     if !s.ready || !s.core.rules.siege || !level.is(gen.as_deref(), s.welcomes) {
         return;
     }
-    if minions.built != s.welcomes {
-        minions.built = s.welcomes;
+    if minions.built != *level {
+        minions.built = *level;
         minions.bodies.clear();
         let body = meshes.add(Capsule3d::new(MINION_R, MINION_LEN));
         let visor = meshes.add(Cuboid::new(0.12, 0.1, 0.4));
