@@ -1211,12 +1211,19 @@ impl Sim {
                         // party's code) seats them only back with the party.
                         let party = party.filter(|p| p.fresh || with_party.is_some());
                         let pcode = party.map_or(0, |p| p.code);
-                        // Big Team's side with room for the whole party.
+                        // The side with the fewest people on it, bots aside,
+                        // that has room for the whole party: strangers are
+                        // spread over both, so two of them fight each other.
                         let side_for = |r: &Live, n: usize| -> Option<Option<u8>> {
                             if !r.room.world.rules.teams {
                                 return (free(r, None, pcode) >= n).then_some(None);
                             }
-                            [0u8, 1].into_iter().find(|&t| free(r, Some(t), pcode) >= n).map(Some)
+                            let room = |t: &u8| free(r, Some(*t), pcode);
+                            [0u8, 1]
+                                .into_iter()
+                                .filter(|t| room(t) >= n)
+                                .min_by_key(|t| std::cmp::Reverse(room(t)))
+                                .map(Some)
                         };
                         let need = party.map_or(1, |p| p.size as usize);
                         let private = party.is_some_and(|p| p.private);
