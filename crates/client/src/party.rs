@@ -90,6 +90,11 @@ pub struct PartyView {
     pub open_mic: bool,
     /// What the TALK bind is called (`binds::Action::Talk`).
     pub talk_key: &'static str,
+    /// Its line was asked for and didn't open: the network may block the
+    /// game, and nothing here is news of who is online.
+    pub unreachable: bool,
+    /// It talks in a match alone (a pad's).
+    pub talk_in_match: bool,
     /// PLAY puts the party alone in a room of its own, bots in the rest.
     pub alone: bool,
     /// That room's own map, score and clock (the leader's to pick).
@@ -421,6 +426,7 @@ fn pump(
         warn!("oneshot: the party's line didn't answer; asking again");
         lobby.knock = None;
         lobby.tries += 1;
+        view.unreachable = true;
         if lobby.retry_at.is_finite() {
             lobby.retry_at = now;
         }
@@ -460,10 +466,11 @@ fn pump(
                     if !lobby.hello_pass.is_empty() {
                         lobby.sent_pass = std::mem::take(&mut lobby.hello_pass);
                     }
-                    view.connected = true;
+                    (view.connected, view.unreachable) = (true, false);
                     view.touch();
                 }
                 Err(e) => {
+                    view.unreachable = true;
                     warn!("oneshot: the party's line didn't open: {e}");
                     lobby.retry_at = now + RETRY_S[lobby.tries.min(RETRY_S.len() - 1)];
                     lobby.tries += 1;
@@ -658,12 +665,15 @@ fn pump(
 fn voice_prefs(
     binds: Res<crate::binds::Binds>,
     settings: Res<crate::settings::Settings>,
+    touch: Res<crate::touch::Touch>,
     mut view: ResMut<PartyView>,
     mut told: Local<bool>,
 ) {
     let talk = crate::binds::Action::Talk;
-    if view.talk_key != binds.key(talk) {
-        view.talk_key = binds.key(talk);
+    // On a pad it is a match's button: here it moves the focus.
+    let key = (crate::touch::key(&binds, &touch, talk), touch.pad.on);
+    if (view.talk_key, view.talk_in_match) != key {
+        (view.talk_key, view.talk_in_match) = key;
         view.touch();
     }
     if *told && !binds.is_changed() && !settings.is_changed() {

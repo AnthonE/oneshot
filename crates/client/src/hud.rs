@@ -1380,8 +1380,17 @@ pub fn on_events(
                 headwear,
                 footwear,
                 team,
-                ..
+                bot,
             } => {
+                // Ours now, a bot having played on in it while we loaded
+                // (`room::Room::take_over`): what it did isn't ours.
+                if *slot == me && !*bot {
+                    (st.kills, st.deaths, st.assists) = (0, 0, 0);
+                    (st.killed, st.death) = (None, None);
+                    st.medals.clear();
+                    st.announce.clear();
+                    st.earned.clear();
+                }
                 // Someone else in a seat already told: their K/D starts at
                 // nothing, not the last one's (the server's medals and
                 // carnage start again too).
