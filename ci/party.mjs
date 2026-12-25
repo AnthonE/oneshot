@@ -113,7 +113,12 @@ try {
   const [na, nb] = [await until('the leader is in the match', () => playing(a)),
     await until('the member is in the match', () => playing(b))];
   checks.push(["the leader's PLAY started Free for all for both", !!na && !!nb]);
-  checks.push([`one match: each page names the other (${na.join(', ')})`, na.includes('bravo') && nb.includes('alpha')]);
+  // The leader is in first: the member's name comes a moment after.
+  const seen = await until('each page names the other', async () => {
+    const [x, y] = [await playing(a), await playing(b)];
+    return x?.includes('bravo') && y?.includes('alpha') ? x : null;
+  }, 60000).catch(() => null);
+  checks.push([`one match: each page names the other (${(seen ?? na).join(', ')})`, !!seen]);
   const still = await party(b);
   checks.push(['the party stays up through the match', still.connected && still.n === 2]);
 } catch (e) {
