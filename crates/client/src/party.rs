@@ -406,7 +406,6 @@ fn pump(
     player: Res<Player>,
     mut view: ResMut<PartyView>,
     mut asks: ResMut<PartyAsks>,
-    in_match: Res<InMatch>,
     settle: Res<crate::loading::Settle>,
     time: Res<Time<Real>>,
     (mut polled, mut mic_frames, mut keys): (Local<f32>, Local<Vec<proto::voice::VoiceFrame>>, Local<VoiceKeys>),
