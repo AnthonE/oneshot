@@ -2840,12 +2840,13 @@ fn page_cmds(
     mut door: NonSendMut<Door>,
     mut knocking: NonSendMut<Knocking>,
     in_match: Res<InMatch>,
-    time: Res<Time>,
+    (time, real): (Res<Time>, Res<Time<Real>>),
     (cover, gen, party): (Res<crate::loading::Cover>, Res<LinkGen>, Res<PartyView>),
-    // How many wait here, and since when the last has.
+    // How many wait here, and since when the last has: in real time, as the
+    // game's own stands still while a page is loading or out of sight.
     mut held: Local<(usize, f32)>,
 ) {
-    let now = time.elapsed_secs();
+    let now = real.elapsed_secs();
     // While the page first loads, a match one may walk into any time waits
     // for it: a friend still fetching the game would stand in the host's,
     // seen and shot, the whole while.
@@ -2861,20 +2862,20 @@ fn page_cmds(
         return;
     }
     let cmds: Vec<PageCmd> = PAGE.with(|p| std::mem::take(&mut *p.borrow_mut()));
-    // One that waited long goes only if the party is still in there; one
-    // just asked, its leader may only not be listed as playing yet.
+    // Those that waited long go only if the party is still in there; one
+    // just asked goes, its leader may only not be listed as playing yet.
     let (waited, since) = std::mem::take(&mut *held);
-    let stale = waited > 0 && now - since > HELD_STALE_S && party.going_on().is_none();
-    for c in cmds {
+    let stale = now - since > HELD_STALE_S && party.going_on().is_none();
+    for (i, c) in cmds.into_iter().enumerate() {
         match c {
-            PageCmd::Knock(ask) if !in_match.0 && !stale => {
+            PageCmd::Knock(ask) if !in_match.0 && !(stale && i < waited) => {
                 front.mode = ask.mode;
                 front.status.clear();
                 front.bad = false;
                 front.dirty = true;
                 // The knock it replaces is this one's, cancel guard and all;
                 // the party's start asked for has come.
-                front.knocked_at = now;
+                front.knocked_at = time.elapsed_secs();
                 front.started_at = None;
                 knocking.0 = Some(door.knock(ask));
             }

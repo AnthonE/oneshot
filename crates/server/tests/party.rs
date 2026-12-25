@@ -318,3 +318,37 @@ async fn a_friend_on_the_link_lands_beside_a_host_already_playing() {
     let (at, team, ..) = play(&h, &tb, mode, code).await;
     assert_eq!((at, team), (room, side), "and back again");
 }
+
+/// One more than their side holds (one a side here) takes the other side of
+/// the party's match, never a room of their own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_too_many_for_the_side_is_still_in_the_party_s_match() {
+    let h = server::run(server::Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        http: None,
+        big_team: sim::world::Rules {
+            seats: 2,
+            ..sim::world::Rules::big_team()
+        },
+        ..server::Config::default()
+    })
+    .await
+    .unwrap();
+    let mode = proto::MODE_BIG_TEAM;
+    let a = lobby(&h, "alpha", "", 0).await;
+    let ta = ticket(&a).await;
+    let code = party(&a, 1).await.code;
+    let b = lobby(&h, "bravo", "", code).await;
+    let tb = ticket(&b).await;
+    party(&a, 2).await;
+    a.send(&Msg::PartyAct {
+        act: pp::ACT_START,
+        arg: mode as u32 | pp::START_PRIVATE,
+    })
+    .await
+    .unwrap();
+    until(&b, |m| matches!(m, Msg::Go { .. }).then_some(())).await;
+    let (room, side, _ca, _ea) = play(&h, &ta, mode, code).await;
+    let (at, team, ..) = play(&h, &tb, mode, code).await;
+    assert_eq!((at, team), (room, 1 - side));
+}

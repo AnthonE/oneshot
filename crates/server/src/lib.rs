@@ -1215,7 +1215,10 @@ impl Sim {
                                 let s = (0..MAX_FIGHTERS)
                                     .find(|&s| r.links[s].is_some() && r.codes[s] == (p.code, seated))?;
                                 let team = r.room.world.rules.teams.then(|| r.room.world.fighters[s].team);
-                                (free(r, team, p.code) >= n).then_some((i, team))
+                                let seat = |t| (free(r, t, p.code) >= n).then_some((i, t));
+                                // That side full, one more takes the other:
+                                // the same match before another.
+                                seat(team).or_else(|| seat(None).filter(|_| n == 1))
                             })
                         };
                         let with_party = party.and_then(|p| match beside(p, true, 1) {

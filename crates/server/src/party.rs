@@ -29,6 +29,9 @@ use crate::auth::Who;
 
 /// Ids a party remembers as kicked; past it the oldest grudges go.
 const MAX_KICKED: usize = 256;
+/// Players whose place in a party ran out it remembers; past it, it starts
+/// afresh.
+const MAX_LAPSED: usize = 256;
 
 /// How long a member who went away keeps their place.
 pub const GRACE: Duration = Duration::from_secs(90);
@@ -65,6 +68,10 @@ struct PartyState {
     seats: Vec<Seat>,
     invited: BTreeSet<String>,
     kicked: BTreeSet<String>,
+    /// Whose place ran out ([`Parties::sweep`]). Back (a laptop woken, its
+    /// page asking for its party by itself), they are shown the party, not
+    /// sent into its match with nobody at the keys.
+    lapsed: BTreeSet<String>,
     /// What the leader last started, whether the party plays alone, (alone)
     /// its own settings, and when.
     started: Option<(u8, bool, pp::Custom, Instant)>,
@@ -363,12 +370,17 @@ impl Parties {
     pub fn sweep(&mut self, now: Instant) -> Outbox {
         let mut changed = Vec::new();
         for (&code, p) in self.parties.iter_mut() {
-            let before = p.seats.len();
-            p.seats
-                .retain(|s| s.away_since.is_none_or(|t| now.duration_since(t) < GRACE));
-            if p.seats.len() != before {
-                changed.push(code);
+            let gone = |s: &Seat| s.away_since.is_some_and(|t| now.duration_since(t) >= GRACE);
+            let ids: Vec<String> = p.seats.iter().filter(|s| gone(s)).map(|s| s.id.clone()).collect();
+            if ids.is_empty() {
+                continue;
             }
+            p.seats.retain(|s| !gone(s));
+            if p.lapsed.len() >= MAX_LAPSED {
+                p.lapsed.clear();
+            }
+            p.lapsed.extend(ids);
+            changed.push(code);
         }
         let mut out = Outbox::new();
         for code in changed {
@@ -457,7 +469,8 @@ impl Parties {
                 player: player_of(&who),
             });
         }
-        let on = p.going_on(&who.id);
+        let back = p.lapsed.remove(&who.id);
+        let on = p.going_on(&who.id).filter(|_| !back);
         if let Some(l) = self.sessions.get_mut(&session) {
             l.party = code;
         }
@@ -487,6 +500,7 @@ impl Parties {
                 seats: Vec::new(),
                 invited: BTreeSet::new(),
                 kicked: BTreeSet::new(),
+                lapsed: BTreeSet::new(),
                 started: None,
                 next_tag: 0,
             },
@@ -1037,8 +1051,17 @@ mod tests {
         );
         // A page back in its place (a reload) isn't thrown into the match.
         ps.disconnect(3, t);
-        let (out, _) = ps.connect(4, three, Name::new("three"), code, vec![], t);
+        let (out, _) = ps.connect(4, three.clone(), Name::new("three"), code, vec![], t);
         assert_eq!(go(&out, 4), None);
+        // Nor one whose place ran out meanwhile (a laptop asleep, its page
+        // back by itself): JOIN is theirs to press.
+        ps.disconnect(4, t);
+        let later = t + GRACE + Duration::from_secs(1);
+        ps.sweep(later);
+        let (out, _) = ps.connect(6, three.clone(), Name::new("three"), code, vec![], later);
+        assert_eq!(party_of(&out, 6).unwrap().n, 3);
+        assert_eq!(go(&out, 6), None);
+        assert_eq!(ps.seating(code, &three.id, proto::MODE_BIG_TEAM), Some(sit));
         // The party's own match, started alone: as private as it was.
         ps.set_playing(&host.id, PLAYING_NONE, 101);
         ps.act(1, pp::ACT_START, proto::MODE_FFA as u32 | pp::START_PRIVATE);
