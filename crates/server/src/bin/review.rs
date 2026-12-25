@@ -15,6 +15,8 @@
 //! when its tries ran out or a drain stopped waiting), and removes each one
 //! it takes. One refused for good (a 4xx) stays, with why.
 //!
+//! `visits` prints how far visitors got, a line a day (`server::visits`).
+//!
 //! ```text
 //! oneshot-review [--replays dir] list
 //! oneshot-review [--replays dir] show <match id>
@@ -24,12 +26,14 @@
 //!     [--elo-origin https://elopros.com] ban <wallet> --reason "…" [--match <id>]
 //! oneshot-review --elo-key … --elo-key-id … lift <wallet> [--reason "…"]
 //! oneshot-review --replays dir --elo-key … --elo-key-id … resend
+//! oneshot-review [--visits dir] visits [days]
 //! ```
 
 use std::path::{Path, PathBuf};
 
 fn main() {
     let mut replays = PathBuf::from("replays");
+    let mut visits = PathBuf::from("visits");
     let mut slug = "oneshot".to_string();
     let mut origin = "https://elopros.com".to_string();
     let (mut key, mut key_id, mut reason, mut match_id) = (None, None, None, None);
@@ -39,6 +43,7 @@ fn main() {
         let mut val = || args.next().unwrap_or_else(|| die(&format!("{a} needs a value")));
         match a.as_str() {
             "--replays" => replays = val().into(),
+            "--visits" => visits = val().into(),
             "--slug" => slug = val(),
             "--elo-origin" => origin = val(),
             "--elo-key" => key = Some(val()),
@@ -58,6 +63,15 @@ fn main() {
             println!("{id}: off the review list (its numbers stay in {id}.watch.json)");
         }
         ["profile", wallet] => profile(&replays, wallet),
+        ["visits", n @ ..] if n.len() < 2 => {
+            let n = n.first().map_or(Ok(14), |n| n.parse());
+            let n = n.unwrap_or_else(|_| die("visits [days]: a number of days"));
+            let days = server::visits::days(&visits);
+            if days.is_empty() {
+                die(&format!("no days in {}", visits.display()));
+            }
+            print!("{}", server::visits::table(&days, n));
+        }
         ["resend"] => {
             let elo = signer(&slug, &origin, key, key_id, "a report");
             resend(&replays.join(server::elo::UNREPORTED), &elo);
@@ -76,7 +90,7 @@ fn main() {
             }
         }
         _ => die(
-            "list | show <id> | done <id> | profile <wallet> | ban <wallet> --reason … | lift <wallet> | resend (see the source's header)",
+            "list | show <id> | done <id> | profile <wallet> | ban <wallet> --reason … | lift <wallet> | resend | visits [days] (see the source's header)",
         ),
     }
 }

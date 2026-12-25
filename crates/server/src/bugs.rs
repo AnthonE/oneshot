@@ -37,12 +37,34 @@ pub const DAY_MAX: u64 = 8 << 20;
 /// Days kept: the oldest go on the first report of a new day.
 pub const KEEP_DAYS: u64 = 30;
 
-/// Counts per window, for [`Intake::admit`].
+/// What each sender and everyone sent this window (`visits.rs`'s too).
 #[derive(Default)]
-struct Window {
+pub struct Window {
     since: Option<Instant>,
     all: u32,
     by: BTreeMap<IpAddr, u32>,
+}
+
+impl Window {
+    /// Whether `from` may send one more now, at `mine` a sender and `all`
+    /// in all per [`WINDOW`]; counts it if so. The window restarts whole
+    /// once it's over (one address can't hold it open).
+    pub fn admit(&mut self, from: IpAddr, now: Instant, mine: u32, all: u32) -> bool {
+        let from = sender(from);
+        if self.since.is_none_or(|t| now.duration_since(t) >= WINDOW) {
+            *self = Window {
+                since: Some(now),
+                ..Window::default()
+            };
+        }
+        let sent = self.by.get(&from).copied().unwrap_or(0);
+        if self.all >= all || sent >= mine {
+            return false;
+        }
+        self.all += 1;
+        self.by.insert(from, sent + 1);
+        true
+    }
 }
 
 pub struct Intake {
@@ -88,26 +110,9 @@ impl Intake {
         }
     }
 
-    /// Whether `from` may send one more now; counts it if so. The window
-    /// restarts whole once it's over (one address can't hold it open).
+    /// Whether `from` may send one more now ([`Window::admit`]).
     pub fn admit(&self, from: IpAddr, now: Instant) -> bool {
-        let from = sender(from);
-        let Ok(mut w) = self.window.lock() else {
-            return false;
-        };
-        if w.since.is_none_or(|t| now.duration_since(t) >= WINDOW) {
-            *w = Window {
-                since: Some(now),
-                ..Window::default()
-            };
-        }
-        let mine = w.by.get(&from).copied().unwrap_or(0);
-        if w.all >= ALL || mine >= PER_ADDR {
-            return false;
-        }
-        w.all += 1;
-        w.by.insert(from, mine + 1);
-        true
+        self.window.lock().is_ok_and(|mut w| w.admit(from, now, PER_ADDR, ALL))
     }
 
     /// Checks `body` and appends it to today's file (`unix_s` the time).
@@ -189,7 +194,7 @@ fn append(dir: &Path, name: &str, line: &str) -> Result<(), No> {
 }
 
 /// `YYYY-MM-DD` for day `day` since 1970-01-01.
-fn date(day: u64) -> String {
+pub fn date(day: u64) -> String {
     let (y, m, d) = civil(day as i64);
     format!("{y:04}-{m:02}-{d:02}")
 }

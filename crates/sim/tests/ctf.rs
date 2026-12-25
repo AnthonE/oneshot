@@ -438,7 +438,7 @@ fn bots_go_for_flags_on_every_map_with_flags() {
     }
 }
 
-/// Big Team is Capture the Flag on Dry Fork (`Rules::big_ctf`): its flags
+/// Big Team by flags on Dry Fork (`Rules::big_ctf`): its flags
 /// stand where a fighter can take one with USE and score with it at home.
 #[test]
 fn big_team_captures_on_dry_fork() {

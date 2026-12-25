@@ -106,6 +106,16 @@ impl Custom {
 /// In no match: in the menu.
 pub const PLAYING_NONE: u8 = 15;
 
+/// Whether a match of `mode` takes people as they come (a bot's seat is
+/// anyone's), so one of a party may walk into the match another is in: not
+/// ranked, a cup or the bot's duel.
+pub fn shared(mode: u8) -> bool {
+    matches!(
+        mode,
+        crate::MODE_FFA | crate::MODE_GUN_GAME | crate::MODE_BIG_TEAM | crate::MODE_CTF | crate::MODE_SIEGE
+    )
+}
+
 /// Where a friend is ([`crate::Msg::Friend::at`]).
 pub const AT_OFFLINE: u8 = 0;
 /// On Elo Pros, not here.

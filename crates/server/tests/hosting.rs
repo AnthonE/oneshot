@@ -473,6 +473,41 @@ async fn a_report_is_kept_and_a_flood_is_not() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A visit's notes are counted for the day, and a page asking a server that
+/// counts nothing is told nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_visits_steps_are_counted_where_they_are_kept() {
+    let dir = std::env::temp_dir().join(format!("oneshot-visits-e2e-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let h = server::run(server::Config {
+        http: Some("127.0.0.1:0".parse().unwrap()),
+        visits: Some(dir.clone()),
+        ..local()
+    })
+    .await
+    .unwrap();
+    let port = h.http.unwrap().port();
+    let note = |step: &str| format!(r#"{{"step":"{step}","s":3,"gfx":"webgpu","touch":false,"wt":true}}"#).into_bytes();
+    for step in ["open", "open", "title"] {
+        assert_eq!(post(port, "/visit", "", &note(step)).await, 204);
+    }
+    assert_eq!(post(port, "/visit", "", &note("elsewhere")).await, 400);
+    let big = vec![b'x'; server::visits::BODY_MAX + 1];
+    assert_eq!(post(port, "/visit", "", &big).await, 413);
+    let days = server::visits::days(&dir);
+    let day = days.values().next().unwrap();
+    assert_eq!((days.len(), day.0[0].n, day.0[2].n), (1, 2, 1));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let h = server::run(server::Config {
+        http: Some("127.0.0.1:0".parse().unwrap()),
+        ..local()
+    })
+    .await
+    .unwrap();
+    assert_eq!(post(h.http.unwrap().port(), "/visit", "", &note("open")).await, 204);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_a_place_for_them_reports_are_not_taken() {
     let h = server::run(server::Config {

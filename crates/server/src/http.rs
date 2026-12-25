@@ -86,8 +86,13 @@ async fn handle(
     if method == "OPTIONS" && cors.is_some() {
         return reply_cors(&mut sock, 204, "text/plain", b"", cors).await;
     }
-    if method == "POST" && path == "/bugs" {
-        let Some(intake) = &ctx.bugs else {
+    let take = match path {
+        "/bugs" => ctx.bugs.as_ref().map(|_| crate::bugs::BODY_MAX),
+        "/visit" => Some(crate::visits::BODY_MAX),
+        _ => None,
+    };
+    if method == "POST" && (path == "/bugs" || path == "/visit") {
+        let Some(max) = take else {
             return reply(&mut sock, 404, "text/plain", b"not taken here").await;
         };
         // Behind nginx every peer is loopback: then its X-Real-IP says who.
@@ -97,38 +102,19 @@ async fn handle(
         } else {
             peer
         };
-        let len: usize = match header("content-length").map(|v| v.parse()) {
-            Some(Ok(n)) if n <= crate::bugs::BODY_MAX => n,
-            Some(Ok(_)) => return reply_cors(&mut sock, 413, "text/plain", b"too big", cors).await,
-            _ => return reply_cors(&mut sock, 400, "text/plain", b"length", cors).await,
+        let len = header("content-length");
+        let body = match read_body(&mut sock, &req[..n], len.as_deref(), max).await {
+            Ok(b) => b,
+            Err((code, said)) => return reply_cors(&mut sock, code, "text/plain", said, cors).await,
         };
-        let Some(at) = req[..n].windows(4).position(|w| w == b"\r\n\r\n") else {
-            return reply_cors(&mut sock, 400, "text/plain", b"head", cors).await;
+        let (unix_s, now) = (crate::auth::now_unix(), std::time::Instant::now());
+        let kept = match (path, &ctx.bugs, &ctx.visits) {
+            ("/bugs", Some(b), _) => b.keep(from, &body, unix_s, now),
+            ("/visit", _, Some(v)) => v.note(from, &body, unix_s, now),
+            // Counted nowhere: the page needn't know.
+            _ => Ok(()),
         };
-        let mut body = req[at + 4..n].to_vec();
-        let read = async {
-            let mut more = [0u8; 4096];
-            while body.len() < len {
-                let k = sock.read(&mut more).await?;
-                if k == 0 {
-                    break;
-                }
-                body.extend_from_slice(&more[..k]);
-            }
-            Ok::<_, std::io::Error>(())
-        };
-        if tokio::time::timeout(std::time::Duration::from_secs(5), read)
-            .await
-            .is_err()
-            || body.len() < len
-        {
-            return reply_cors(&mut sock, 400, "text/plain", b"short", cors).await;
-        }
-        body.truncate(len);
-        let unix_s = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let (code, said): (u16, &[u8]) = match intake.keep(from, &body, unix_s, std::time::Instant::now()) {
+        let (code, said): (u16, &[u8]) = match kept {
             Ok(()) => (204, b""),
             Err(crate::bugs::No::Bad) => (400, b"not a report"),
             Err(crate::bugs::No::Busy) => (429, b"too many: later"),
@@ -216,6 +202,45 @@ async fn handle(
         Err(_) if path == "/origin.json" => reply(&mut sock, 200, "application/json", b"{}").await,
         Err(_) => reply(&mut sock, 404, "text/plain", b"not found").await,
     }
+}
+
+/// A posted body of the length its head (`len`) says, `max` at most: what
+/// came with the head in `got`, and the rest off the socket. Else the code
+/// and the word it is turned away with.
+async fn read_body(
+    sock: &mut TcpStream,
+    got: &[u8],
+    len: Option<&str>,
+    max: usize,
+) -> Result<Vec<u8>, (u16, &'static [u8])> {
+    let len: usize = match len.map(|v| v.parse()) {
+        Some(Ok(n)) if n <= max => n,
+        Some(Ok(_)) => return Err((413, b"too big")),
+        _ => return Err((400, b"length")),
+    };
+    let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return Err((400, b"head"));
+    };
+    let mut body = got[at + 4..].to_vec();
+    let read = async {
+        let mut more = [0u8; 4096];
+        while body.len() < len {
+            let k = sock.read(&mut more).await?;
+            if k == 0 {
+                break;
+            }
+            body.extend_from_slice(&more[..k]);
+        }
+        Ok::<_, std::io::Error>(())
+    };
+    let late = tokio::time::timeout(std::time::Duration::from_secs(5), read)
+        .await
+        .is_err();
+    if late || body.len() < len {
+        return Err((400, b"short"));
+    }
+    body.truncate(len);
+    Ok(body)
 }
 
 /// This slot's roster and every other slot's fresh file in the roster dir.
