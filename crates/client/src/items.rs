@@ -9,7 +9,7 @@
 use bevy::prelude::*;
 use client_net::core::NetCore;
 use sim::arms::{arm, NONE};
-use sim::consts::{DROP_REACH, ENTER_R, MAX_DROPS, PAD_REACH};
+use sim::consts::{DROP_REACH, ENTER_R, FLAG_REACH, FLAG_RISE, MAX_DROPS, PAD_REACH};
 use sim::fighter::Fighter;
 use sim::geom::V3;
 use sim::vehicle::DRIVER;
@@ -328,6 +328,30 @@ pub fn offer(core: &NetCore, vehicles: &[client_net::core::DrawnVehicle]) -> Opt
         .filter_map(|d| near(d.pos, DROP_REACH).map(|r| (r, d.arm, false)));
     let (_, id, pad) = pads.chain(drops).min_by(|a, b| a.0.total_cmp(&b.0))?;
     take(f, id, pad)
+}
+
+/// The enemy's flag at our feet, on the floor or at its base, for USE to
+/// take.
+pub fn flag_here(core: &NetCore) -> bool {
+    let (f, at) = core.own();
+    !f.flag
+        && f.alive
+        && f.riding().is_none()
+        && core
+            .latest()
+            .flags()
+            .get((core.team as usize & 1) ^ 1)
+            .is_some_and(|fl| {
+                let d = fl.pos - at;
+                fl.state != sim::world::FLAG_HELD && d.flat().len() < FLAG_REACH && d.y.abs() < FLAG_RISE
+            })
+}
+
+/// Whether USE would do anything for us here: out of a ride, the enemy's
+/// flag, or an [`offer`].
+pub fn usable(core: &NetCore, vehicles: &[client_net::core::DrawnVehicle]) -> bool {
+    let f = core.own().0;
+    f.alive && (f.riding().is_some() || flag_here(core) || offer(core, vehicles).is_some())
 }
 
 /// How taking `id` would land, in pickup's words. A gun of a kind carried,

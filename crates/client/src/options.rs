@@ -19,10 +19,12 @@
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
-use crate::binds::{normalize, Action, Bind, Binds, MOUSE, SPECS};
+use crate::binds::{normalize, Action, Bind, Binds, Spec, MOUSE, SPECS};
 use crate::look::quality::{self, Tier};
 use crate::look::rig;
 use crate::settings::{Disk, Knob, Settings};
+use crate::sticks::Held;
+use crate::touch::Touch;
 use crate::{ui, Screen};
 
 #[derive(Component)]
@@ -54,13 +56,15 @@ struct Back;
 struct ResetTab;
 
 /// The rail.
-pub const CATEGORIES: [&str; 5] = ["MOUSE AND VIEW", "SOUND", "GRAPHICS", "KEYS", "STREAM"];
+pub const CATEGORIES: [&str; 6] = ["MOUSE AND VIEW", "SOUND", "GRAPHICS", "KEYS", "CONTROLLER", "STREAM"];
 /// The rail's GRAPHICS.
 pub const GRAPHICS: usize = 2;
 /// The rail's KEYS (the title's CONTROLS opens on it).
 pub const KEYS: usize = 3;
+/// The rail's CONTROLLER: a pad's look, and where everything is on it.
+pub const CONTROLLER: usize = 4;
 /// The rail's STREAM: streamer mode, and what the game has for a stream.
-pub const STREAM: usize = 4;
+pub const STREAM: usize = 5;
 
 /// The screen's own state: the picked category, the cell waiting for a
 /// key, the line under the pane, and where the pane was scrolled to (kept
@@ -89,7 +93,11 @@ pub fn plugin(app: &mut App) {
         );
 }
 
-fn enter(mut st: ResMut<Page>) {
+fn enter(mut st: ResMut<Page>, touch: Res<Touch>) {
+    // CONTROLS, pressed on a pad: the pad's.
+    if st.cat == KEYS && touch.pad.on {
+        st.cat = CONTROLLER;
+    }
     st.capturing = None;
     st.note.clear();
     st.scroll = 0.0;
@@ -107,14 +115,15 @@ fn back(in_match: Option<&crate::front::InMatch>) -> Screen {
 fn build(
     mut commands: Commands,
     settings: Res<Settings>,
-    binds: Res<Binds>,
+    (binds, touch): (Res<Binds>, Res<Touch>),
     st: Res<Page>,
     disk: Option<Res<Disk>>,
     in_match: Option<Res<crate::front::InMatch>>,
     tier: Res<Tier>,
 ) {
     let to = back(in_match.as_deref());
-    spawn(&mut commands, &settings, &binds, &st, disk.as_deref(), to, &tier);
+    let keys = (&*binds, &touch.pad);
+    spawn(&mut commands, &settings, keys, &st, disk.as_deref(), to, &tier);
 }
 
 /// The frame every row shares: label left, control right.
@@ -134,7 +143,7 @@ fn frame() -> Node {
 fn spawn(
     commands: &mut Commands,
     settings: &Settings,
-    binds: &Binds,
+    (binds, pad): (&Binds, &Held),
     st: &Page,
     disk: Option<&Disk>,
     to: Screen,
@@ -243,13 +252,10 @@ fn spawn(
                         }
                     }
                     GRAPHICS => graphics(pane, settings, tier),
+                    CONTROLLER => controller(pane, settings, pad),
                     STREAM => stream(pane, settings),
                     _ => {
-                        // TALK is the page's voice's (`web/voice.js`).
-                        for s in SPECS
-                            .iter()
-                            .filter(|s| s.action != Action::Talk || cfg!(target_arch = "wasm32"))
-                        {
+                        for s in actions() {
                             key_row(pane, binds, st, s.action, s.name);
                         }
                         note(
@@ -332,6 +338,56 @@ fn fact(p: &mut ChildSpawnerCommands, name: &str, value: impl Into<String>) {
             },
             children![ui::label(value, 13.0, ui::DIM)],
         ));
+    });
+}
+
+/// Every action this build has: TALK is the page's voice's (`web/voice.js`).
+fn actions() -> impl Iterator<Item = &'static Spec> {
+    SPECS
+        .iter()
+        .filter(|s| s.action != Action::Talk || cfg!(target_arch = "wasm32"))
+}
+
+/// SETTINGS > CONTROLLER: how a pad looks, and where everything is on it.
+fn controller(pane: &mut ChildSpawnerCommands, s: &Settings, pad: &Held) {
+    number(pane, s, Knob::PadSpeed, "LOOK SPEED", "Halo's 1 to 10");
+    toggle(pane, s, Knob::PadInvert, "INVERT LOOK");
+    note(
+        pane,
+        "Plug a controller in and press a button: it plays until you touch the keys or the mouse. In casual matches the view turns a little slower while the reticle is red. In ranked it never does.",
+    );
+    pane.spawn(ui::group("BUTTONS, HALO 2'S"));
+    // Two abreast, so it is all in sight: a pad scrolls a pane only to a
+    // button in it, and these are none.
+    let grid = Node {
+        flex_wrap: FlexWrap::Wrap,
+        justify_content: JustifyContent::SpaceBetween,
+        row_gap: Val::Px(3.0),
+        flex_shrink: 0.0,
+        ..default()
+    };
+    pane.spawn(grid).with_children(|grid| {
+        let mut put = |what: &str, name: &str| {
+            let cell = Node {
+                width: Val::Percent(49.7),
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(5.0)),
+                ..frame()
+            };
+            grid.spawn((cell, BackgroundColor(ui::ROW_IDLE))).with_children(|c| {
+                c.spawn(ui::strong(what, 13.0, ui::DIM));
+                c.spawn(ui::strong(name, 13.0, ui::TEXT_COLOR));
+            });
+        };
+        put("MOVE", pad.name(Action::Forward));
+        put("LOOK", "RIGHT STICK");
+        for a in actions() {
+            let name = pad.name(a.action);
+            let walks = matches!(a.action, Action::Forward | Action::Back | Action::Left | Action::Right);
+            if !walks && !name.is_empty() {
+                put(&a.name.to_uppercase(), name);
+            }
+        }
+        put("MENU", "START");
     });
 }
 
@@ -701,6 +757,10 @@ fn click(
                     settings.voice = d.voice;
                 }
                 GRAPHICS => settings.reset_graphics(),
+                CONTROLLER => {
+                    settings.pad_speed = d.pad_speed;
+                    settings.pad_invert = d.pad_invert;
+                }
                 _ => *binds = Binds::default(),
             }
             st.note = format!("{} is back to its defaults", CATEGORIES[st.cat]);
@@ -782,7 +842,7 @@ fn rebuild(
     mut st: ResMut<Page>,
     roots: Query<Entity, With<OptionsRoot>>,
     settings: Res<Settings>,
-    binds: Res<Binds>,
+    (binds, touch): (Res<Binds>, Res<Touch>),
     disk: Option<Res<Disk>>,
     in_match: Option<Res<crate::front::InMatch>>,
     tier: Res<Tier>,
@@ -799,7 +859,7 @@ fn rebuild(
     spawn(
         &mut commands,
         &settings,
-        &binds,
+        (&binds, &touch.pad),
         &st,
         disk.as_deref(),
         back(in_match.as_deref()),

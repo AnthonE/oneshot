@@ -1,7 +1,7 @@
 //! A pad on the game's screens (the title, the Esc menu, the settings):
 //! the stick or the D-pad moves a focus between the buttons on screen, A
-//! presses the one focused, B and Start are Esc (in a match only Start, so
-//! B never opens the menu by accident). Every screen's clicks work as they
+//! presses the one focused, B and Start are Esc. In a match it plays
+//! (`sticks.rs`), and only Start is. Every screen's clicks work as they
 //! are: the focused button is Hovered, and a press is a Pressed for one
 //! frame, right after the UI's own focus pass (`UiSystems::Focus`).
 //!
@@ -28,7 +28,7 @@ const REPEAT_FIRST_S: f32 = 0.35;
 const REPEAT_S: f32 = 0.12;
 
 #[derive(Resource, Default)]
-struct Pad {
+pub(crate) struct Pad {
     /// The pad has the focus (the mouse hasn't moved since).
     on: bool,
     focus: Option<Entity>,
@@ -40,6 +40,14 @@ struct Pad {
     next_move: f32,
     /// Esc held down for B or Start.
     esc: bool,
+}
+
+impl Pad {
+    /// Where the focus is, physical px, while the pad has it (`expose`).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) fn focused(&self) -> Option<Vec2> {
+        (self.on && self.focus.is_some()).then_some(self.at)
+    }
 }
 
 /// The button the pad pressed this frame: a press with no mouse button
@@ -88,9 +96,16 @@ fn into_view(e: Entity, top: f32, bottom: f32, parents: &Query<&ChildOf>, panes:
 }
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Pad>()
-        .init_resource::<PadPressed>()
-        .add_systems(PreUpdate, nav.after(UiSystems::Focus));
+    app.init_resource::<Pad>().init_resource::<PadPressed>().add_systems(
+        PreUpdate,
+        (crate::sticks::plugged, nav.after(UiSystems::Focus)).run_if(ours),
+    );
+}
+
+/// The pad is this app's: not a film's, drawn beside the match the pad is
+/// playing (`film/`), where START would open the menu in the clip.
+pub fn ours(film: Option<Res<crate::film::Film>>) -> bool {
+    film.is_none()
 }
 
 /// The direction a stick or D-pad says, snapped to the nearer axis, in the
@@ -173,6 +188,11 @@ fn nav(
         pad.on = false;
     }
     let menu = *screen.get() != Screen::Playing;
+    // The Esc menu opens on RESUME, its first row, not on the one nearest
+    // where the title's PLAY was: that is LEAVE.
+    if screen.is_changed() && *screen.get() == Screen::Paused {
+        (pad.focus, pad.at) = (None, Vec2::ZERO);
+    }
     let (mut dir, mut press, mut back, mut back_held, mut any) = (Vec2::ZERO, false, false, false, false);
     for g in &pads {
         let d = pushed(g);

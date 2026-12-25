@@ -49,6 +49,7 @@ pub mod scores;
 pub mod settings;
 pub mod shot;
 pub mod sound;
+pub mod sticks;
 pub mod tags;
 pub mod tally;
 pub mod touch;
@@ -714,7 +715,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
         Update,
         (
             grab,
-            (touch::read, pump, see).chain(),
+            (touch::read, sticks::read.run_if(pad::ours), pump, see).chain(),
             happened,
             rebuild,
             look::textures::prepare,
@@ -975,18 +976,17 @@ fn pump(
     face_spawn(&mut look, link.0.session(), gen.map_or(0, |g| g.0));
     // The mouse is ours only while held: on the web, the page's lock is the
     // truth (a lock asked for and not yet granted, or let go behind our
-    // back, turns nothing and fires nothing). A finger needs no lock: the
-    // touch controls are live on the match's screen (`touch.rs`).
+    // back, turns nothing and fires nothing). A finger or a pad needs no
+    // lock: either is live on the match's screen (`touch.rs`, `sticks.rs`).
     let locked =
         cursor.single().is_ok_and(|c| c.grab_mode != CursorGrabMode::None) && pointer::pointer_locked().unwrap_or(true);
-    let grabbed = touch.live || locked;
+    let grabbed = touch.live || touch.pad.live || locked;
     // Watching a match: we look where the player we follow looks (their
     // snapshots' aim, as a film does), and a click or Space follows the
     // next one. Nothing we press is sent.
     if link.0.session().watch && link.0.live() {
-        let next =
-            (grabbed && (mouse.just_pressed(MouseButton::Left) || keys.just_pressed(KeyCode::Space))) || touch.tapped;
-        if next {
+        let key = mouse.just_pressed(MouseButton::Left) || keys.just_pressed(KeyCode::Space);
+        if (grabbed && key) || touch.tapped || touch.pad.next() {
             link.0.session_mut().follow_next();
         }
         let (f, _) = link.0.session().core.own();
@@ -1088,11 +1088,13 @@ fn pump(
         // reports a finger's moves as the mouse's too.
         let mouse = if locked { motion.delta } else { Vec2::ZERO };
         let turn = mouse * sens + touch.turn * finger;
+        // The pad's is a turn already, at its own speed (`sticks.rs`).
+        let pad = touch.pad.turn;
         // Kept to a turn: an f32 summed without end loses the low bits a
         // slow hand moves it by.
-        look.yaw = (look.yaw + turn.x).rem_euclid(core::f32::consts::TAU);
+        look.yaw = (look.yaw + turn.x + pad.x).rem_euclid(core::f32::consts::TAU);
         let max = PITCH_MAX as f32 / 65536.0 * core::f32::consts::TAU;
-        look.pitch = (look.pitch - turn.y * up).clamp(-max, max);
+        look.pitch = (look.pitch - turn.y * up + pad.y).clamp(-max, max);
     }
     if grabbed && binds.just_pressed(binds::Action::NetGraph, &c) {
         st.net = !st.net;
@@ -1126,9 +1128,11 @@ fn pump(
         axis(binds::Action::Right, binds::Action::Left),
         axis(binds::Action::Forward, binds::Action::Back),
     );
-    // The stick where no key moves us: a push part way is a walk.
-    if touch.live && (mx, mz) == (0, 0) {
-        (mx, mz) = ((touch.stick.x * 127.0) as i32, (touch.stick.y * 127.0) as i32);
+    // The stick where no key moves us, the finger's or the pad's (whichever
+    // isn't playing is nothing): a push part way is a walk.
+    if (mx, mz) == (0, 0) {
+        let stick = touch.stick + touch.pad.walk;
+        (mx, mz) = ((stick.x * 127.0) as i32, (stick.y * 127.0) as i32);
     }
     if auto.on {
         (buttons, mx, mz) = autopilot(&mut auto, &mut look, &link.0.session().core, link.0.now_ms());
@@ -2170,7 +2174,7 @@ fn expose(
     party: Option<Res<party::PartyView>>,
     ear: Res<sound::Ear>,
     real: Res<Time<Real>>,
-    (look, touch): (Res<Look>, Res<touch::Touch>),
+    (look, touch, pad): (Res<Look>, Res<touch::Touch>, Res<pad::Pad>),
     (mut frames, mut described, mut wrote): (Local<u32>, Local<Option<String>>, Local<f64>),
 ) {
     use wasm_bindgen::JsValue;
@@ -2225,9 +2229,12 @@ fn expose(
         js_sys::Array::of3(&p.x.into(), &p.y.into(), &p.z.into()).into(),
     );
     set(&o, "health", f.health.into());
-    // Where we look, radians, and whether a finger plays (`touch.rs`).
+    // Where we look, radians, whether a finger plays (`touch.rs`) or a pad
+    // (`sticks.rs`), and the rounds we have fired.
     set(&o, "yaw", look.yaw.into());
     set(&o, "touch", touch.on.into());
+    set(&o, "pad", touch.pad.on.into());
+    set(&o, "shots", f.shots.into());
     set(&o, "killcam", s.core.killcam(link.0.now_ms()).is_some().into());
     let name = match screen.get() {
         Screen::Title => "title",
@@ -2323,6 +2330,11 @@ fn expose(
         set(&ui, t.0, js_sys::Array::of4(&r[0], &r[1], &r[2], &r[3]).into());
     }
     set(&o, "ui", ui.into());
+    // The control a pad is on (`pad.rs`), its centre, as `ui`'s are.
+    if let Some(at) = pad.focused() {
+        let at = at / k;
+        set(&o, "focus", js_sys::Array::of2(&at.x.into(), &at.y.into()).into());
+    }
     let _ = js_sys::Reflect::set(&w, &JsValue::from_str("__oneshot"), &o);
 }
 

@@ -217,6 +217,12 @@ pub(crate) fn mode_name(id: u8) -> &'static str {
     mode(id).name
 }
 
+/// Whether a mode is rated, or one nobody told us of: the pad's help with
+/// the aim stays out of it (`sticks.rs`).
+pub(crate) fn rated(id: u8) -> bool {
+    MODES.iter().find(|m| m.id == id).is_none_or(|m| m.ranked)
+}
+
 /// What the panel beside the nav shows: what to play, the party, friends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Tab {
