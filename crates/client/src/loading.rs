@@ -193,8 +193,11 @@ pub struct Settle {
     /// back (a file's size is a guess till its answer comes).
     cold: bool,
     far: f32,
-    /// When a count last moved, and frames since.
+    /// When a count last moved, and frames since; and the most bytes there
+    /// have been, as a file that breaks part way and is asked for again
+    /// counts down and up, and is no nearer.
     moved: (f64, u32),
+    most: usize,
     held: u32,
     /// The pipeline count last frame, and frames it hasn't moved.
     stall: (u32, u32),
@@ -342,11 +345,15 @@ pub(crate) fn settle(
     s.far = s.far.max(p.fraction(s.cold));
     s.loaded_at = p.loaded().then(|| s.loaded_at.unwrap_or(now));
     s.built_at = p.built().then(|| s.built_at.unwrap_or(now));
-    s.moved = if p != s.now {
+    let bytes = p.files.bytes.0;
+    let mut was = s.now;
+    was.files.bytes.0 = bytes;
+    s.moved = if p != was || bytes > s.most {
         (now, 0)
     } else {
         (s.moved.0, s.moved.1 + 1)
     };
+    s.most = s.most.max(bytes);
     s.now = p;
     if p.built && clear.0 != SKY_CLEAR {
         clear.0 = SKY_CLEAR;

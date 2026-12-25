@@ -318,6 +318,10 @@ pub(crate) struct Front {
     /// online: it goes once that is in ([`held`]), so nobody stands behind a
     /// loading screen in a match being played.
     held: bool,
+    /// While something waits on the title for them: how much of what any
+    /// match draws was here at most, and since when no more has come
+    /// ([`stuck`]).
+    kit: (f32, f32),
     /// When a leader's PLAY last asked the party to start (s), till the
     /// server's Go comes.
     started_at: Option<f32>,
@@ -464,6 +468,7 @@ pub fn install(app: &mut App, door: Door, start: Start, open: Screen) {
             },
             knocked_at: 0.0,
             held: false,
+            kit: (0.0, 0.0),
             started_at: None,
             scroll: 0.0,
             armory: 0,
@@ -2975,7 +2980,12 @@ fn page_cmds(
         (p.len(), late)
     });
     let first = cover.up && gen.0 == 0;
-    if late && (first || (party.going_on().is_some() && !crate::stages::kit_in())) {
+    let game = time.elapsed_secs();
+    if !late && !front.held && front.kit.0 > 0.0 {
+        front.kit.0 = 0.0;
+    }
+    let waits = first || (party.going_on().is_some() && !crate::stages::kit_in() && !stuck(&mut front, game));
+    if late && waits {
         if held.0 != n {
             *held = (n, now);
         }
@@ -3022,6 +3032,16 @@ fn company(party: &PartyView) -> bool {
 }
 
 /// PLAY that waits for what any match draws ([`Front::held`]): how far that
+/// Whether nothing more of what any match draws has come for
+/// [`HELD_STUCK_S`]: a file that keeps breaking is no reason to wait longer.
+fn stuck(front: &mut Front, now: f32) -> bool {
+    let here = crate::stages::kit_share().max(f32::MIN_POSITIVE);
+    if here > front.kit.0 {
+        front.kit = (here, now);
+    }
+    now - front.kit.1 > HELD_STUCK_S
+}
+
 /// is, then the knock. `came`: how much was here, and since when no more has.
 fn held(
     mut front: ResMut<Front>,
@@ -3036,11 +3056,8 @@ fn held(
         *came = (0.0, now);
         return;
     }
-    let here = crate::stages::kit_share();
-    if here != came.0 {
-        *came = (here, now);
-    }
-    if crate::stages::kit_in() || !company(&party) || now - came.1 > HELD_STUCK_S {
+    let now = time.elapsed_secs();
+    if crate::stages::kit_in() || !company(&party) || stuck(&mut front, now) {
         play(
             Press::Waited,
             &mut front,

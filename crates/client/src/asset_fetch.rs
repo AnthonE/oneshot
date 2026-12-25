@@ -543,6 +543,7 @@ use wasm::fetch;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
+    use std::cell::Cell;
     use std::path::Path;
     use std::sync::Arc;
 
@@ -579,22 +580,41 @@ mod wasm {
         type BodyReader;
         #[wasm_bindgen(method)]
         fn read(this: &BodyReader) -> js_sys::Promise;
+        #[wasm_bindgen(method, catch)]
+        fn cancel(this: &BodyReader) -> Result<js_sys::Promise, JsValue>;
         type Part;
         #[wasm_bindgen(method, getter)]
         fn value(this: &Part) -> Option<js_sys::Uint8Array>;
     }
 
-    /// Nothing for this long is a line that died without a word.
-    const STALL_MS: i32 = 20_000;
+    /// Nothing of any file for this long is a line that died without a word.
+    const STALL_MS: f64 = 20_000.0;
 
-    /// `p`, or a failure once [`STALL_MS`] have gone by.
+    thread_local! {
+        /// When something of a file last came, by the page's clock.
+        static CAME: Cell<f64> = const { Cell::new(0.0) };
+    }
+
+    /// `p`, or a failure once nothing has come of any file for
+    /// [`STALL_MS`]: a slow line hands them their bytes in turn, and one
+    /// that waits for its own isn't lost.
     async fn within(p: js_sys::Promise) -> Result<JsValue, JsValue> {
-        let late = js_sys::Promise::new(&mut |_, no| {
-            if let Some(w) = web_sys::window() {
-                let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&no, STALL_MS);
+        let asked = js_sys::Date::now();
+        loop {
+            let bell = js_sys::Promise::new(&mut |ring, _| {
+                if let Some(w) = web_sys::window() {
+                    let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&ring, STALL_MS as i32);
+                }
+            });
+            let got = JsFuture::from(js_sys::Promise::race(&js_sys::Array::of2(&p, &bell))).await?;
+            if !got.is_undefined() {
+                CAME.set(js_sys::Date::now());
+                return Ok(got);
             }
-        });
-        JsFuture::from(js_sys::Promise::race(&js_sys::Array::of2(&p, &late))).await
+            if js_sys::Date::now() - CAME.get().max(asked) >= STALL_MS {
+                return Err(JsValue::from_str("nothing came"));
+            }
+        }
     }
 
     /// One try: the whole body, counted as it comes (a loading bar moves by
@@ -620,7 +640,18 @@ mod wasm {
         if let Some(body) = resp.body() {
             let body = body.reader();
             loop {
-                let part = within(body.read()).await.map_err(|e| lost("body", &e))?;
+                let part = match within(body.read()).await {
+                    Ok(part) => part,
+                    Err(e) => {
+                        // Not left running beside the next try.
+                        if let Ok(p) = body.cancel() {
+                            wasm_bindgen_futures::spawn_local(async move {
+                                let _ = JsFuture::from(p).await;
+                            });
+                        }
+                        return Err(lost("body", &e));
+                    }
+                };
                 // The last has none.
                 let Some(part) = part.unchecked_into::<Part>().value() else {
                     break;
