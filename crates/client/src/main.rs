@@ -1,4 +1,4 @@
-//! `oneshot [--server URL] [--name you] [--mode casual|duel|doubles|ffa|gungame|cup|bigteam|ctf|watch|0..6|8|9]
+//! `oneshot [--server URL] [--name you] [--mode casual|duel|doubles|ffa|gungame|cup|bigteam|ctf|watch|siege|teamslayer|0..6|8..11]
 //! [--autoplay [--scope|--drill]] [--lite] [--potato] [--quality potato|low|medium|high|ultra] [--capsules] [--menu|--settings|--graphics] [--windowed]
 //! [--shot out.png [--shot-at s]] [--record x.tape SECONDS]`
 //! (or `oneshot --pose 'yaw=1.57&arm=3'`, no server, for a picture; or
@@ -424,9 +424,9 @@ const HELP: &str = "oneshot: the desktop client
                                    PARTY, FRIENDS or CHALLENGES
   --party CODE                     join the party with that code (its leader picks the game)
   --mode MODE                      straight into a match: casual, ffa, gungame, bigteam,
-                                   ctf; duel, doubles and cup are ranked, which needs an
+                                   teamslayer, siege, ctf; duel, doubles and cup are ranked, which needs an
                                    Elo Pros sign-in (the launcher's); watch follows a public
-                                   match (--party CODE: that party's). Or 0 to 6, 8, 9
+                                   match (--party CODE: that party's). Or 0 to 6, 8 to 11
   --autoplay [--scope|--drill]     a bot plays you, straight into a match (casual
                                    unless --mode); --scope holds the scope, --drill
                                    works its gun at a wall (tools/reel.sh)

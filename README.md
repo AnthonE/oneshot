@@ -85,10 +85,11 @@ public half goes on Elo Pros' dev desk for `oneshot` (`ops/README.md`).
 
 ## Milestone 6: modes, maps, skins, cups
 
-- **Casual:** against the bot, a free for all, Gun Game (a kill a rung up a
-  ladder of seven guns), Big Team (8v8 on terrain, with vehicles) or Capture
-  the Flag, bots in the empty seats; the shared rooms take a party together,
-  or give it a room of its own. Or watch a live match, a little late: the
+- **Casual:** against the bot, a free for all, Team Slayer (4v4 on the
+  arenas), Gun Game (a kill a rung up a ladder of seven guns), Big Team (8v8
+  on terrain, with vehicles) or Capture the Flag, bots in the empty seats;
+  the shared rooms take a party together, or give it a room of its own, and
+  the next match starts from the last one's report. Or watch a live match, a little late: the
   page's `?watch=1` opens watching any public match and `?watch=CODE` a
   party's (the PARTY tab's COPY WATCH LINK); on the desktop, `--mode watch
   [--party CODE]`.
