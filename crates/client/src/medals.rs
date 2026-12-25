@@ -256,6 +256,9 @@ const COLS: [(&str, f32); 13] = [
 ];
 
 fn cell(s: String, w: f32, font: TextFont, c: Color) -> impl Bundle {
+    // An empty text is as tall as a line of the default type, half as tall
+    // again as the row: sixteen of them ran off the top of the screen.
+    let s = if s.is_empty() { " ".into() } else { s };
     (
         Node {
             width: Val::Px(w),
