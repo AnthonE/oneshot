@@ -164,6 +164,9 @@ fn run() -> Result<(), String> {
             // The touch controls from the start (a touchscreen's first
             // finger turns them on anyway).
             touch: flag("--touch"),
+            // A picture's: CLICK TO PLAY up, the hints told at once.
+            click: flag("--click"),
+            hints: flag("--hints"),
             // A picture is the window's size, not the monitor's; a tool's
             // run (a tape, the autopilot) doesn't take the screen.
             windowed: flag("--windowed") || shot.is_some() || record.is_some() || autoplay,
@@ -443,6 +446,8 @@ const HELP: &str = "oneshot: the desktop client
   --windowed                       a window this run, not fullscreen (the setting is kept)
   --streamer                       streamer mode this run: the party code and your wallet
                                    stay off the screen (SETTINGS > STREAM keeps it)
+  --click, --hints                 for a picture of a match: the page's CLICK TO PLAY
+                                   over it; the hints told from its first second
   --fxdemo                         the effects staged in front of the camera, in a
                                    match (look/fx/demo.rs); --fxstage N: its stage N
   --knobs 'Layer.key=v;...'        effects retuned for this run (tools/fx.sh, REEL_KNOBS)

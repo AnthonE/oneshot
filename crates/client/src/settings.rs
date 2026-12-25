@@ -15,6 +15,7 @@ use bevy::prelude::*;
 
 use crate::binds::Binds;
 use crate::config;
+use crate::hints::{HintSet, HINTS};
 use crate::look::quality::{
     self, for_target, max_cascades, max_shadow_map_px, preset, step_ladder, Aa, Ao, Clouds, Effects, Gfx, Glow,
     Quality, SHADOW_M_LADDER, SHADOW_PX_LADDER,
@@ -92,6 +93,9 @@ pub struct Settings {
     /// (the title's PARTY and SIGNED IN). `Opts::streamer` forces it for
     /// one run (`?streamer=1`, `--streamer`).
     pub streamer: bool,
+    /// The hints whose thing has been done here, never told again
+    /// (`hints.rs`): a line each in the file, so another build's are kept.
+    pub learnt: HintSet,
     /// This run draws a rung the player didn't pick (`--lite`,
     /// `?quality=`): their own, kept for the file until they touch a
     /// graphics row (`run_on`).
@@ -127,6 +131,7 @@ impl Default for Settings {
             // row, or `--windowed` for one run.
             fullscreen: !cfg!(target_arch = "wasm32"),
             streamer: false,
+            learnt: HintSet::default(),
             held: None,
         }
     }
@@ -539,6 +544,8 @@ impl Settings {
         if !cfg!(target_arch = "wasm32") {
             out.push(("fullscreen", self.fullscreen.to_string()));
         }
+        let learnt = HINTS.into_iter().filter(|&h| self.learnt.has(h));
+        out.extend(learnt.map(|h| (h.token(), "done".into())));
         out.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
     }
 
@@ -554,6 +561,10 @@ impl Settings {
         let mut f = GfxFile::default();
         let mut other = Vec::new();
         for (k, v) in pairs {
+            if let Some(h) = HINTS.into_iter().find(|h| h.token() == k) {
+                s.learnt = s.learnt.with(h);
+                continue;
+            }
             let num = v.parse::<f32>().ok().filter(|n| n.is_finite());
             let whole = v.parse::<u64>().ok();
             let flag = match v.as_str() {
@@ -914,6 +925,23 @@ fullscreen = true
         let (s2, b2, p2, ..) = read(Some(&t));
         assert_eq!((s2, b2, &p2), (s, b, &p));
         assert_eq!(p2.name, "Master Chief of ");
+    }
+
+    /// A hint's thing done is a line of its own, so one this build doesn't
+    /// know (a newer one's) is written back; nothing done writes nothing.
+    #[test]
+    fn what_was_learnt_is_kept() {
+        use crate::hints::Hint;
+        let write =
+            |s: &Settings, other: &[(String, String)]| text(s, &Binds::default(), &Player::default(), 1, other, &[]);
+        assert!(!write(&Settings::default(), &[]).contains("hint."));
+        let (mut s, _, _, _, other, _) = read(Some("hint.melee = done\nhint.boost = done\n"));
+        assert!(s.learnt.has(Hint::Melee) && !s.learnt.has(Hint::Grenade));
+        s.learnt = s.learnt.with(Hint::Grenade);
+        let t = write(&s, &other);
+        assert!(t.contains("hint.boost = done"), "{t}");
+        let (back, ..) = read(Some(&t));
+        assert_eq!(back.learnt, HintSet::default().with(Hint::Melee).with(Hint::Grenade));
     }
 
     /// What a hand-edited file says is read inside the steppers' bounds,

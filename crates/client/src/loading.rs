@@ -371,6 +371,7 @@ fn start(
     front: Option<Res<Front>>,
     link: NonSend<LinkRes>,
     settle: Res<Settle>,
+    (hands, scale): (crate::words::Hands, Res<UiScale>),
     roots: Query<(Entity, &LoadingRoot)>,
     mut shown_for: Local<Option<(u32, u32, bool)>>,
 ) {
@@ -419,10 +420,12 @@ fn start(
     // A casual join mid-match is into a match already being played.
     let live = link.0.session().core.phase() == sim::world::Phase::Playing;
     let foot = if !live {
-        "The match starts once everyone has loaded · Esc opens the menu"
+        "The match starts once everyone has loaded"
     } else {
-        "The match has started · Esc opens the menu"
+        "The match has started"
     };
+    // A phone has no Esc.
+    let esc = if hands.thumbs() { "" } else { " · Esc opens the menu" };
     let map = sim::maps::ALL
         .iter()
         .find(|d| d.id == map_id)
@@ -440,6 +443,8 @@ fn start(
         .insert(GlobalZIndex(Z))
         .with_children(|p| {
             p.spawn(ui::wordmark_at(&mode.to_uppercase(), AlignItems::Center));
+            // The side, the goal and the keys, while there is time to read.
+            crate::words::brief(p, link.0.session(), &hands, scale.0);
             p.spawn((
                 ui::strong(format!("LOADING {}", map.to_uppercase()), 18.0, ui::TEXT_COLOR),
                 Node {
@@ -448,7 +453,7 @@ fn start(
                 },
             ));
             loading_bar(p);
-            p.spawn(ui::label(foot, 12.0, ui::FAINT));
+            p.spawn(ui::label(format!("{foot}{esc}"), 12.0, ui::FAINT));
         });
 }
 
