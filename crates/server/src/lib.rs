@@ -1538,6 +1538,10 @@ impl Sim {
                         // cup waits on its result. So does a ranked match:
                         // its result is reported (a match left at 2–10 is
                         // still lost), never dropped.
+                        let over = r.over_at.is_some();
+                        if over && proto::party::shared(r.mode) {
+                            self.ctx.lobby.parties().off(session);
+                        }
                         if r.links.iter().all(|l| l.is_none())
                             && r.cup.is_none()
                             && !r.room.ranked
@@ -1545,7 +1549,10 @@ impl Sim {
                         {
                             // Nobody left to play or watch.
                             rooms[i] = None;
-                        } else {
+                        } else if !over {
+                            // Once it is decided nobody is seated in it again,
+                            // and whoever still reads its report is told of no
+                            // bot in the winner's place.
                             let out = r.room.leave(slot);
                             deliver(&sessions, r, out);
                         }
@@ -2188,6 +2195,7 @@ fn profile_json(st: &room::watch::Stats) -> serde_json::Value {
 fn watch_doc(r: &Live, salt_commit: &str) -> (serde_json::Value, bool) {
     let mut flagged = false;
     let seats: Vec<serde_json::Value> = (0..MAX_FIGHTERS)
+        .filter(|&s| r.room.there(s))
         .filter_map(|s| {
             let room::Seat::Person(_, name) = &r.room.seats[s] else {
                 return None;
@@ -2195,7 +2203,6 @@ fn watch_doc(r: &Live, salt_commit: &str) -> (serde_json::Value, bool) {
             let st = &r.room.watch().stats[s];
             let flags = st.flags();
             flagged |= !flags.is_empty();
-        .filter(|&s| r.room.there(s))
             let t = r.room.medals().tally(s);
             let medals: serde_json::Map<String, serde_json::Value> = t
                 .medals

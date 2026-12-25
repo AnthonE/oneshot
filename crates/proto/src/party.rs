@@ -50,6 +50,24 @@ pub const ACT_LEAD: u8 = 6;
 /// Read my friends from Elo Pros again now.
 pub const ACT_FRIENDS: u8 = 8;
 pub const START_PRIVATE: u32 = 0x100;
+/// In [`ACT_START`]'s arg: the match after the one just decided, started by
+/// itself from its report. Only whoever stayed for that goes; one who left
+/// it stays out till they press JOIN or the leader starts another.
+pub const START_NEXT: u32 = 0x200;
+
+/// The most of one party `mode` takes: the rated duel and the bot are one
+/// player's, doubles two's, the rest a side's worth.
+pub fn most(mode: u8) -> usize {
+    match mode {
+        crate::MODE_CASUAL | crate::MODE_DUEL => 1,
+        crate::MODE_DOUBLES => 2,
+        crate::MODE_CTF | crate::MODE_TEAM_SLAYER => 4,
+        crate::MODE_FFA | crate::MODE_GUN_GAME | crate::MODE_CUP | crate::MODE_BIG_TEAM | crate::MODE_SIEGE => {
+            MAX_PARTY
+        }
+        _ => 0,
+    }
+}
 
 /// A private match's own settings, in [`ACT_START`]'s arg above the mode
 /// and [`START_PRIVATE`] (a public room plays its mode as it is): the map

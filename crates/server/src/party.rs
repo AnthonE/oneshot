@@ -56,6 +56,9 @@ struct Seat {
     /// and that session.
     playing: u8,
     playing_by: Option<u64>,
+    /// The match session they were in as its match was decided, and are at
+    /// the report of: the party's next is theirs too ([`pp::START_NEXT`]).
+    stayed: Option<u64>,
     /// Shown to the party: an Elo Pros id, or none for a guest.
     player: PlayerId,
 }
@@ -144,18 +147,11 @@ pub struct Parties {
     sessions: BTreeMap<u64, Lobbyist>,
 }
 
-/// Whether a party of `n` fits `mode`: ranked Duel and the bot are one
-/// player's; Doubles two at most, with wallets; the rest a side's worth.
+/// Whether a party of `n` fits `mode` ([`pp::most`]); a rated one played
+/// together takes everyone's wallet.
 pub fn fits(mode: u8, n: usize, wallets: usize) -> bool {
-    match mode {
-        proto::MODE_CASUAL | proto::MODE_DUEL => n == 1,
-        proto::MODE_DOUBLES => n <= 2 && wallets == n,
-        proto::MODE_CUP => wallets == n,
-        proto::MODE_FFA | proto::MODE_GUN_GAME => n <= 8,
-        proto::MODE_CTF | proto::MODE_TEAM_SLAYER => n <= 4,
-        proto::MODE_BIG_TEAM | proto::MODE_SIEGE => n <= MAX_PARTY,
-        _ => false,
-    }
+    let rated = matches!(mode, proto::MODE_DOUBLES | proto::MODE_CUP);
+    n <= pp::most(mode) && (!rated || wallets == n)
 }
 
 fn random_code() -> u32 {
@@ -466,6 +462,7 @@ impl Parties {
                 away_since: None,
                 playing: PLAYING_NONE,
                 playing_by: None,
+                stayed: None,
                 player: player_of(&who),
             });
         }
@@ -583,7 +580,9 @@ impl Parties {
                 let (code, p) = self.leading(session)?;
                 let mode = (arg & 0xff) as u8;
                 let private = arg & pp::START_PRIVATE != 0;
-                let here: Vec<&Seat> = p.seats.iter().filter(|s| s.session.is_some()).collect();
+                let next = arg & pp::START_NEXT != 0;
+                let goes = |s: &&Seat| s.session.is_some() && (!next || s.id == p.leader || s.stayed.is_some());
+                let here: Vec<&Seat> = p.seats.iter().filter(goes).collect();
                 let wallets = here
                     .iter()
                     .filter(|s| proto::party::is_wallet(s.player.as_str()))
@@ -604,6 +603,7 @@ impl Parties {
                 };
                 let now = Instant::now();
                 let p = self.parties.get_mut(&code).unwrap();
+                p.seats.iter_mut().for_each(|s| s.stayed = None);
                 if p.started.is_some_and(|(m, pr, c, at)| {
                     (m, pr, c) == (mode, private, custom) && now.duration_since(at) < START_AGAIN
                 }) {
@@ -686,6 +686,9 @@ impl Parties {
                     Some(by)
                 };
                 s.playing_by = set;
+                if set.is_some() {
+                    s.stayed = None;
+                }
                 if s.playing != playing {
                     s.playing = playing;
                     changed.push(code);
@@ -699,7 +702,22 @@ impl Parties {
     /// Session `by`'s match is over, though its end screen keeps it open:
     /// nobody is seated there any more, so nobody is sent.
     pub fn over(&mut self, by: u64) -> Outbox {
+        for s in self.parties.values_mut().flat_map(|p| &mut p.seats) {
+            if s.playing_by == Some(by) {
+                s.stayed = Some(by);
+            }
+        }
         self.set_playing("", PLAYING_NONE, by)
+    }
+
+    /// Session `by`'s player left its match's report by themselves: the
+    /// party's next isn't for them.
+    pub fn off(&mut self, by: u64) {
+        for s in self.parties.values_mut().flat_map(|p| &mut p.seats) {
+            if s.stayed == Some(by) {
+                s.stayed = None;
+            }
+        }
     }
 
     /// `session` asks `player` into its party: a friend of theirs (Elo
@@ -1136,6 +1154,39 @@ mod tests {
         assert_eq!(party_of(&out, 1).unwrap().members[0].playing, PLAYING_NONE);
         let (out, _) = ps.connect(2, Who::guest(), Name::new("late"), code, vec![], t);
         assert!(!out.iter().any(|(_, m)| matches!(m, Msg::Go { .. })), "{out:?}");
+    }
+
+    /// The match after a match, started from its report by itself: whoever
+    /// stayed for that goes, not one who left it, or left the match before,
+    /// nor one who was asked last time and never came. Pressed on the title,
+    /// it is everyone's.
+    #[test]
+    fn the_next_match_takes_whoever_stayed() {
+        let t = Instant::now();
+        let mut ps = Parties::default();
+        let (out, _) = ps.connect(1, who(1), Name::new("host"), 0, vec![], t);
+        let code = party_of(&out, 1).unwrap().code;
+        for n in 2..=4 {
+            ps.connect(n, who(n as u8), Name::new("friend"), code, vec![], t);
+        }
+        let start = |ps: &mut Parties, arg: u32| -> Vec<u64> {
+            let out = ps.act(1, pp::ACT_START, arg);
+            let gone = out.iter().filter(|(_, m)| matches!(m, Msg::Go { .. }));
+            gone.map(|(to, _)| *to).collect()
+        };
+        for n in 1..=4 {
+            ps.set_playing(&who(n as u8).id, proto::MODE_FFA, 100 + n);
+        }
+        ps.set_playing(&who(2).id, PLAYING_NONE, 102);
+        for by in [101, 103, 104] {
+            ps.over(by);
+        }
+        ps.off(103);
+        assert_eq!(start(&mut ps, proto::MODE_FFA as u32 | pp::START_NEXT), [1, 4]);
+        ps.set_playing(&who(1).id, proto::MODE_FFA, 201);
+        ps.over(201);
+        assert_eq!(start(&mut ps, proto::MODE_GUN_GAME as u32 | pp::START_NEXT), [1]);
+        assert_eq!(start(&mut ps, proto::MODE_BIG_TEAM as u32), [1, 2, 3, 4]);
     }
 
     #[test]
