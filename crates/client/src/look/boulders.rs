@@ -22,10 +22,12 @@
 //! seen past a cut corner that the box hides. Every rung draws the same
 //! mesh: a rock is cover.
 //!
-//! Until the models load a boulder is its faceted box, and stays one if
-//! they cannot.
+//! Until its model loads a boulder is its faceted box, and stays one if it
+//! cannot. Each model is made ready as its own file comes in: a map waits
+//! for its own rock, never for another's.
 
-use bevy::gltf::GltfAssetLabel;
+use bevy::asset::LoadState;
+use bevy::gltf::{Gltf, GltfAssetLabel};
 use bevy::prelude::*;
 
 use super::fresnel;
@@ -489,146 +491,149 @@ pub fn block_transform(min: Vec3, max: Vec3, quarters: u8) -> Transform {
     }
 }
 
-/// The models, loading; then their meshes and the two paints of each.
-#[derive(Resource, Default)]
-pub struct Stones {
-    meshes: Vec<Handle<Mesh>>,
-    paints: Vec<Handle<StandardMaterial>>,
-    dry: Vec<Handle<StandardMaterial>>,
-    wet: Vec<Handle<StandardMaterial>>,
-    pale: Vec<Handle<StandardMaterial>>,
-    cold: Vec<Handle<super::snow_stone::SnowStoneMaterial>>,
+/// The models, by [`GLB`]: loading, then made.
+#[derive(Resource)]
+pub struct Stones(Vec<Model>);
+
+/// One model: its file, asked for whole (its mesh and its paint asked for by
+/// their labels are the file read twice), till it is made.
+enum Model {
+    Loading(Handle<Gltf>),
+    Made(Box<Made>),
+    Lost,
+}
+
+/// A model's mesh, and its paints.
+#[derive(Clone)]
+struct Made {
+    mesh: Handle<Mesh>,
+    dry: Handle<StandardMaterial>,
+    wet: Handle<StandardMaterial>,
+    pale: Handle<StandardMaterial>,
+    cold: Handle<super::snow_stone::SnowStoneMaterial>,
     /// An island's scenery (`isle_stone.rs`): `pale` going into shade under
     /// its rim and lost in its cloud.
-    hung: Vec<Handle<super::isle_stone::IsleStoneMaterial>>,
-    failed: bool,
+    hung: Handle<super::isle_stone::IsleStoneMaterial>,
 }
 
 pub fn load(mut commands: Commands, server: Res<AssetServer>) {
-    commands.insert_resource(Stones {
-        meshes: GLB
-            .iter()
-            .map(|p| server.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(*p)))
-            .collect(),
-        paints: GLB
-            .iter()
-            .map(|p| {
-                server.load(
-                    GltfAssetLabel::Material {
-                        index: 0,
-                        is_scale_inverted: false,
-                    }
-                    .from_asset(*p),
-                )
-            })
-            .collect(),
-        ..default()
-    });
+    commands.insert_resource(Stones(GLB.iter().map(|p| Model::Loading(server.load(*p))).collect()));
 }
 
+/// What a model is painted with.
+type Paints<'w> = (
+    ResMut<'w, Assets<StandardMaterial>>,
+    ResMut<'w, Assets<super::isle_stone::IsleStoneMaterial>>,
+    ResMut<'w, Assets<super::snow_stone::SnowStoneMaterial>>,
+);
+
 impl Stones {
-    /// `Some(true)` once every model is in and painted, `Some(false)` if
-    /// one cannot be, `None` while they load.
-    fn ready(
+    /// Model `i`: `Some(None)` if it cannot be drawn, `None` while it loads.
+    fn get(
         &mut self,
+        i: usize,
         server: &AssetServer,
-        meshes: &Assets<Mesh>,
-        mats: &mut Assets<StandardMaterial>,
-        hung: &mut Assets<super::isle_stone::IsleStoneMaterial>,
-        capped: &mut Assets<super::snow_stone::SnowStoneMaterial>,
+        gltfs: &Assets<Gltf>,
+        (mats, hung, capped): &mut Paints,
         far: Vec3,
-    ) -> Option<bool> {
-        if self.failed {
-            return Some(false);
+    ) -> Option<Option<Made>> {
+        if let Model::Loading(h) = &self.0[i] {
+            if gltfs.contains(h) {
+                // Loaded with the file, so neither asks for it again.
+                let mesh = server.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(GLB[i]));
+                let paint = GltfAssetLabel::Material {
+                    index: 0,
+                    is_scale_inverted: false,
+                };
+                let paint: Handle<StandardMaterial> = server.load(paint.from_asset(GLB[i]));
+                let base = mats.get(&paint)?.clone();
+                self.0[i] = Model::Made(Box::new(made(i, mesh, base, mats, hung, capped, far)));
+            } else if matches!(server.load_state(h), LoadState::Failed(_)) {
+                warn!("{} failed to load: what it would draw is drawn as its box", GLB[i]);
+                self.0[i] = Model::Lost;
+            }
         }
-        if !self.dry.is_empty() {
-            return Some(true);
+        match &self.0[i] {
+            Model::Loading(_) => None,
+            Model::Made(m) => Some(Some(Made::clone(m))),
+            Model::Lost => Some(None),
         }
-        let lost = |s: Option<bevy::asset::LoadState>| matches!(s, Some(bevy::asset::LoadState::Failed(_)));
-        if self.meshes.iter().any(|h| lost(server.get_load_state(h)))
-            || self.paints.iter().any(|h| lost(server.get_load_state(h)))
-        {
-            warn!("a rock model failed to load: the boulders are drawn as their boxes");
-            self.failed = true;
-            return Some(false);
-        }
-        if !self.meshes.iter().all(|h| meshes.contains(h)) || !self.paints.iter().all(|h| mats.contains(h)) {
-            return None;
-        }
-        // The stack keeps Meshy's paint whole: its top is green.
-        for (i, h) in self.paints.clone().iter().enumerate() {
-            let base = mats.get(h)?.clone();
-            let prop = (HUSK_MODEL..=FONT_MODEL).contains(&i);
-            let wreck = i >= WRECK_MODEL;
-            let tinted = |t: [f32; 3], rough: f32| StandardMaterial {
-                // The stack keeps its own paint (its top is green), and
-                // the pylon is metal, as its own material says; a prop is
-                // enamel in its own colour, wet or dry.
-                base_color: if wreck {
-                    Color::linear_rgb(WRECK_TINT, WRECK_TINT, WRECK_TINT)
-                } else if i == STACK {
-                    Color::WHITE
-                } else if i == PYLON_MODEL {
-                    Color::linear_rgb(PYLON_TINT, PYLON_TINT, PYLON_TINT)
-                } else if prop {
-                    let c = PROP_TINT[i - HUSK_MODEL];
-                    Color::linear_rgb(c[0], c[1], c[2])
-                } else {
-                    Color::linear_rgb(t[0], t[1], t[2])
-                },
-                perceptual_roughness: if i == PYLON_MODEL {
-                    PYLON_ROUGH
-                } else if prop {
-                    PROP_ROUGH
-                } else {
-                    rough
-                },
-                metallic: if i == PYLON_MODEL {
-                    PYLON_METAL
-                } else if prop {
-                    PROP_METAL
-                } else {
-                    0.0
-                },
-                reflectance: fresnel::DIELECTRIC,
-                ..base.clone()
-            };
-            let (dry, wet) = (tinted(TINT, DRY_ROUGH), tinted(WET_TINT, WET_ROUGH));
-            let pale = if i == PYLON_MODEL || prop || wreck {
-                dry.clone()
-            } else {
-                tinted(ISLE_TINT, DRY_ROUGH)
-            };
-            let cold = if i == PYLON_MODEL || prop || wreck {
-                dry.clone()
-            } else {
-                tinted(COLD_TINT, DRY_ROUGH)
-            };
-            self.dry.push(mats.add(dry));
-            self.wet.push(mats.add(wet));
-            self.hung
-                .push(hung.add(super::isle_stone::material(pale.clone(), ISLE_SEA_Y, far)));
-            self.pale.push(mats.add(pale));
-            // Snow lies on a rock's crown; a made thing is snowed by the level's own paint.
-            self.cold
-                .push(capped.add(super::snow_stone::material(cold, !(i == PYLON_MODEL || prop || wreck))));
-        }
-        Some(true)
     }
 }
 
-/// Draw each boulder and each stone once the models are in: a boulder's
-/// block in place of its faceted box, kept clear of marks. If they cannot
-/// load, the boulders are handed back to `level::dress_level` as boxes.
+/// Model `i` in its paints, over its own `base`.
+fn made(
+    i: usize,
+    mesh: Handle<Mesh>,
+    base: StandardMaterial,
+    mats: &mut Assets<StandardMaterial>,
+    hung: &mut Assets<super::isle_stone::IsleStoneMaterial>,
+    capped: &mut Assets<super::snow_stone::SnowStoneMaterial>,
+    far: Vec3,
+) -> Made {
+    let prop = (HUSK_MODEL..=FONT_MODEL).contains(&i);
+    let wreck = i >= WRECK_MODEL;
+    let tinted = |t: [f32; 3], rough: f32| StandardMaterial {
+        // The stack keeps its own paint (its top is green), and
+        // the pylon is metal, as its own material says; a prop is
+        // enamel in its own colour, wet or dry.
+        base_color: if wreck {
+            Color::linear_rgb(WRECK_TINT, WRECK_TINT, WRECK_TINT)
+        } else if i == STACK {
+            Color::WHITE
+        } else if i == PYLON_MODEL {
+            Color::linear_rgb(PYLON_TINT, PYLON_TINT, PYLON_TINT)
+        } else if prop {
+            let c = PROP_TINT[i - HUSK_MODEL];
+            Color::linear_rgb(c[0], c[1], c[2])
+        } else {
+            Color::linear_rgb(t[0], t[1], t[2])
+        },
+        perceptual_roughness: if i == PYLON_MODEL {
+            PYLON_ROUGH
+        } else if prop {
+            PROP_ROUGH
+        } else {
+            rough
+        },
+        metallic: if i == PYLON_MODEL {
+            PYLON_METAL
+        } else if prop {
+            PROP_METAL
+        } else {
+            0.0
+        },
+        reflectance: fresnel::DIELECTRIC,
+        ..base.clone()
+    };
+    let (dry, wet) = (tinted(TINT, DRY_ROUGH), tinted(WET_TINT, WET_ROUGH));
+    let as_made = i == PYLON_MODEL || prop || wreck;
+    let (pale, cold) = if as_made {
+        (dry.clone(), dry.clone())
+    } else {
+        (tinted(ISLE_TINT, DRY_ROUGH), tinted(COLD_TINT, DRY_ROUGH))
+    };
+    Made {
+        mesh,
+        dry: mats.add(dry),
+        wet: mats.add(wet),
+        hung: hung.add(super::isle_stone::material(pale.clone(), ISLE_SEA_Y, far)),
+        pale: mats.add(pale),
+        // Snow lies on a rock's crown; a made thing is snowed by the level's own paint.
+        cold: capped.add(super::snow_stone::material(cold, !as_made)),
+    }
+}
+
+/// Draw each boulder and each stone once its model is in: a boulder's
+/// block in place of its faceted box, kept clear of marks. If it cannot
+/// load, the boulder is handed back to `level::dress_level` as a box.
 #[allow(clippy::too_many_arguments)]
 pub fn dress(
     mut commands: Commands,
     stones: Option<ResMut<Stones>>,
     server: Res<AssetServer>,
-    meshes: Res<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
-    mut hung: ResMut<Assets<super::isle_stone::IsleStoneMaterial>>,
-    mut capped: ResMut<Assets<super::snow_stone::SnowStoneMaterial>>,
+    gltfs: Res<Assets<Gltf>>,
+    mut paints: Paints,
     tier: Res<super::quality::Tier>,
     boulders: Query<(Entity, &Boulder)>,
     pylons: Query<(Entity, &Pylon)>,
@@ -645,18 +650,21 @@ pub fn dress(
         .color
         .to_linear();
     let far = Vec3::new(far.red, far.green, far.blue);
-    let Some(ok) = stones.ready(&server, &meshes, &mut mats, &mut hung, &mut capped, far) else {
-        return;
-    };
+    let mut get = |i: usize| stones.get(i, &server, &gltfs, &mut paints, far);
     for (e, b) in &boulders {
-        let mut ec = commands.entity(e);
-        ec.remove::<Boulder>();
         let fitted = if b.pale {
             fit_isle(b.max - b.min, b.key)
         } else {
             fit(b.max - b.min, b.key)
         };
-        let Some((model, quarters)) = fitted.filter(|_| ok) else {
+        let made = match fitted.map(|(model, _)| get(model)) {
+            // Still loading.
+            Some(None) => continue,
+            made => made.flatten().flatten(),
+        };
+        let mut ec = commands.entity(e);
+        ec.remove::<Boulder>();
+        let (Some(made), Some((_, quarters))) = (made, fitted) else {
             continue;
         };
         ec.remove::<(
@@ -665,58 +673,55 @@ pub fn dress(
             MeshMaterial3d<super::weathering::LevelMaterial>,
         )>()
         .insert((
-            Mesh3d(stones.meshes[model].clone()),
+            Mesh3d(made.mesh),
             block_transform(b.min, b.max, quarters),
             Bare(b.min, b.max),
             Dressed,
         ));
         if b.cold {
-            ec.insert(MeshMaterial3d(stones.cold[model].clone()));
+            ec.insert(MeshMaterial3d(made.cold));
         } else {
-            ec.insert(MeshMaterial3d(
-                if b.pale { &stones.pale } else { &stones.dry }[model].clone(),
-            ));
+            ec.insert(MeshMaterial3d(if b.pale { made.pale } else { made.dry }));
         }
     }
     for (e, p) in &pylons {
+        let Some(made) = get(p.model) else {
+            continue;
+        };
         let mut ec = commands.entity(e);
         ec.remove::<Pylon>();
-        if !ok {
+        let Some(made) = made else {
             continue;
-        }
+        };
         ec.remove::<(
             crate::level::BoxLook,
             super::weathering::Block,
             MeshMaterial3d<super::weathering::LevelMaterial>,
         )>()
         .insert((
-            Mesh3d(stones.meshes[p.model].clone()),
-            MeshMaterial3d(stones.dry[p.model].clone()),
+            Mesh3d(made.mesh),
+            MeshMaterial3d(made.dry),
             p.at,
             Bare(p.min, p.max),
             Dressed,
         ));
     }
     for (e, s) in &props {
+        let Some(made) = get(s.model) else {
+            continue;
+        };
         let mut ec = commands.entity(e);
         ec.insert(Dressed);
-        if !ok {
+        let Some(made) = made else {
             continue;
-        }
+        };
+        ec.insert(Mesh3d(made.mesh));
         if s.pale {
             // Far off or under the rim: nothing a shadow of it would fall on.
-            ec.insert((
-                Mesh3d(stones.meshes[s.model].clone()),
-                MeshMaterial3d(stones.hung[s.model].clone()),
-                bevy::light::NotShadowCaster,
-            ));
-            continue;
+            ec.insert((MeshMaterial3d(made.hung), bevy::light::NotShadowCaster));
+        } else {
+            ec.insert(MeshMaterial3d(if s.wet { made.wet } else { made.dry }));
         }
-        let paint = if s.wet { &stones.wet } else { &stones.dry };
-        ec.insert((
-            Mesh3d(stones.meshes[s.model].clone()),
-            MeshMaterial3d(paint[s.model].clone()),
-        ));
     }
 }
 

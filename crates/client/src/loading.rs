@@ -3,11 +3,13 @@
 //! (MIT), trimmed to an arena's wait.
 //!
 //! **The wait is on state, never on a clock.** [`Settle`] counts what a
-//! level is made of: built for this link (`front::LinkGen`), every ground,
-//! box and grass part in its textures, every model in and its warm draw
-//! retired (`look/prewarm.rs`), and no render pipeline still compiling
-//! (`look/pipelines.rs`), held [`DONE_FRAMES`] because the pipeline count is
-//! the render world's and arrives a frame late. The title's curtain
+//! level is made of: the files this screen draws from loaded, and no others
+//! (`stages.rs`), the level built for this link (`front::LinkGen`), every
+//! ground, box and grass part in its textures, a match's models drawn warm
+//! (`look/prewarm.rs`) and its icons made (`look/icons.rs`), and no render
+//! pipeline still compiling (`look/pipelines.rs`), held [`DONE_FRAMES`]
+//! because the pipeline count is the render world's and arrives a frame
+//! late. The title's curtain
 //! (`front.rs`), this overlay, the `--shot` capture (`look/shot.rs`) and the
 //! browser's `__oneshot.ready` all read it.
 //!
@@ -20,11 +22,12 @@
 //! arriving (pieces in grey, models popping in, on the desktop a skipped
 //! draw while its pipeline compiles) and the announcer waits under it
 //! ([`Cover`]). It waits as long as the load is moving, however slow the
-//! machine: it lifts whatever is still missing only once nothing has moved
-//! for [`STUCK_S`] (and [`STUCK_FRAMES`]), or after [`GIVE_UP_S`], so a load
-//! that never finishes shows a level dressing in rather than a wall; over a
-//! match already being played (a casual join mid-match) after
-//! [`LIVE_GUARD_S`].
+//! line or the machine: it lifts whatever is still missing only once nothing
+//! has moved, not a byte of a file, for [`STUCK_S`] (and [`STUCK_FRAMES`]),
+//! or its files are in and [`GIVE_UP_S`] have gone by, so a load that never
+//! finishes shows a level dressing in rather than a wall; over a match
+//! already being played (a casual join mid-match) once only shaders are
+//! left, after [`LIVE_GUARD_S`] of them.
 //!
 //! **The title waits too.** The same overlay is over the whole title, its
 //! menus with it, until the backdrop is there; the title takes no clicks,
@@ -36,13 +39,15 @@
 //! needed a camera of its own for its loading screen only because its world
 //! camera's UI pass was compiled first there).
 
-use bevy::asset::LoadState;
 use bevy::prelude::*;
 
+use crate::asset_fetch::{self, Tally};
 use crate::front::{Front, InMatch, LinkGen};
 use crate::level::{BoxLook, ClutterPart, Dressed, GrassPart, GroundMesh, LevelPart};
 use crate::look::pipelines::PipelineBacklog;
-use crate::look::prewarm::Warming;
+use crate::look::prewarm::{Unwarmed, Warming};
+use crate::look::{boulders, built, icons};
+use crate::stages::Wants;
 use crate::{ui, LinkRes};
 
 /// Frames everything must read done before it counts.
@@ -56,13 +61,17 @@ pub const PIPELINE_STALL_FRAMES: u32 = 300;
 /// a software GPU takes seconds a frame and a minute a level)…
 pub const STUCK_S: f64 = 20.0;
 pub const STUCK_FRAMES: u32 = 60;
-/// …or after this many seconds, moving or not.
+/// …or this many seconds after its files are all in, moving or not.
 pub const GIVE_UP_S: f64 = 120.0;
 /// Over a match already being played (a casual join takes a seat
-/// mid-match and spawns at once), after this many: whoever is there can
-/// shoot, so a level still dressing in beats a wall the player can't see
-/// past.
+/// mid-match and spawns at once), with nothing left but shaders, after this
+/// many: whoever is there can shoot, so a piece still coming in beats a wall
+/// the player can't see past.
 pub const LIVE_GUARD_S: f64 = 1.5;
+/// The bar's share that is a cold load's files, and of that how much is
+/// their bytes coming, the rest their loading: most of a stranger's wait.
+const FILES_SHARE: f32 = 0.7;
+const BYTES_SHARE: f32 = 0.7;
 /// How long the overlay takes to fade into the match.
 const FADE_S: f32 = 0.35;
 /// The bar, in pixels at 1280 by 720 (the title's panel is 380 wide).
@@ -83,52 +92,62 @@ pub const SKY_CLEAR: Color = Color::srgb(0.62, 0.77, 0.91);
 /// What a level is made of, counted this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Progress {
+    /// The files it draws from: loaded (or lost for good), and their bytes
+    /// here, each of how many.
+    pub files: Tally,
     /// The level is spawned for this link.
     pub built: bool,
     /// Its parts in their textures, of all its parts.
     pub parts: (usize, usize),
-    /// Every model loaded (or failed for good).
-    pub models: bool,
-    /// Warm draws still out.
+    /// Warm draws and icons still out, and still to be made.
     pub warming: usize,
     /// Render pipelines still compiling.
     pub pipelines: u32,
 }
 
 impl Progress {
+    fn loaded(&self) -> bool {
+        self.files.files.0 >= self.files.files.1
+    }
+
     /// Everything but the pipelines.
     pub fn built(&self) -> bool {
-        self.built && self.parts.0 >= self.parts.1 && self.models && self.warming == 0
+        self.loaded() && self.built && self.parts.0 >= self.parts.1 && self.warming == 0
     }
 
     pub fn done(&self) -> bool {
         self.built() && self.pipelines == 0
     }
 
-    /// The bar: four equal steps, the parts' counted as they dress.
-    pub fn fraction(&self) -> f32 {
-        let built = if self.built { 1.0 } else { 0.0 };
-        let parts = match self.parts {
-            _ if !self.built => 0.0,
-            (_, 0) => 1.0,
-            (d, n) => (d as f32 / n as f32).min(1.0),
-        };
-        let models = match (self.models, self.warming) {
-            (false, _) => 0.0,
-            (true, 0) => 1.0,
-            _ => 0.5,
-        };
-        let shaders = if self.built() && self.pipelines == 0 { 1.0 } else { 0.0 };
-        (built + parts + models + shaders) / 4.0
+    /// The bar: its files as their bytes come and as they are loaded, on a
+    /// load that had some to fetch (`cold`); then four equal steps, the
+    /// parts' counted as they dress.
+    pub fn fraction(&self, cold: bool) -> f32 {
+        let of = |(d, n): (usize, usize)| if n == 0 { 1.0 } else { (d as f32 / n as f32).min(1.0) };
+        let step = |done: bool| if done { 1.0 } else { 0.0 };
+        let files = of(self.files.bytes) * BYTES_SHARE + of(self.files.files) * (1.0 - BYTES_SHARE);
+        let parts = if self.built { of(self.parts) } else { 0.0 };
+        let steps = (step(self.built) + parts + step(self.loaded() && self.warming == 0) + step(self.done())) / 4.0;
+        if cold {
+            files * FILES_SHARE + steps * (1.0 - FILES_SHARE)
+        } else {
+            steps
+        }
     }
 
     /// The line over the bar.
     pub fn stage(&self) -> String {
-        if !self.built {
+        let (here, all) = self.files.bytes;
+        if here < all {
+            const MB: f32 = 1e6;
+            format!("LOADING · {:.1} OF {:.1} MB", here as f32 / MB, all as f32 / MB)
+        } else if !self.loaded() {
+            format!("UNPACKING · {} OF {}", self.files.files.0, self.files.files.1)
+        } else if !self.built {
             "BUILDING THE LEVEL".into()
         } else if self.parts.0 < self.parts.1 {
             format!("DRESSING THE LEVEL · {} OF {}", self.parts.0, self.parts.1)
-        } else if !self.models || self.warming > 0 {
+        } else if self.warming > 0 {
             "WARMING THE MODELS".into()
         } else if self.pipelines > 0 {
             format!("COMPILING SHADERS · {}", self.pipelines)
@@ -165,8 +184,15 @@ pub struct Settle {
     /// And its welcome: a cup's next heat comes on the same link, and its
     /// level is built again (`crate::Built`).
     welcomes: u32,
-    /// When that link came (real seconds).
+    /// When that link came (real seconds), when its files were all in, and
+    /// since when only shaders are left.
     since: f64,
+    loaded_at: Option<f64>,
+    built_at: Option<f64>,
+    /// It had files to fetch; and how far the bar has gone, which never goes
+    /// back (a file's size is a guess till its answer comes).
+    cold: bool,
+    far: f32,
     /// When a count last moved, and frames since.
     moved: (f64, u32),
     held: u32,
@@ -200,6 +226,11 @@ impl Settle {
         now - self.since
     }
 
+    /// How far the bar is, 0 to 1.
+    pub fn fraction(&self) -> f32 {
+        self.far
+    }
+
     /// Past waiting for: stuck ([`STUCK_S`], [`STUCK_FRAMES`]) or past
     /// [`GIVE_UP_S`]. The title's (`title`) counts only once its level is
     /// built.
@@ -208,7 +239,8 @@ impl Settle {
             return false;
         }
         let (at, frames) = self.moved;
-        (now - at >= STUCK_S && frames >= STUCK_FRAMES) || self.age(now) >= GIVE_UP_S
+        let long = self.loaded_at.is_some_and(|t| now - t >= GIVE_UP_S);
+        (now - at >= STUCK_S && frames >= STUCK_FRAMES) || long
     }
 }
 
@@ -226,16 +258,6 @@ pub fn plugin(app: &mut App) {
         .add_systems(PostUpdate, shown);
 }
 
-/// The scenes every level draws with.
-fn models_in(models: Option<&crate::look::guns::Models>, assets: &AssetServer) -> bool {
-    let Some(m) = models else {
-        return false;
-    };
-    let settled = |h: &Handle<Scene>| matches!(assets.load_state(h), LoadState::Loaded | LoadState::Failed(_));
-    let body = matches!(assets.load_state(&m.body), LoadState::Loaded | LoadState::Failed(_));
-    body && m.guns.iter().flatten().chain([&m.rocket, &m.frag]).all(settled)
-}
-
 /// A level's parts that wait for their textures, and whether each has them.
 type Parts<'w, 's> = Query<
     'w,
@@ -248,23 +270,39 @@ type Parts<'w, 's> = Query<
             With<BoxLook>,
             With<GrassPart>,
             With<ClutterPart>,
+            // Scenery out of reach (`look/boulders.rs`).
+            With<boulders::Stone>,
             // A hall's floors, until they are laid (`look/floor_shade.rs`).
             With<crate::look::floor_shade::Waits>,
         )>,
     ),
 >;
 
+/// An arena's built things, there once their meshes are.
+type Pieces<'w, 's> = (
+    Query<'w, 's, &'static Mesh3d, With<built::Piece>>,
+    Res<'w, Assets<Mesh>>,
+    Res<'w, AssetServer>,
+);
+
+/// A match's models being drawn warm, and its icons.
+type Drawing<'w, 's> = (
+    Query<'w, 's, (), Or<(With<Warming>, With<icons::Sitter>)>>,
+    Option<Res<'w, Unwarmed>>,
+    Option<Res<'w, icons::GunIcons>>,
+);
+
 /// This frame's counts, and whether they add up to a level.
 #[allow(clippy::too_many_arguments)]
-fn settle(
+pub(crate) fn settle(
     mut s: ResMut<Settle>,
     built: Res<crate::Built>,
     gen: Option<Res<LinkGen>>,
     backlog: Res<PipelineBacklog>,
-    models: Option<Res<crate::look::guns::Models>>,
-    assets: Res<AssetServer>,
+    wants: Res<Wants>,
     parts: Parts,
-    warming: Query<(), With<Warming>>,
+    (pieces, meshes, server): Pieces,
+    (drawing, unwarmed, drawn): Drawing,
     time: Res<Time<Real>>,
     mut clear: ResMut<ClearColor>,
     mut link: NonSendMut<LinkRes>,
@@ -281,20 +319,29 @@ fn settle(
             ..default()
         };
     }
-    // Latched for the link: nothing left to count (every part, every gun
-    // scene's state) until the next one.
-    if s.ready {
+    // Latched for the link: nothing left to count (every part, every file)
+    // until the next one.
+    if s.ready || !wants.about(g, welcomes) {
         return;
     }
+    let there = pieces
+        .iter()
+        .map(|m| meshes.contains(&m.0) || server.load_state(&m.0).is_failed());
+    let undrawn = unwarmed.map_or(0, |u| u.0) + usize::from(wants.matched && drawn.is_none());
     let p = Progress {
+        files: asset_fetch::tally(&wants.files),
         built: built.0 == Some((g, welcomes)),
         parts: parts
             .iter()
+            .chain(there)
             .fold((0, 0), |(d, n), dressed| (d + dressed as usize, n + 1)),
-        models: models_in(models.as_deref(), &assets),
-        warming: warming.iter().count(),
+        warming: drawing.iter().count() + undrawn,
         pipelines: backlog.pending(),
     };
+    s.cold |= !p.loaded();
+    s.far = s.far.max(p.fraction(s.cold));
+    s.loaded_at = p.loaded().then(|| s.loaded_at.unwrap_or(now));
+    s.built_at = p.built().then(|| s.built_at.unwrap_or(now));
     s.moved = if p != s.now {
         (now, 0)
     } else {
@@ -508,11 +555,8 @@ fn update(
     let mut up = false;
     for (e, root) in &roots {
         let ours = settle.gen() == Some(root.gen);
-        let guard = if root.live {
-            settle.age(now) >= LIVE_GUARD_S
-        } else {
-            settle.given_up(now, root.title)
-        };
+        let live = root.live && settle.built_at.is_some_and(|t| now - t >= LIVE_GUARD_S);
+        let guard = live || settle.given_up(now, root.title);
         if ours && (settle.ready() || guard) {
             if !settle.ready() {
                 warn!("oneshot: the loading overlay lifted at its guard, at {}", p.stage());
@@ -526,7 +570,7 @@ fn update(
         cover.up = up;
     }
     for mut n in &mut bar {
-        let w = Val::Percent(p.fraction() * 100.0);
+        let w = Val::Percent(settle.fraction() * 100.0);
         if n.width != w {
             n.width = w;
         }
@@ -615,39 +659,69 @@ pub(crate) fn shown(
 mod tests {
     use super::*;
 
-    fn p(built: bool, parts: (usize, usize), models: bool, warming: usize, pipelines: u32) -> Progress {
+    /// Its files all in.
+    fn p(built: bool, parts: (usize, usize), warming: usize, pipelines: u32) -> Progress {
         Progress {
+            files: Tally {
+                files: (3, 3),
+                bytes: (900, 900),
+            },
             built,
             parts,
-            models,
             warming,
             pipelines,
         }
     }
 
+    /// Nothing built yet, its files on their way.
+    fn coming(files: usize, bytes: usize) -> Progress {
+        Progress {
+            files: Tally {
+                files: (files, 4),
+                bytes: (bytes, 8_000_000),
+            },
+            ..default()
+        }
+    }
+
     #[test]
     fn done_needs_every_count_and_the_bar_says_how_far() {
-        assert_eq!(p(false, (0, 0), false, 0, 0).fraction(), 0.0);
-        assert!(!p(true, (3, 4), true, 0, 0).done());
-        assert!(!p(true, (4, 4), true, 2, 0).done());
-        assert!(!p(true, (4, 4), true, 0, 5).done());
-        assert!(p(true, (4, 4), true, 0, 5).built());
-        assert!(p(true, (4, 4), true, 0, 0).done());
-        assert_eq!(p(true, (4, 4), true, 0, 0).fraction(), 1.0);
+        assert_eq!(coming(0, 0).fraction(true), 0.0);
+        assert!(!p(true, (3, 4), 0, 0).done());
+        assert!(!p(true, (4, 4), 2, 0).done());
+        assert!(!p(true, (4, 4), 0, 5).done());
+        assert!(p(true, (4, 4), 0, 5).built());
+        assert!(p(true, (4, 4), 0, 0).done());
         // A full bar is a level that's there, and not before.
-        assert!(p(true, (4, 4), true, 0, 5).fraction() < 1.0);
-        assert!(p(true, (2, 4), false, 0, 0).fraction() > p(true, (0, 4), false, 0, 0).fraction());
-        // A level with no parts to dress (none yet counted) isn't dressed
-        // before it's built.
-        assert_eq!(p(false, (0, 0), true, 0, 0).fraction(), 0.25);
+        for cold in [false, true] {
+            assert_eq!(p(true, (4, 4), 0, 0).fraction(cold), 1.0);
+            assert!(p(true, (4, 4), 0, 5).fraction(cold) < 1.0);
+            assert!(p(true, (2, 4), 1, 0).fraction(cold) > p(true, (0, 4), 1, 0).fraction(cold));
+        }
+        // It moves with the bytes that come, and with each file loaded, and a
+        // level all dressed but for a file is not there.
+        let bar = [
+            coming(0, 0),
+            coming(0, 4_000_000),
+            coming(0, 8_000_000),
+            coming(3, 8_000_000),
+        ];
+        assert!(bar.is_sorted_by(|a, b| a.fraction(true) < b.fraction(true)));
+        let missing = Progress {
+            files: coming(3, 8_000_000).files,
+            ..p(true, (4, 4), 0, 0)
+        };
+        assert!(!missing.done() && missing.fraction(true) < 1.0);
     }
 
     #[test]
     fn the_line_names_what_is_left() {
-        assert_eq!(p(false, (0, 0), false, 0, 0).stage(), "BUILDING THE LEVEL");
-        assert_eq!(p(true, (1, 3), false, 0, 0).stage(), "DRESSING THE LEVEL · 1 OF 3");
-        assert_eq!(p(true, (3, 3), true, 1, 0).stage(), "WARMING THE MODELS");
-        assert_eq!(p(true, (3, 3), true, 0, 7).stage(), "COMPILING SHADERS · 7");
-        assert_eq!(p(true, (3, 3), true, 0, 0).stage(), "READY");
+        assert_eq!(coming(1, 2_500_000).stage(), "LOADING · 2.5 OF 8.0 MB");
+        assert_eq!(coming(1, 8_000_000).stage(), "UNPACKING · 1 OF 4");
+        assert_eq!(p(false, (0, 0), 0, 0).stage(), "BUILDING THE LEVEL");
+        assert_eq!(p(true, (1, 3), 0, 0).stage(), "DRESSING THE LEVEL · 1 OF 3");
+        assert_eq!(p(true, (3, 3), 1, 0).stage(), "WARMING THE MODELS");
+        assert_eq!(p(true, (3, 3), 0, 7).stage(), "COMPILING SHADERS · 7");
+        assert_eq!(p(true, (3, 3), 0, 0).stage(), "READY");
     }
 }

@@ -1,9 +1,10 @@
 //! Each gun's picture for the HUD, drawn from its own model (`guns.rs`):
-//! at startup every gun is stood side-on, far below the world on a layer
-//! of its own, in front of a camera of its own that sees it flat
-//! (orthographic) and draws it in white on a clear image, once its scene
-//! is in. Then the cameras stop and the models go; the images stay, and the
-//! HUD tints them its ink (`hud.rs`). No files: the pictures are whatever
+//! under the first match's loading screen, once they are all in, every gun
+//! is stood side-on, far below the world on a layer of its own, in front of
+//! a camera of its own that sees it flat (orthographic) and draws it in
+//! white on a clear image. Then the cameras stop and the models go; the
+//! images stay, and the HUD tints them its ink (`hud.rs`). The match waits
+//! for them (`loading.rs`). No files: the pictures are whatever
 //! the models are, so a new model is a new icon. The same on every target
 //! (an image target is something WebGL2 draws as well as anything).
 
@@ -66,9 +67,16 @@ pub struct Sitter {
 pub fn setup(
     mut commands: Commands,
     models: Res<Models>,
+    assets: Res<AssetServer>,
+    wants: Res<crate::stages::Wants>,
+    drawn: Option<Res<GunIcons>>,
     mut images: ResMut<Assets<Image>>,
     mut mats: ResMut<Assets<StandardMaterial>>,
 ) {
+    let loading = |s: &Handle<Scene>| !assets.load_state(s).is_loaded() && !assets.load_state(s).is_failed();
+    if drawn.is_some() || !wants.match_covered || models.guns.iter().flatten().any(loading) {
+        return;
+    }
     let white = mats.add(StandardMaterial {
         base_color: Color::WHITE,
         unlit: true,
@@ -78,7 +86,8 @@ pub fn setup(
     });
     commands.insert_resource(IconInk(white));
     for (i, (arm, g)) in GUNS.iter().enumerate() {
-        let Some(scene) = models.guns.get(*arm as usize).cloned().flatten() else {
+        let scene = models.guns.get(*arm as usize).cloned().flatten();
+        let Some(scene) = scene.filter(|s| assets.load_state(s).is_loaded()) else {
             continue;
         };
         let mut image = Image::new_target_texture(ICON_W, ICON_H, TextureFormat::Rgba8UnormSrgb, None);

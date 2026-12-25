@@ -1139,6 +1139,23 @@ fn voices() -> impl Iterator<Item = String> {
         .map(|n| format!("voice/{n}"))
 }
 
+/// Cut `name`'s file.
+pub fn file(name: &str) -> std::path::PathBuf {
+    format!("sound/{name}.ogg").into()
+}
+
+/// Every cut's name, in a build that plays them ([`on`]).
+pub fn cuts() -> Vec<String> {
+    if cfg!(any(target_arch = "wasm32", feature = "sound")) {
+        names().into_iter().chain(voices()).collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The menus' own cuts ([`menus`], and the title's `match_found_0`).
+pub const MENUS: [&str; 4] = ["ui_hover_0", "ui_click_0", "match_found_0", "invite_0"];
+
 /// What the announcer calls a match as its countdown starts.
 fn mode_line(r: &sim::world::Rules) -> &'static str {
     if r.ctf {
@@ -2004,8 +2021,8 @@ pub mod on {
     struct Announcer(Vec<u8>, f32);
 
     fn load(mut clips: ResMut<Clips>, assets: Res<AssetServer>) {
-        for n in super::names().into_iter().chain(super::voices()) {
-            let h = assets.load(format!("sound/{n}.ogg"));
+        for n in super::cuts() {
+            let h = assets.load(super::file(&n));
             clips.0.insert(n.clone(), h);
             clips.1.push(n);
         }
@@ -2043,10 +2060,16 @@ pub mod on {
     }
 
     /// The theme's level this frame, 0 to 1: it plays under the title (and
-    /// its settings) and fades away when a match starts. No title (a
-    /// picture, the pose mode), no theme.
-    fn theme_level(level: &mut f32, in_match: Option<Res<crate::front::InMatch>>, dt: f32) -> bool {
-        let want = in_match.is_some_and(|m| !m.0);
+    /// its settings) once that is up, a stranger's first download done, and
+    /// fades away when a match starts. No title (a picture, the pose mode),
+    /// no theme.
+    fn theme_level(
+        level: &mut f32,
+        in_match: Option<Res<crate::front::InMatch>>,
+        cover: &crate::loading::Cover,
+        dt: f32,
+    ) -> bool {
+        let want = in_match.is_some_and(|m| !m.0) && !cover.up;
         let step = dt / THEME_FADE_S;
         *level = if want {
             (*level + step).min(1.0)
@@ -2142,20 +2165,21 @@ pub mod on {
             in_match: Option<Res<crate::front::InMatch>>,
             settings: Res<crate::settings::Settings>,
             time: Res<Time>,
+            cover: Res<crate::loading::Cover>,
             assets: Res<AssetServer>,
             mut track: Local<Option<Handle<Sound>>>,
             mut level: Local<f32>,
             mut commands: Commands,
             mut playing: Query<(Entity, Option<&mut AudioSink>), With<Theme>>,
         ) {
-            let track = track.get_or_insert_with(|| assets.load("sound/music/intro.ogg"));
-            let want = theme_level(&mut level, in_match, time.delta_secs());
+            let want = theme_level(&mut level, in_match, &cover, time.delta_secs());
             let volume = Volume::Linear(*level * THEME_GAIN * settings.master);
             match playing.single_mut() {
                 Ok((e, _)) if *level <= 0.0 => commands.entity(e).despawn(),
                 Ok((_, Some(mut sink))) => sink.set_volume(volume),
                 Ok(_) => {}
                 Err(_) if want => {
+                    let track = track.get_or_insert_with(|| assets.load("sound/music/intro.ogg"));
                     let s = PlaybackSettings::LOOP.with_volume(volume);
                     commands.spawn((Theme, AudioPlayer::new(track.clone()), s));
                 }
@@ -2285,10 +2309,11 @@ pub mod on {
             in_match: Option<Res<crate::front::InMatch>>,
             settings: Res<crate::settings::Settings>,
             time: Res<Time>,
+            cover: Res<crate::loading::Cover>,
             mut level: Local<f32>,
             mut asked: Local<f32>,
         ) {
-            theme_level(&mut level, in_match, time.delta_secs());
+            theme_level(&mut level, in_match, &cover, time.delta_secs());
             let volume = *level * THEME_GAIN * settings.master;
             if volume != *asked {
                 *asked = volume;

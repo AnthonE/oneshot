@@ -8,15 +8,25 @@
 //! Gates' `stack_ground` packs them: WebGL2 allows 16 textures a draw, and
 //! a splat of four sets in separate textures beside the PBR's own would
 //! pass it.
+//!
+//! Each set is made ready as its photographs come in, one a frame, and a
+//! ground's go into their layers of the arrays on the GPU
+//! ([`write_layers`]): a map waits for its own, never for another's.
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+    Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect, TextureDimension, TextureFormat,
+    TextureViewDescriptor, TextureViewDimension,
 };
+use bevy::render::renderer::RenderQueue;
+use bevy::render::texture::GpuImage;
+use bevy::render::{ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems};
 
 /// The ground's sets in splat order, and how many metres each repeats
 /// over (Gates' `GROUND_TILE_M`): the soils at the size they were
@@ -44,18 +54,60 @@ pub const BOXES: [&str; 12] = [
     "concrete", "metal", "rock", "steel", "tread", "stone", "brick", "marble", "road", "blast", "snow", "rust",
 ];
 
+/// The grass cards' atlas (a cutout).
+pub const GRASS_CARD: &str = "textures/grass_card_albedo.png";
+
+/// The layers of [`GROUND`] a terrain's ground reads: an island's sand and
+/// its rock, drifts and cold rock under snow (`ground::material`), else a
+/// canyon's four. The two lanes the others lack never weigh there.
+pub const fn layers(isle: bool, snow: bool) -> &'static [usize] {
+    if snow {
+        &[DRIFT_LAYER as usize, ICE_ROCK_LAYER as usize]
+    } else if isle {
+        &[0, ISLE_ROCK_LAYER as usize]
+    } else {
+        &[0, 1, 2, 3]
+    }
+}
+
+/// A set's photographs: its colour and relief, and a box's roughness and
+/// occlusion.
+pub fn files(set: &str) -> impl Iterator<Item = PathBuf> + '_ {
+    let kinds: &[&str] = if BOXES.contains(&set) {
+        &["albedo", "normal", "rough", "ao"]
+    } else {
+        &["albedo", "normal"]
+    };
+    kinds.iter().map(move |k| format!("textures/{set}_{k}.jpg").into())
+}
+
+/// Every photographed set.
+pub fn photographed() -> impl Iterator<Item = &'static str> {
+    GROUND
+        .into_iter()
+        .chain(BOXES.into_iter().filter(|b| !GROUND.contains(b)))
+}
+
+/// A set whose photographs are on their way.
+struct Loading {
+    name: &'static str,
+    albedo: Handle<Image>,
+    normal: Handle<Image>,
+    /// A box's roughness and occlusion.
+    orm: Option<(Handle<Image>, Handle<Image>)>,
+}
+
 #[derive(Resource, Default)]
 pub struct Textures {
-    loading: Vec<(&'static str, Handle<Image>, Handle<Image>)>,
+    loading: Vec<Loading>,
     /// The boxes' sets, mipped, by name.
     pub sets: Vec<(&'static str, Handle<Image>, Handle<Image>)>,
-    /// The ground's arrays, once built.
-    pub ground: Option<(Handle<Image>, Handle<Image>)>,
-    /// The grass cards' atlas (a cutout), once mipped.
+    /// The ground's arrays, once one of its sets is in, and which are.
+    arrays: Option<(Handle<Image>, Handle<Image>)>,
+    laid: [bool; GROUND.len()],
+    /// The grass cards' atlas, once mipped.
     pub grass: Option<Handle<Image>>,
     grass_loading: Option<Handle<Image>>,
-    /// The boxes' roughness and occlusion photographs, loading.
-    orm_loading: Vec<(&'static str, Handle<Image>, Handle<Image>)>,
     /// Each box set's occlusion, roughness and metal in one map, glTF's
     /// packing (R occlusion, G roughness, B metal, full: the material's
     /// numbers scale it), as Bevy's two slots read it.
@@ -65,8 +117,14 @@ pub struct Textures {
 }
 
 impl Textures {
-    pub fn ready(&self) -> bool {
-        self.ground.is_some()
+    /// The ground's arrays (colour, relief), once every layer of them that
+    /// this ground reads ([`layers`]) is in.
+    pub fn ground(&self, isle: bool, snow: bool) -> Option<(Handle<Image>, Handle<Image>)> {
+        layers(isle, snow)
+            .iter()
+            .all(|&l| self.laid[l])
+            .then(|| self.arrays.clone())
+            .flatten()
     }
 
     /// A set's glow mask, when it glows.
@@ -104,135 +162,206 @@ pub(crate) fn repeat() -> ImageSamplerDescriptor {
     }
 }
 
-/// Starts every set loading.
+/// Asks for every set.
 pub fn load(mut t: ResMut<Textures>, assets: Res<AssetServer>) {
-    let mut names: Vec<&'static str> = GROUND.to_vec();
-    for b in BOXES {
-        if !names.contains(&b) {
-            names.push(b);
-        }
-    }
-    for n in names {
-        let albedo = assets.load_with_settings(format!("textures/{n}_albedo.jpg"), |s: &mut ImageLoaderSettings| {
-            s.is_srgb = true;
+    let map = |file: PathBuf, srgb: bool| {
+        assets.load_with_settings(file, move |s: &mut ImageLoaderSettings| {
+            s.is_srgb = srgb;
             s.sampler = ImageSampler::Descriptor(repeat());
-        });
-        let normal = assets.load_with_settings(format!("textures/{n}_normal.jpg"), |s: &mut ImageLoaderSettings| {
-            s.is_srgb = false;
-            s.sampler = ImageSampler::Descriptor(repeat());
-        });
-        t.loading.push((n, albedo, normal));
-    }
-    for n in BOXES {
-        let linear = |s: &mut ImageLoaderSettings| {
-            s.is_srgb = false;
-            s.sampler = ImageSampler::Descriptor(repeat());
+        })
+    };
+    for name in photographed() {
+        let mut maps = files(name).enumerate().map(|(i, file)| map(file, i == 0));
+        let (Some(albedo), Some(normal)) = (maps.next(), maps.next()) else {
+            continue;
         };
-        let rough = assets.load_with_settings(format!("textures/{n}_rough.jpg"), linear);
-        let ao = assets.load_with_settings(format!("textures/{n}_ao.jpg"), linear);
-        t.orm_loading.push((n, rough, ao));
+        t.loading.push(Loading {
+            name,
+            albedo,
+            normal,
+            orm: maps.next().zip(maps.next()),
+        });
     }
-    t.grass_loading = Some(assets.load_with_settings(
-        "textures/grass_card_albedo.png",
-        |s: &mut ImageLoaderSettings| {
-            s.is_srgb = true;
-            s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                address_mode_u: ImageAddressMode::ClampToEdge,
-                address_mode_v: ImageAddressMode::ClampToEdge,
-                ..repeat()
-            });
-        },
-    ));
+    t.grass_loading = Some(assets.load_with_settings(GRASS_CARD, |s: &mut ImageLoaderSettings| {
+        s.is_srgb = true;
+        s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::ClampToEdge,
+            address_mode_v: ImageAddressMode::ClampToEdge,
+            ..repeat()
+        });
+    }));
 }
 
-/// Once every set has loaded: their mips, and the ground's arrays.
-pub fn prepare(mut t: ResMut<Textures>, mut images: ResMut<Assets<Image>>) {
-    if t.ready() || t.loading.is_empty() {
+/// The sets nobody photographed, the first frame; then each photographed one
+/// as it comes in, one a frame: its mips, and a ground's layers.
+pub fn prepare(mut t: ResMut<Textures>, mut images: ResMut<Assets<Image>>, mut ground: ResMut<Laying>) {
+    if t.set("panel").is_none() {
+        by_rule(&mut t, &mut images);
         return;
     }
-    let grass_in = t.grass_loading.as_ref().is_none_or(|g| images.contains(g));
-    let orm_in = t
-        .orm_loading
-        .iter()
-        .all(|(_, r, a)| images.contains(r) && images.contains(a));
-    if !grass_in
-        || !orm_in
-        || !t
-            .loading
-            .iter()
-            .all(|(_, a, n)| images.contains(a) && images.contains(n))
-    {
-        return;
-    }
-    if let Some(g) = t.grass_loading.take() {
+    if let Some(g) = t.grass_loading.take_if(|g| images.contains(&*g)) {
         if let Some(img) = images.get_mut(&g) {
             mip_cutout_in_place(img);
         }
         t.grass = Some(g);
     }
-    for (n, r, a) in std::mem::take(&mut t.orm_loading) {
-        let packed = match (images.get(&r).and_then(channel0), images.get(&a).and_then(channel0)) {
+    let here = |h: &Handle<Image>| images.contains(h);
+    let Some(i) = t
+        .loading
+        .iter()
+        .position(|s| here(&s.albedo) && here(&s.normal) && s.orm.as_ref().is_none_or(|(r, a)| here(r) && here(a)))
+    else {
+        return;
+    };
+    let set = t.loading.swap_remove(i);
+    if let Some((r, a)) = &set.orm {
+        let packed = match (images.get(r).and_then(channel0), images.get(a).and_then(channel0)) {
             (Some(r), Some(a)) => pack_orm(&r, &a),
             _ => None,
         };
         if let Some(img) = packed {
-            t.orm.push((n, images.add(img)));
+            t.orm.push((set.name, images.add(img)));
         }
-        images.remove(&r);
-        images.remove(&a);
+        images.remove(r);
+        images.remove(a);
     }
-    let loading = std::mem::take(&mut t.loading);
-    for (_, a, n) in &loading {
-        for (h, normal) in [(a, false), (n, true)] {
-            if let Some(img) = images.get_mut(h) {
-                mip_in_place(img, normal);
-                // The GPU's from here, as the models' maps are
-                // (`mip_models`): nothing reads a set back once the ground's
-                // arrays are made of them below, and kept they were 200 MB
-                // of a browser module's memory for as long as it ran.
-                img.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    for (h, normal) in [(&set.albedo, false), (&set.normal, true)] {
+        if let Some(img) = images.get_mut(h) {
+            mip_in_place(img, normal);
+        }
+    }
+    let box_set = BOXES.contains(&set.name);
+    if let Some(layer) = GROUND.iter().position(|g| *g == set.name) {
+        // A ground set that is no box's is drawn from the arrays alone
+        // (`set` is asked for a box's): its own pair would be the same pixels
+        // on the GPU a second time, 64 MB of them.
+        let mut take = |h: &Handle<Image>| match box_set {
+            true => images.get(h).cloned(),
+            false => images.remove(h),
+        };
+        let (Some(albedo), Some(normal)) = (take(&set.albedo), take(&set.normal)) else {
+            return;
+        };
+        let (a, n) = t
+            .arrays
+            .get_or_insert_with(|| (images.add(array(&albedo)), images.add(array(&normal))))
+            .clone();
+        for (h, img) in [(&a, albedo), (&n, normal)] {
+            let same = images.get(h).is_some_and(|of| {
+                let (of, d) = (&of.texture_descriptor, &img.texture_descriptor);
+                (of.size.width, of.size.height, of.format) == (d.size.width, d.size.height, d.format)
+            });
+            match img.data.filter(|_| same) {
+                Some(data) => ground.0.push(Layer {
+                    of: h.id(),
+                    layer: layer as u32,
+                    data,
+                }),
+                None => {
+                    warn!("the ground's {} is not its array's size: no ground wears it", set.name);
+                    return;
+                }
             }
         }
+        t.laid[layer] = true;
     }
-    let layers = |normal: bool| -> Vec<Image> {
-        GROUND
-            .iter()
-            .filter_map(|g| loading.iter().find(|s| s.0 == *g))
-            .filter_map(|s| images.get(if normal { &s.2 } else { &s.1 }).cloned())
-            .collect()
-    };
-    let (alb, nor) = (layers(false), layers(true));
-    if let (Some(a), Some(n)) = (array(&alb), array(&nor)) {
-        t.ground = Some((images.add(a), images.add(n)));
+    if !box_set {
+        return;
     }
-    // A ground set that is no box's is drawn from the arrays alone
-    // (`set` is asked for a box's): its own pair would be the same pixels
-    // on the GPU a second time, 64 MB of them.
-    let (boxes, ground): (Vec<_>, Vec<_>) = loading.into_iter().partition(|s| BOXES.contains(&s.0));
-    for (_, a, n) in ground {
-        images.remove(&a);
-        images.remove(&n);
+    for h in [&set.albedo, &set.normal] {
+        // The GPU's from here, as the models' maps are (`mip_models`):
+        // nothing reads a set back, and kept they were 200 MB of a browser
+        // module's memory for as long as it ran.
+        if let Some(img) = images.get_mut(h) {
+            img.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        }
     }
-    t.sets = boxes;
-    // The plating: drawn here, not photographed.
+    t.sets.push((set.name, set.albedo, set.normal));
+}
+
+/// The sets drawn here, not photographed.
+fn by_rule(t: &mut Textures, images: &mut Assets<Image>) {
+    // The plating.
     let (albedo, normal, orm) = panel_images(PANEL_PX);
     let (a, n, o) = (images.add(albedo), images.add(normal), images.add(orm));
     t.sets.push(("panel", a, n));
     t.orm.push(("panel", o));
     // The ship's surfaces (`ship.rs`): the hull's plates, the deck's
     // grating, the windows' honeycomb.
-    for (name, [albedo, normal, orm, glow], glows) in [
-        ("alien", super::ship::hull_images(super::ship::HULL_PX), true),
-        ("deck", super::ship::deck_images(super::ship::DECK_PX), true),
-        ("gold", super::ship::gold_images(PANEL_PX), true),
+    for (name, [albedo, normal, orm, glow]) in [
+        ("alien", super::ship::hull_images(super::ship::HULL_PX)),
+        ("deck", super::ship::deck_images(super::ship::DECK_PX)),
+        ("gold", super::ship::gold_images(PANEL_PX)),
     ] {
         let (a, n, o) = (images.add(albedo), images.add(normal), images.add(orm));
         t.sets.push((name, a, n));
         t.orm.push((name, o));
-        if glows {
-            t.emissive.push((name, images.add(glow)));
-        }
+        t.emissive.push((name, images.add(glow)));
     }
+}
+
+/// The ground's layers on their way to the GPU.
+#[derive(Resource, Default)]
+pub struct Laying(Vec<Layer>);
+
+/// One layer of one of the ground's arrays: its mip chain.
+struct Layer {
+    of: AssetId<Image>,
+    layer: u32,
+    data: Vec<u8>,
+}
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Textures>().init_resource::<Laying>();
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        render_app
+            .init_resource::<Laying>()
+            .add_systems(ExtractSchedule, take_layers)
+            .add_systems(Render, write_layers.in_set(RenderSystems::PrepareResources));
+    }
+}
+
+fn take_layers(mut world: ResMut<MainWorld>, mut ours: ResMut<Laying>) {
+    ours.0.append(&mut world.resource_mut::<Laying>().0);
+}
+
+/// Each layer into its array, in place: the grounds already drawn with it go
+/// on, and a session never holds two copies of every ground there is.
+fn write_layers(mut laying: ResMut<Laying>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>) {
+    laying.0.retain(|l| {
+        let Some(img) = images.get(l.of) else {
+            return true;
+        };
+        let (mut w, mut h, mut at) = (img.size.width, img.size.height, 0);
+        for mip_level in 0..img.mip_level_count {
+            let bytes = (w * h * 4) as usize;
+            let Some(texels) = l.data.get(at..at + bytes) else {
+                break;
+            };
+            queue.write_texture(
+                TexelCopyTextureInfo {
+                    texture: &img.texture,
+                    mip_level,
+                    origin: Origin3d { x: 0, y: 0, z: l.layer },
+                    aspect: TextureAspect::All,
+                },
+                texels,
+                TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: None,
+                },
+                Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            at += bytes;
+            (w, h) = ((w / 2).max(1), (h / 2).max(1));
+        }
+        false
+    });
 }
 
 /// What one texel of a baked set is, besides its height: its colour
@@ -692,28 +821,16 @@ fn mip_cutout_in_place(img: &mut Image) {
     img.texture_descriptor.mip_level_count = n;
 }
 
-/// Same-sized RGBA8 images (each already mipped) as one 2D array.
-fn array(layers: &[Image]) -> Option<Image> {
-    let first = layers.first()?;
-    let d = &first.texture_descriptor;
-    if layers
-        .iter()
-        .any(|l| l.texture_descriptor.size != d.size || l.texture_descriptor.format != d.format)
-    {
-        return None;
-    }
-    let mut data = Vec::new();
-    for l in layers {
-        data.extend_from_slice(l.data.as_ref()?);
-    }
-    let mut img = mipped(
+/// An empty array with a layer for each of [`GROUND`], each `like` this one
+/// (already mipped).
+fn array(like: &Image) -> Image {
+    let d = &like.texture_descriptor;
+    let mut img = Image::new_uninit(
         Extent3d {
-            width: d.size.width,
-            height: d.size.height,
-            depth_or_array_layers: layers.len() as u32,
+            depth_or_array_layers: GROUND.len() as u32,
+            ..d.size
         },
         TextureDimension::D2,
-        data,
         d.format,
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -723,7 +840,7 @@ fn array(layers: &[Image]) -> Option<Image> {
         ..default()
     });
     img.sampler = ImageSampler::Descriptor(repeat());
-    Some(img)
+    img
 }
 
 /// An image whose data is its whole mip chain. `Image::new` checks the

@@ -492,9 +492,8 @@ pub fn setup(
     // The sun's shadow on the smoke where the frame has room for the read:
     // not under WebGL2, whose fragment binds are counted (`gpu.rs`).
     let shadowed = !crate::look::gpu::WEBGL2;
-    let (ca, cb) = sheets::load(&assets, "cloud");
+    let [[ca, cb], [ba, bb]] = sheets::FILES.map(|f| sheets::load(&assets, f));
     let cloud_mat = sheet_mats.add(sheets::material(ca, cb, shadowed));
-    let (ba, bb) = sheets::load(&assets, "boom");
     let boom_mat = sheet_mats.add(sheets::material(ba, bb, shadowed));
     let glow = mats.add(StandardMaterial {
         base_color: Color::WHITE,

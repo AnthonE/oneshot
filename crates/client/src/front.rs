@@ -1062,11 +1062,11 @@ struct GearPic(usize, u8, f32);
 
 fn gear_pics(
     mut cards: Query<(&GearPic, &mut ImageNode), Added<GearPic>>,
-    pics: Option<Res<crate::look::thumbs::GearPics>>,
+    pics: Option<ResMut<crate::look::thumbs::GearPics>>,
 ) {
-    let Some(pics) = pics else { return };
+    let Some(mut pics) = pics else { return };
     for (&GearPic(slot, g, lit), mut node) in &mut cards {
-        if let Some(h) = pics.get(slot, g) {
+        if let Some(h) = pics.ask(slot, g) {
             node.image = h;
             node.color = Color::WHITE.with_alpha(lit);
         }
@@ -2849,15 +2849,20 @@ fn page_cmds(
     let now = real.elapsed_secs();
     // While the page first loads, a match one may walk into any time waits
     // for it: a friend still fetching the game would stand in the host's,
-    // seen and shot, the whole while.
+    // seen and shot, the whole while. One already going on waits for what
+    // any match draws, too: the title comes up ahead of that.
     let (n, late) = PAGE.with(|p| {
         let p = p.borrow();
         let late = matches!(p.last(), Some(PageCmd::Knock(a)) if pp::shared(a.mode));
         (p.len(), late)
     });
-    if cover.up && gen.0 == 0 && late {
+    let first = cover.up && gen.0 == 0;
+    if late && (first || (party.going_on().is_some() && !crate::stages::kit_in())) {
         if held.0 != n {
             *held = (n, now);
+            front.status = "Loading the match...".into();
+            front.bad = false;
+            front.dirty = true;
         }
         return;
     }
@@ -2879,7 +2884,11 @@ fn page_cmds(
                 front.started_at = None;
                 knocking.0 = Some(door.knock(ask));
             }
-            PageCmd::Knock(_) => {}
+            // Not gone to: nothing is loading for it either.
+            PageCmd::Knock(_) => {
+                front.status.clear();
+                front.dirty = true;
+            }
         }
     }
 }
