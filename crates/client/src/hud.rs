@@ -1599,14 +1599,14 @@ pub fn draw(
         let v = if ce.is_some() && report {
             ""
         } else if ce.is_some() || re.is_some() {
-            &*center
+            center.as_str()
         } else if ne.is_some() {
-            &*net
+            net.as_str()
         } else {
             continue;
         };
         if t.0 != *v {
-            t.0.clone_from(v);
+            v.clone_into(&mut t.0);
         }
     }
     let arm = sim::arms::arm(f.gun().arm);
