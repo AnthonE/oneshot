@@ -389,6 +389,7 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
     use bevy::ui::UiSystems;
     use client_net::session::Session;
+    use sim::fighter::Fighter;
     use sim::input::*;
 
     use super::*;
@@ -617,13 +618,6 @@ mod tests {
         assert_eq!(crate::touch::key(&b, &t, Action::Use), "HOLD SQUARE");
     }
 
-    #[test]
-    fn at_the_wheel_steering_costs_no_throttle() {
-        assert!(squared(Vec2::from_angle(core::f32::consts::FRAC_PI_4)).abs_diff_eq(Vec2::ONE, 1e-6));
-        assert_eq!(squared(Vec2::new(0.0, 0.4)), Vec2::new(0.0, 0.4));
-        assert_eq!(squared(Vec2::ZERO), Vec2::ZERO);
-    }
-
     /// A link that keeps the controls it was last handed.
     struct Ear(Still, Rc<Cell<Input>>);
 
@@ -645,80 +639,165 @@ mod tests {
         }
     }
 
-    /// A pad and nothing else, from the driver's events to what the server
-    /// is sent, with no mouse taken: it walks, turns, fires at a light pull,
-    /// reloads, and Start opens the menu.
+    /// A match on `map` with a pad and nothing else, from the driver's events
+    /// to what the server is sent.
+    struct Table {
+        app: App,
+        pad: Entity,
+        sent: Rc<Cell<Input>>,
+    }
+
+    impl Table {
+        fn on(map: u8) -> Table {
+            let sent = Rc::new(Cell::new(Input::default()));
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, StatesPlugin, InputPlugin))
+                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(10)))
+                .insert_state(Screen::Playing)
+                .add_message::<bevy::window::CursorMoved>()
+                .insert_non_send_resource(crate::LinkRes(Box::new(Ear(Still::on(map), sent.clone()))))
+                .insert_resource(crate::front::InMatch(true))
+                .init_resource::<Touch>()
+                .init_resource::<crate::Look>()
+                .init_resource::<crate::Seen>()
+                .init_resource::<crate::Autoplay>()
+                .init_resource::<crate::hud::HudState>()
+                .init_resource::<crate::binds::Binds>()
+                .insert_resource(crate::settings::Settings::default())
+                // As the UI's plugin has it: the menus' half reads after the
+                // input.
+                .configure_sets(PreUpdate, UiSystems::Focus.after(InputSystems))
+                .add_plugins(crate::pad::plugin)
+                .add_systems(Update, (crate::grab, read, crate::pump).chain());
+            app.world_mut().spawn((Window::default(), PrimaryWindow));
+            let pad = app.world_mut().spawn(Gamepad::default()).id();
+            app.update();
+            Table { app, pad, sent }
+        }
+
+        fn put(&mut self, e: RawGamepadEvent) -> Input {
+            self.app.world_mut().write_message(e);
+            self.app.update();
+            self.sent.get()
+        }
+
+        fn button(&mut self, b: GamepadButton, v: f32) -> Input {
+            self.put(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(
+                self.pad, b, v,
+            )))
+        }
+
+        fn axis(&mut self, a: GamepadAxis, v: f32) -> Input {
+            self.put(RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(self.pad, a, v)))
+        }
+
+        /// The server says our fighter is `own`, at `tick`.
+        fn own(&mut self, tick: u32, own: Fighter) {
+            let s = proto::Snapshot {
+                tick,
+                own: Fighter {
+                    seated: true,
+                    alive: true,
+                    ..own
+                },
+                ..default()
+            };
+            let mut link = self.app.world_mut().non_send_resource_mut::<crate::LinkRes>();
+            link.0.session_mut().core.on_snapshot(0.0, &s);
+        }
+
+        fn arrow(&mut self) -> bool {
+            let w = self.app.world_mut();
+            w.query::<&CursorOptions>().single(w).unwrap().visible
+        }
+    }
+
+    /// With no mouse taken it walks, turns, fires at a light pull, reloads,
+    /// and Start opens the menu.
     #[test]
     fn a_pad_alone_plays() {
-        let sent = Rc::new(Cell::new(Input::default()));
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, StatesPlugin, InputPlugin))
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(10)))
-            .insert_state(Screen::Playing)
-            .add_message::<bevy::window::CursorMoved>()
-            .insert_non_send_resource(crate::LinkRes(Box::new(Ear(Still::new(), sent.clone()))))
-            .insert_resource(crate::front::InMatch(true))
-            .init_resource::<Touch>()
-            .init_resource::<crate::Look>()
-            .init_resource::<crate::Seen>()
-            .init_resource::<crate::Autoplay>()
-            .init_resource::<crate::hud::HudState>()
-            .init_resource::<crate::binds::Binds>()
-            .insert_resource(crate::settings::Settings::default())
-            // As the UI's plugin has it: the menus' half reads after the input.
-            .configure_sets(PreUpdate, UiSystems::Focus.after(InputSystems))
-            .add_plugins(crate::pad::plugin)
-            .add_systems(Update, (crate::grab, read, crate::pump).chain());
-        let win = app.world_mut().spawn((Window::default(), PrimaryWindow)).id();
-        let pad = app.world_mut().spawn(Gamepad::default()).id();
-        app.update();
-        let button = |app: &mut App, b, v| {
-            let e = RawGamepadButtonChangedEvent::new(pad, b, v);
-            app.world_mut().write_message(RawGamepadEvent::Button(e));
-            app.update();
-            sent.get()
-        };
-        let axis = |app: &mut App, a, v| {
-            let e = RawGamepadAxisChangedEvent::new(pad, a, v);
-            app.world_mut().write_message(RawGamepadEvent::Axis(e));
-            app.update();
-            sent.get()
-        };
-        assert_eq!(sent.get(), Input::default());
-        let arrow = |app: &App| app.world().get::<CursorOptions>(win).is_some_and(|c| c.visible);
-        assert!(arrow(&app));
+        let mut t = Table::on(0);
+        assert_eq!(t.sent.get(), Input::default());
+        assert!(t.arrow());
 
-        let i = axis(&mut app, GamepadAxis::LeftStickY, 1.0);
+        let i = t.axis(GamepadAxis::LeftStickY, 1.0);
         assert_eq!((i.mx, i.mz), (0, 127));
-        assert!(!arrow(&app), "the arrow is out of the way");
-        let i = axis(&mut app, GamepadAxis::LeftStickY, 0.0);
+        assert!(!t.arrow(), "the arrow is out of the way");
+        let i = t.axis(GamepadAxis::LeftStickY, 0.0);
         assert_eq!((i.mx, i.mz), (0, 0));
 
-        let i = axis(&mut app, GamepadAxis::RightStickX, 1.0);
+        let i = t.axis(GamepadAxis::RightStickX, 1.0);
         assert!(i.yaw > 0 && i.yaw < 1000, "a little to the right: {}", i.yaw);
-        let i = axis(&mut app, GamepadAxis::RightStickX, 0.0);
-        app.update();
-        assert_eq!(sent.get().yaw, i.yaw, "let go, it is still");
-        let i = axis(&mut app, GamepadAxis::RightStickY, 1.0);
+        let i = t.axis(GamepadAxis::RightStickX, 0.0);
+        t.app.update();
+        assert_eq!(t.sent.get().yaw, i.yaw, "let go, it is still");
+        let i = t.axis(GamepadAxis::RightStickY, 1.0);
         assert!(i.pitch > 0, "up is up");
-        axis(&mut app, GamepadAxis::RightStickY, 0.0);
+        t.axis(GamepadAxis::RightStickY, 0.0);
 
-        assert_eq!(button(&mut app, GamepadButton::RightTrigger2, 0.4).buttons, FIRE);
-        app.update();
-        assert_eq!(sent.get().buttons, FIRE, "held");
-        assert_eq!(button(&mut app, GamepadButton::RightTrigger2, 0.0).buttons, 0);
-        assert_eq!(button(&mut app, GamepadButton::West, 1.0).buttons, RELOAD);
-        assert_eq!(button(&mut app, GamepadButton::West, 0.0).buttons, 0);
-        assert_eq!(button(&mut app, GamepadButton::LeftTrigger2, 1.0).buttons, GRENADE);
-        button(&mut app, GamepadButton::LeftTrigger2, 0.0);
+        assert_eq!(t.button(GamepadButton::RightTrigger2, 0.4).buttons, FIRE);
+        t.app.update();
+        assert_eq!(t.sent.get().buttons, FIRE, "held");
+        assert_eq!(t.button(GamepadButton::RightTrigger2, 0.0).buttons, 0);
+        assert_eq!(t.button(GamepadButton::West, 1.0).buttons, RELOAD);
+        assert_eq!(t.button(GamepadButton::West, 0.0).buttons, 0);
+        assert_eq!(t.button(GamepadButton::LeftTrigger2, 1.0).buttons, GRENADE);
+        t.button(GamepadButton::LeftTrigger2, 0.0);
 
-        button(&mut app, GamepadButton::Start, 1.0);
-        app.update();
-        assert_eq!(*app.world().resource::<State<Screen>>().get(), Screen::Paused);
-        assert_eq!(
-            button(&mut app, GamepadButton::RightTrigger2, 1.0).buttons,
-            0,
-            "not here"
-        );
+        t.button(GamepadButton::Start, 1.0);
+        t.app.update();
+        assert_eq!(*t.app.world().resource::<State<Screen>>().get(), Screen::Paused);
+        assert_eq!(t.button(GamepadButton::RightTrigger2, 1.0).buttons, 0, "not here");
+    }
+
+    /// Two guns, and Icefall's vehicles at their controls: the left trigger
+    /// is the left gun's and the flier's bomb, a bumper a craft's boost, X
+    /// held gets out, and a truck steered hard keeps its throttle.
+    #[test]
+    fn a_pad_drives_and_fires_two_guns() {
+        use sim::vehicle::{DRIVER, FLIER, SKIMMER, TRUCK};
+        let mut t = Table::on(9);
+        let kinds: Vec<u8> = {
+            let link = t.app.world().non_send_resource::<crate::LinkRes>();
+            link.0.session().core.map.vehicles.iter().map(|v| v.kind).collect()
+        };
+        let mut two = Fighter::default();
+        two.left.arm = sim::arms::SMG;
+        t.own(1, two);
+        assert_ne!(t.button(GamepadButton::LeftTrigger2, 1.0).buttons & FIRE_LEFT, 0);
+        t.button(GamepadButton::LeftTrigger2, 0.0);
+        for (tick, kind) in [(2, SKIMMER), (3, FLIER), (4, TRUCK)] {
+            let i = kinds.iter().position(|k| *k == kind).unwrap();
+            t.own(
+                tick,
+                Fighter {
+                    ride: Fighter::ride_of(i, DRIVER),
+                    ..default()
+                },
+            );
+            let craft = kind != TRUCK;
+            let boost = t.button(GamepadButton::RightTrigger, 1.0).buttons & CROUCH;
+            assert_eq!(boost != 0, craft, "kind {kind}");
+            t.button(GamepadButton::RightTrigger, 0.0);
+            let crouch = t.button(GamepadButton::LeftThumb, 1.0).buttons & CROUCH;
+            assert_eq!(crouch == 0, craft, "kind {kind}: a craft boosts on its bumper alone");
+            t.button(GamepadButton::LeftThumb, 0.0);
+            let bomb = t.button(GamepadButton::LeftTrigger2, 1.0).buttons & FIRE_LEFT;
+            assert_eq!(bomb != 0, kind == FLIER, "kind {kind}");
+            t.button(GamepadButton::LeftTrigger2, 0.0);
+            t.axis(GamepadAxis::LeftStickX, 0.7);
+            let i = t.axis(GamepadAxis::LeftStickY, 0.7);
+            assert!(i.mx > 125 && i.mz > 125, "as W and D held are: {} {}", i.mx, i.mz);
+            t.axis(GamepadAxis::LeftStickX, 0.0);
+            t.axis(GamepadAxis::LeftStickY, 0.0);
+            let mut out = t.button(GamepadButton::West, 1.0).buttons;
+            assert_eq!(out & USE, 0, "not at a tap");
+            for _ in 0..30 {
+                t.app.update();
+                out |= t.sent.get().buttons;
+            }
+            assert_eq!(out & (USE | RELOAD), USE, "held, out");
+            t.button(GamepadButton::West, 0.0);
+        }
     }
 }
