@@ -308,6 +308,10 @@ pub(crate) struct Front {
     join: Option<u8>,
     /// When PLAY last knocked (s).
     knocked_at: f32,
+    /// PLAY pressed while what any match draws is still coming, with others
+    /// online: it goes once that is in ([`held`]), so nobody stands behind a
+    /// loading screen in a match being played.
+    held: bool,
     /// When a leader's PLAY last asked the party to start (s), till the
     /// server's Go comes.
     started_at: Option<f32>,
@@ -453,6 +457,7 @@ pub fn install(app: &mut App, door: Door, start: Start, open: Screen) {
                 _ => None,
             },
             knocked_at: 0.0,
+            held: false,
             started_at: None,
             scroll: 0.0,
             armory: 0,
@@ -484,7 +489,7 @@ pub fn install(app: &mut App, door: Door, start: Start, open: Screen) {
             Update,
             // After what the match said this frame: a party's next start may
             // come with the last one's end.
-            (page_cmds, join, again, poll, ended, hud_shown)
+            (page_cmds, join, held, again, poll, ended, hud_shown)
                 .chain()
                 .after(crate::pump),
         )
@@ -1122,11 +1127,11 @@ struct GearPic(usize, u8, f32);
 
 fn gear_pics(
     mut cards: Query<(&GearPic, &mut ImageNode), Added<GearPic>>,
-    pics: Option<Res<crate::look::thumbs::GearPics>>,
+    pics: Option<ResMut<crate::look::thumbs::GearPics>>,
 ) {
-    let Some(pics) = pics else { return };
+    let Some(mut pics) = pics else { return };
     for (&GearPic(slot, g, lit), mut node) in &mut cards {
-        if let Some(h) = pics.get(slot, g) {
+        if let Some(h) = pics.ask(slot, g) {
             node.image = h;
             node.color = Color::WHITE.with_alpha(lit);
         }
@@ -2464,7 +2469,7 @@ fn click(
         if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
             return Some(Hit::Go);
         }
-        if keys.just_pressed(KeyCode::Escape) && knocking.0.is_some() {
+        if keys.just_pressed(KeyCode::Escape) && (knocking.0.is_some() || front.held) {
             return Some(Hit::Go);
         }
         None
@@ -2618,6 +2623,7 @@ fn click(
         }
         Hit::Watch(code) => {
             if knocking.0.is_none() {
+                front.held = false;
                 front.mode = proto::MODE_WATCH;
                 let ask = Ask {
                     name: player.sent_name(),
@@ -2658,12 +2664,13 @@ fn click(
             if in_match.0 {
                 return;
             }
-            if knocking.0.is_some() {
+            if knocking.0.is_some() || front.held {
                 // A double click on PLAY isn't a change of mind.
                 if now - front.knocked_at < CANCEL_AFTER_S {
                     return;
                 }
                 knocking.0 = None;
+                front.held = false;
                 front.status = "Cancelled".into();
                 front.bad = false;
             } else {
@@ -2684,6 +2691,7 @@ fn play(
     player: &Player,
     now: f32,
 ) {
+    front.held = false;
     // The party is in a match and we aren't: into it (`play_foot`).
     let going = party.going_on().filter(|_| !party.leads()).map(|g| g.playing);
     let m = mode(going.unwrap_or(front.mode));
@@ -2728,10 +2736,17 @@ fn play(
         // JOIN's is the party's, not our last pick: the loading
         // screen names it.
         front.mode = m.id;
-        knocking.0 = Some(door.knock(ask));
         front.knocked_at = now;
-        front.status.clear();
         front.bad = false;
+        // Alone online the match is a new one, and waits for us itself
+        // (`room::LOAD_ALONE_MS`).
+        let company = party.modes.is_none_or(|(_, online)| online > 1);
+        if company && m.id != proto::MODE_WATCH && !crate::stages::kit_in() {
+            front.held = true;
+            return;
+        }
+        front.status.clear();
+        knocking.0 = Some(door.knock(ask));
     }
 }
 
@@ -2856,7 +2871,7 @@ fn rebuild(
         &front,
         &player,
         &door,
-        knocking.0.is_some(),
+        knocking.0.is_some() || front.held,
         portrait.as_deref(),
         &party,
         &challenges,
@@ -2921,16 +2936,19 @@ fn page_cmds(
     let now = real.elapsed_secs();
     // While the page first loads, a match one may walk into any time waits
     // for it: a friend still fetching the game would stand in the host's,
-    // seen and shot, the whole while.
+    // seen and shot, the whole while. One already going on waits for what
+    // any match draws, too: the title comes up ahead of that.
     let (n, late) = PAGE.with(|p| {
         let p = p.borrow();
         let late = matches!(p.last(), Some(PageCmd::Knock(a)) if pp::shared(a.mode));
         (p.len(), late)
     });
-    if cover.up && gen.0 == 0 && late {
+    let first = cover.up && gen.0 == 0;
+    if late && (first || (party.going_on().is_some() && !crate::stages::kit_in())) {
         if held.0 != n {
             *held = (n, now);
         }
+        say_loading(&mut front);
         return;
     }
     let cmds: Vec<PageCmd> = PAGE.with(|p| std::mem::take(&mut *p.borrow_mut()));
@@ -2950,10 +2968,48 @@ fn page_cmds(
                 // the party's start asked for has come.
                 front.knocked_at = time.elapsed_secs();
                 front.started_at = None;
+                front.held = false;
                 knocking.0 = Some(door.knock(ask));
             }
-            PageCmd::Knock(_) => {}
+            // Not gone to: nothing is loading for it either.
+            PageCmd::Knock(_) => {
+                front.status.clear();
+                front.dirty = true;
+            }
         }
+    }
+}
+
+/// PLAY that waits for what any match draws ([`Front::held`]): how far that
+/// is, then the knock.
+fn held(
+    mut front: ResMut<Front>,
+    (party, mut asks, player): (Res<PartyView>, ResMut<PartyAsks>, Res<Player>),
+    mut door: NonSendMut<Door>,
+    mut knocking: NonSendMut<Knocking>,
+    time: Res<Time>,
+) {
+    if !front.held {
+        return;
+    }
+    if crate::stages::kit_in() {
+        let now = time.elapsed_secs();
+        play(&mut front, &party, &mut asks, &mut door, &mut knocking, &player, now);
+        front.dirty = true;
+        return;
+    }
+    say_loading(&mut front);
+}
+
+/// A match waits on the title for its files: how far they are, in steps the
+/// title is built again at.
+fn say_loading(front: &mut Front) {
+    let far = (crate::stages::kit_share() * 20.0) as u32 * 5;
+    let line = format!("Loading the match \u{b7} {far}%");
+    if front.status != line {
+        front.status = line;
+        front.bad = false;
+        front.dirty = true;
     }
 }
 

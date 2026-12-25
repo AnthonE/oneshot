@@ -108,7 +108,7 @@ pub fn draw(
     plasma: Option<Res<crate::look::fx::plasma::Kit>>,
     powerup: Option<Res<crate::look::powerup::Kit>>,
     gen: Option<Res<crate::front::LinkGen>>,
-    level: Res<crate::Built>,
+    (level, in_match): (Res<crate::Built>, Option<Res<crate::front::InMatch>>),
 ) {
     let s = link.0.session();
     if !s.ready || !level.is(gen.as_deref(), s.welcomes) {
@@ -121,6 +121,7 @@ pub fn draw(
     if key != items.built {
         // The level's parts go with the level (`level::build`).
         items.built = key;
+        let titled = in_match.is_some_and(|m| !m.0);
         items.drops = [None; MAX_DROPS];
         items.spare.clear();
         for (i, p) in core.map.pads.iter().enumerate() {
@@ -143,7 +144,10 @@ pub fn draw(
                     Visibility::Hidden,
                 ))
                 .id();
-            if p.arm == sim::arms::FRAGS {
+            if titled && !orb && p.arm != sim::arms::STICKIES {
+                // The guns come in behind the title (`stages.rs`): none is
+                // laid on its backdrop, a few pixels each, to pop in.
+            } else if p.arm == sim::arms::FRAGS {
                 for side in [-1.0, 1.0] {
                     let at = Transform::from_xyz(side * PAD_FRAG_APART_M * 0.5, 0.0, 0.0);
                     frag(&mut commands, &models, at, root);

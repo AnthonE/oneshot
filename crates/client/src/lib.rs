@@ -50,6 +50,7 @@ pub mod scores;
 pub mod settings;
 pub mod shot;
 pub mod sound;
+pub mod stages;
 pub mod sticks;
 pub mod tags;
 pub mod tally;
@@ -499,13 +500,13 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     // A command on something already gone is logged as an error, which fails
     // e2e, and doesn't crash a player's match.
     app.set_error_handler(bevy::ecs::error::error);
-    // Before `AssetPlugin`, which keeps a source already registered: Bevy's
-    // wasm reader panics on a download that breaks mid-body, this one
-    // retries it (`asset_fetch.rs`).
-    #[cfg(target_arch = "wasm32")]
+    // Before `AssetPlugin`, which keeps a source already registered: this one
+    // lets each file go in its turn (`asset_fetch.rs`), as the screens want
+    // them (`stages.rs`).
+    stages::plan();
     app.register_asset_source(bevy::asset::io::AssetSourceId::Default, asset_fetch::source("assets"))
-        // And hands its files over a frame's worth at a time.
-        .add_systems(First, asset_fetch::frame);
+        .add_systems(First, asset_fetch::frame.after(bevy::time::TimeSystems))
+        .add_plugins(stages::plugin);
     app.add_plugins(
         DefaultPlugins
             .set(bevy::log::LogPlugin {
@@ -548,7 +549,6 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     .init_resource::<Look>()
     .init_resource::<Built>()
     .init_resource::<Drawn>()
-    .init_resource::<look::textures::Textures>()
     .init_resource::<hud::HudState>()
     .init_resource::<items::Items>()
     .init_resource::<flags::Flags>()
@@ -587,6 +587,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     // F9's clip of the last half minute, and `--record` (`clip.rs`).
     .add_plugins(clip::plugin)
     .add_plugins(MaterialPlugin::<look::ground::GroundMaterial>::default())
+    .add_plugins(look::textures::plugin)
     // The boxes' weathering (`look/weathering.rs`).
     .add_plugins(look::weathering::plugin)
     // A truck's wear (`look/truck.rs`).
@@ -656,8 +657,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
             look::guns::load,
             look::viewmodel::kit,
             look::counter::setup,
-            look::icons::setup.after(look::guns::load),
-            look::thumbs::setup.after(look::guns::load),
+            look::thumbs::setup,
             arms_setup
                 .after(setup)
                 .after(look::guns::load)
@@ -836,7 +836,17 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
             .before(bevy::transform::TransformSystems::Propagate),
     )
     // Our own hands in view, onto the guns as `draw_view` posed them.
-    .add_systems(Update, (look::icons::develop, look::thumbs::develop))
+    .add_systems(
+        Update,
+        (
+            (
+                look::icons::setup,
+                look::icons::develop.run_if(resource_exists::<look::icons::GunIcons>),
+            )
+                .chain(),
+            (look::thumbs::sit, look::thumbs::develop).chain(),
+        ),
+    )
     .add_systems(
         PostUpdate,
         look::hands::pose.before(bevy::transform::TransformSystems::Propagate),
@@ -2309,7 +2319,7 @@ fn expose(
     // No loading overlay up: the page's splash goes (`web/boot.js`), the
     // title takes clicks.
     set(&o, "loaded", (!cover.up).into());
-    set(&o, "progress", settle.now.fraction().into());
+    set(&o, "progress", settle.fraction().into());
     // What the stream last said, and whether it's over.
     set(&o, "status", st.status.as_str().into());
     set(&o, "cup", st.cup.as_str().into());

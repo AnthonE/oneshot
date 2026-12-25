@@ -1,11 +1,12 @@
 //! Each piece of gear's picture for its card in the armory (`front.rs`),
-//! drawn from its own model as the HUD's gun icons are (`icons.rs`): at
-//! startup every piece is stood three-quarter on, far below the world on a
-//! layer of its own, lit as Triple T is on the title (`portrait.rs`' key,
-//! fill and rim, the world's exposure), in front of a camera of its own
-//! drawing into an image, once its scene is in. Then the cameras stop and
-//! the models go; the images stay. No files: a new model is a new picture,
-//! and a new piece of gear is a line in [`SHOTS`].
+//! drawn from its own model as the HUD's gun icons are (`icons.rs`): the
+//! first time its card is up ([`GearPics::ask`]; its model is fetched then
+//! too) the piece is stood three-quarter on, far below the world on a layer
+//! of its own, lit as Triple T is on the title (`portrait.rs`' key, fill and
+//! rim, the world's exposure), in front of a camera of its own drawing into
+//! an image, once its scene is in. Then the camera stops and the model goes;
+//! the image stays. No files: a new model is a new picture, and a new piece
+//! of gear is a line in [`SHOTS`].
 
 use bevy::app::Propagate;
 use bevy::camera::visibility::RenderLayers;
@@ -102,19 +103,26 @@ const SHOTS: [Shot; 19] = [
     pair(6),
 ];
 
-/// Each piece's picture, by slot and id (none for no gear, or one with no
-/// model yet). Handed out from the start: a card shows it as it is drawn.
-#[derive(Resource, Default)]
+/// Each piece's picture, as [`SHOTS`] has them. Handed out before it is
+/// drawn: a card shows it as it is.
+#[derive(Resource)]
 pub struct GearPics {
-    pics: Vec<(usize, u8, Handle<Image>)>,
+    pics: Vec<Handle<Image>>,
+    fill: Handle<Image>,
+    /// The pieces asked for that wait for their models, and those that sat.
+    asked: Vec<usize>,
+    sat: Vec<usize>,
 }
 
 impl GearPics {
-    pub fn get(&self, slot: usize, g: u8) -> Option<Handle<Image>> {
-        self.pics
-            .iter()
-            .find(|(s, i, _)| *s == slot && *i == g)
-            .map(|(.., h)| h.clone())
+    /// The picture of piece `g` in `slot`, drawn from now on; none for no
+    /// gear, or one with no shot.
+    pub fn ask(&mut self, slot: usize, g: u8) -> Option<Handle<Image>> {
+        let i = SHOTS.iter().position(|s| s.slot == slot && s.g == g)?;
+        if !self.sat.contains(&i) && !self.asked.contains(&i) {
+            self.asked.push(i);
+        }
+        self.pics.get(i).cloned()
     }
 }
 
@@ -140,14 +148,50 @@ pub struct StudioLight;
 #[derive(Component)]
 struct PartOf(Entity);
 
-pub fn setup(mut commands: Commands, models: Res<Models>, mut images: ResMut<Assets<Image>>) {
+pub fn setup(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let mut blank = Image::new_target_texture(THUMB_W, THUMB_H, TextureFormat::Rgba8UnormSrgb, None);
+    blank.sampler = ImageSampler::linear();
+    commands.insert_resource(GearPics {
+        pics: SHOTS.iter().map(|_| images.add(blank.clone())).collect(),
+        fill: images.add(super::fill::cubemap(super::fill::FILL_FACE)),
+        asked: Vec::new(),
+        sat: Vec::new(),
+    });
+}
+
+/// Each piece asked for into the studio, once its models are in.
+pub fn sit(
+    mut commands: Commands,
+    models: Res<Models>,
+    assets: Res<AssetServer>,
+    mut pics: ResMut<GearPics>,
+    lights: Query<(), With<StudioLight>>,
+) {
+    if pics.asked.is_empty() {
+        return;
+    }
     let layer = RenderLayers::layer(LAYER);
-    let fill = images.add(super::fill::cubemap(super::fill::FILL_FACE));
-    let mut pics = GearPics::default();
-    for (i, shot) in SHOTS.iter().enumerate() {
-        let mut image = Image::new_target_texture(THUMB_W, THUMB_H, TextureFormat::Rgba8UnormSrgb, None);
-        image.sampler = ImageSampler::linear();
-        let image = images.add(image);
+    let mut lit = !lights.is_empty();
+    for i in core::mem::take(&mut pics.asked) {
+        let shot = &SHOTS[i];
+        // Its models where they stand (metres, the models' own frame, turned
+        // about +Y, radians).
+        let parts: Vec<(Option<Handle<Scene>>, Vec3, f32)> = match shot.slot {
+            HEAD => vec![(models.head_scene(shot.g), Vec3::ZERO, 0.0)],
+            _ => [LEFT, RIGHT]
+                .into_iter()
+                .map(|side| {
+                    let (x, yaw) = PAIR[side];
+                    (models.boot_scene(shot.g, side), Vec3::new(x, 0.0, 0.0), yaw)
+                })
+                .collect(),
+        };
+        if !parts.iter().flat_map(|p| &p.0).all(|s| assets.is_loaded(s)) {
+            pics.asked.push(i);
+            continue;
+        }
+        pics.sat.push(i);
+        let (image, fill) = (pics.pics[i].clone(), pics.fill.clone());
         let at = STUDIO + Vec3::X * SPACING_M * i as f32;
         let aim = at + shot.aim;
         let cam = commands
@@ -191,18 +235,6 @@ pub fn setup(mut commands: Commands, models: Res<Models>, mut images: ResMut<Ass
                 Propagate(layer.clone()),
             ))
             .id();
-        // Its models where they stand (metres, the models' own frame, turned
-        // about +Y, radians).
-        let parts: Vec<(Option<Handle<Scene>>, Vec3, f32)> = match shot.slot {
-            HEAD => vec![(models.head_scene(shot.g), Vec3::ZERO, 0.0)],
-            _ => [LEFT, RIGHT]
-                .into_iter()
-                .map(|side| {
-                    let (x, yaw) = PAIR[side];
-                    (models.boot_scene(shot.g, side), Vec3::new(x, 0.0, 0.0), yaw)
-                })
-                .collect(),
-        };
         commands.entity(root).insert(Sitter {
             cam,
             parts: parts.len() as u8,
@@ -222,9 +254,15 @@ pub fn setup(mut commands: Commands, models: Res<Models>, mut images: ResMut<Ass
                 ))
                 .observe(dress);
         }
-        pics.pics.push((shot.slot, shot.g, image));
+        if !lit {
+            lit = true;
+            light(&mut commands, &layer);
+        }
     }
-    // The studio's lights, as the title's portrait has them.
+}
+
+/// The studio's lights, as the title's portrait has them.
+fn light(commands: &mut Commands, layer: &RenderLayers) {
     let k = 2f32.powf(super::rig::DAY_EV100 - super::portrait::GATES_EV100);
     for (lux, [r, g, b], from) in super::portrait::LIGHTS {
         commands.spawn((
@@ -239,7 +277,6 @@ pub fn setup(mut commands: Commands, models: Res<Models>, mut images: ResMut<Ass
             StudioLight,
         ));
     }
-    commands.insert_resource(pics);
 }
 
 /// A model's scene is in: it casts no shadow, and its sitter counts it.

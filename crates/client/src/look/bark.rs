@@ -86,16 +86,19 @@ pub struct Kit {
     worn: HashMap<AssetId<StandardMaterial>, Handle<HandMaterial>>,
 }
 
+/// The photograph's two maps: its colour, its relief.
+pub const FILES: [&str; 2] = ["textures/bark_albedo.jpg", "textures/bark_normal.jpg"];
+
 fn load(mut commands: Commands, assets: Res<AssetServer>) {
-    let map = |file: &str, srgb: bool| {
-        assets.load_with_settings(format!("textures/{file}.jpg"), move |s: &mut ImageLoaderSettings| {
+    let map = |file: &'static str, srgb: bool| {
+        assets.load_with_settings(file, move |s: &mut ImageLoaderSettings| {
             s.is_srgb = srgb;
             s.sampler = ImageSampler::Descriptor(super::textures::repeat());
         })
     };
     commands.insert_resource(Kit {
-        colour: map("bark_albedo", true),
-        relief: map("bark_normal", false),
+        colour: map(FILES[0], true),
+        relief: map(FILES[1], false),
         mipped: false,
         worn: HashMap::new(),
     });
