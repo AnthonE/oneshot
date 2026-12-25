@@ -52,11 +52,12 @@ const gfxOpts = [
    display.rs). Esc is the game's menu key and a browser also ends a
    page's fullscreen on it: while fullscreen, Keyboard Lock (Chromium)
    hands Esc to the game, and holding it still leaves, as the browser
-   says. Elsewhere the row follows the browser out. */
+   says. W too, so that with Ctrl held (bound to crouch) it walks ahead
+   and doesn't close the tab. Elsewhere the row follows the browser out. */
 document.addEventListener('fullscreenchange', () => {
   const kb = navigator.keyboard;
   if (!kb || !kb.lock) return;
-  if (document.fullscreenElement) kb.lock(['Escape']).catch(() => {});
+  if (document.fullscreenElement) kb.lock(['Escape', 'KeyW']).catch(() => {});
   else kb.unlock();
 });
 /* A phone's first tap takes the whole screen, on its side: the browser's
@@ -346,6 +347,7 @@ window.__oneshotGpuError = (msg, kind) => {
   const a = document.createElement('a');
   a.href = u.toString();
   a.textContent = 'RELOAD WITH WEBGL2';
+  a.addEventListener('click', () => { switching = true; });
   bar.append('THE GRAPHICS CARD REFUSED PART OF THE FRAME UNDER WEBGPU (ESC TO CLICK)', a);
   bar.title = String(msg).slice(0, 400);
   document.body.append(bar);
@@ -472,6 +474,17 @@ addEventListener('unhandledrejection', (e) => { if (trap(e.reason)) stopped(Stri
    still picture with no word said and none sent. The WebGPU module's
    own is `__oneshotGpuError` above. */
 document.getElementById('game').addEventListener('webglcontextlost', () => stopped(LOST, 'gpu', LOST_WORDS));
+
+/* Closing the tab in a match asks first: a slip (Ctrl+W, with Ctrl bound
+   to crouch) would cost the match. Not once it is over (its report is up),
+   nor one only watched, nor when the page goes by itself (a crash's
+   RELOAD, over to WebGL2). */
+addEventListener('beforeunload', (e) => {
+  const o = window.__oneshot;
+  if (!o?.in_match || o.watching || o.ended || o.carnage || crashed || switching) return;
+  e.preventDefault();
+  e.returnValue = true;
+});
 
 /* ── the last breath ─────────────────────────────────────────────────
    A browser that is killed, a tab out of memory and a machine that

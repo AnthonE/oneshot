@@ -2245,6 +2245,8 @@ fn expose(
         js_sys::Array::of4(&decoded.into(), &loading.into(), &sent.into(), &said.into()).into(),
     );
     set(&o, "in_match", matched.into());
+    // Watching one (`MODE_WATCH`), in nobody's seat.
+    set(&o, "watching", (matched && s.watch).into());
     // The party as this page sees it (ci/party.mjs).
     if let Some(p) = party {
         let po = js_sys::Object::new();

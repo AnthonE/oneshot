@@ -300,6 +300,16 @@ const fn m(b: MouseButton) -> Option<Bind> {
     Some(Bind::Mouse(b))
 }
 
+/// Crouch: Ctrl, Halo 2's; on the page C alone. There Ctrl with W, a
+/// crouched walk ahead, closes the tab, and no page can stop it.
+const fn crouch(web: bool) -> [Option<Bind>; 2] {
+    if web {
+        [k(KeyCode::KeyC), None]
+    } else {
+        [k(KeyCode::ControlLeft), k(KeyCode::KeyC)]
+    }
+}
+
 /// Every action, its file word, its name and its defaults: Halo 2's on a
 /// PC (the module header), the arrows and a few old keys as alternates.
 pub static SPECS: [Spec; COUNT] = [
@@ -355,7 +365,7 @@ pub static SPECS: [Spec; COUNT] = [
         action: Action::Crouch,
         token: "crouch",
         name: "Crouch",
-        default: [k(KeyCode::ControlLeft), k(KeyCode::KeyC)],
+        default: crouch(cfg!(target_arch = "wasm32")),
     },
     Spec {
         action: Action::Boost,
@@ -628,6 +638,7 @@ mod tests {
         assert_eq!(b.key(Action::Use), "E");
         assert_eq!(b.key(Action::Swap), "1");
         assert_eq!(b.key(Action::Crouch), "CTRL");
+        assert_eq!(crouch(true), [k(KeyCode::KeyC), None], "never Ctrl in a browser");
         assert_eq!(b.key(Action::Boost), "SHIFT");
         assert_eq!(b.key(Action::Jump), "SPACE");
         assert_eq!(b.key(Action::Scores), "TAB");
