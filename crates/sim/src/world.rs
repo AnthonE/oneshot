@@ -124,6 +124,17 @@ impl Rules {
         }
     }
 
+    /// Team Slayer, four a side on the arenas: first side to 50, or the
+    /// most at 10 minutes. Casual, bots in the empty seats.
+    pub fn team_slayer() -> Rules {
+        Rules {
+            time_limit_ms: 600_000,
+            loadout: [crate::arms::BR, crate::arms::MAGNUM],
+            seats: 8,
+            ..Rules::big_team()
+        }
+    }
+
     /// Big Team by flags, not as it is served (`big_team`): Capture the
     /// Flag at its sixteen seats, first side to 3 captures, or the most at
     /// 15 minutes.

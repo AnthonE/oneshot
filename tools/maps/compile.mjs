@@ -186,7 +186,7 @@ export const WEAPONS = { ar: 'AR', br: 'BR', magnum: 'MAGNUM', sniper: 'SNIPER',
   overshield: 'OVERSHIELD', camo: 'CAMO', frags: 'FRAGS', stickies: 'STICKIES' };
 const TEAMS = { red: 0, blue: 1, any: 255 };
 /** sim::map::ROT_*: the rotations a map may name in `modes`. */
-export const ROTATIONS = { casual: 1, duel: 2, doubles: 4, ffa: 8, gun_game: 16, cup: 32, big_team: 64, ctf: 128, siege: 256 };
+export const ROTATIONS = { casual: 1, duel: 2, doubles: 4, ffa: 8, gun_game: 16, cup: 32, big_team: 64, ctf: 128, siege: 256, team_slayer: 512 };
 /** sim::consts::SIEGE_GENS: a side's generators. */
 const SIEGE_GENS = 3;
 // Caps the sim holds (crates/sim/src/consts.rs MAX_PADS) and sanity.

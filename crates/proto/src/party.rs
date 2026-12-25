@@ -112,7 +112,12 @@ pub const PLAYING_NONE: u8 = 15;
 pub fn shared(mode: u8) -> bool {
     matches!(
         mode,
-        crate::MODE_FFA | crate::MODE_GUN_GAME | crate::MODE_BIG_TEAM | crate::MODE_CTF | crate::MODE_SIEGE
+        crate::MODE_FFA
+            | crate::MODE_GUN_GAME
+            | crate::MODE_BIG_TEAM
+            | crate::MODE_CTF
+            | crate::MODE_SIEGE
+            | crate::MODE_TEAM_SLAYER
     )
 }
 

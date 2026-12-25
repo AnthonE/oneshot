@@ -114,17 +114,23 @@ struct Mode {
 }
 
 /// What the play panel offers, in its order: Big Team, the pick it opens
-/// on (a match of bots to walk into with nobody online), Siege, and free
-/// for all. The rest of [`MODES`] are held off the list while the game is
-/// young (a link, `--mode`, a party's room and a friend's match still find
-/// them), the 1v1s among them: the bot duel and the rated one.
-const LISTED: [u8; 3] = [proto::MODE_BIG_TEAM, proto::MODE_SIEGE, proto::MODE_FFA];
+/// on (a match of bots to walk into with nobody online), Team Slayer on the
+/// arenas (the fight is seconds away), Siege, and free for all. The rest of
+/// [`MODES`] are held off the list while the game is young (a link,
+/// `--mode`, a party's room and a friend's match still find them), the 1v1s
+/// among them: the bot duel and the rated one.
+const LISTED: [u8; 4] = [
+    proto::MODE_BIG_TEAM,
+    proto::MODE_TEAM_SLAYER,
+    proto::MODE_SIEGE,
+    proto::MODE_FFA,
+];
 /// The mode the title opens on, and the one picked when the server shuts
 /// the one that was (the server plays a shut mode as this: its hub).
 const DEFAULT_MODE: u8 = proto::MODE_BIG_TEAM;
 
 /// Every mode the title can name (a friend's match, a party's, a link's).
-const MODES: [Mode; 10] = [
+const MODES: [Mode; 11] = [
     Mode {
         id: proto::MODE_CASUAL,
         name: "VS THE BOT",
@@ -156,6 +162,14 @@ const MODES: [Mode; 10] = [
         about: "Team Slayer on terrain, with vehicles. First side to 50 kills. Bots fill the empty seats.",
         ranked: false,
         tag: "mode6",
+    },
+    Mode {
+        id: proto::MODE_TEAM_SLAYER,
+        name: "TEAM SLAYER",
+        short: "4V4 · ARENAS",
+        about: "Four a side on the arenas, battle rifles. First side to 50 kills. Bots fill the empty seats.",
+        ranked: false,
+        tag: "mode11",
     },
     Mode {
         id: proto::MODE_CTF,

@@ -283,6 +283,7 @@ fn every_rotation_has_a_map() {
         (ROT_BIG_TEAM, "big team"),
         (ROT_CTF, "ctf"),
         (ROT_SIEGE, "siege"),
+        (ROT_TEAM_SLAYER, "team slayer"),
     ] {
         assert!(ALL.iter().any(|d| d.plays(rot)), "no map plays {name}");
         for d in ALL.iter().filter(|d| d.practice) {

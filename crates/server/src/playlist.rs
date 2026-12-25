@@ -1,6 +1,7 @@
 //! Which casual modes are open, by how many are online: with few players,
-//! two playlists (Big Team, where a lone player still has a match of bots
-//! to walk into, and free for all), not six where each fights bots alone.
+//! three playlists (Big Team, where a lone player still has a match of bots
+//! to walk into, Team Slayer on the arenas, and free for all), not seven
+//! where each fights bots alone.
 //! A mode opens at its count in [`OPENS_AT`]; one closed stays playable
 //! while a public room of it has a person in it (a friend can still
 //! follow, and a dip in the count never strands a room). A closed mode
@@ -15,7 +16,8 @@ pub const HUB: u8 = MODE_BIG_TEAM;
 
 /// Each gated mode and the players online it opens at (the title's and
 /// the matches' together): low while the game is young, so a mode opens
-/// once a few could meet in it. Big Team and free for all are never gated.
+/// once a few could meet in it. Big Team, Team Slayer and free for all are
+/// never gated.
 pub const OPENS_AT: [(u8, usize); 3] = [(MODE_GUN_GAME, 4), (MODE_CTF, 6), (MODE_SIEGE, 8)];
 
 /// What `--all-modes` opens: every mode, whatever the count.
@@ -49,7 +51,7 @@ pub fn route(mode: u8, open: u16, private: bool) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proto::MODE_FFA;
+    use proto::{MODE_FFA, MODE_TEAM_SLAYER};
 
     #[test]
     fn few_online_play_big_team_or_free_for_all() {
@@ -57,6 +59,7 @@ mod tests {
         let m = open(0, 0);
         assert_eq!(route(MODE_BIG_TEAM, m, false), MODE_BIG_TEAM);
         assert_eq!(route(MODE_FFA, m, false), MODE_FFA);
+        assert_eq!(route(MODE_TEAM_SLAYER, m, false), MODE_TEAM_SLAYER);
         assert_eq!(route(MODE_CASUAL, m, false), MODE_CASUAL, "the bot duel is practice");
         for mode in [MODE_GUN_GAME, MODE_CTF, MODE_SIEGE] {
             assert_eq!(route(mode, m, false), HUB);

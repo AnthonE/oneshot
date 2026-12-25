@@ -44,7 +44,7 @@ use std::time::{Duration, Instant};
 
 use proto::{
     frame_msg, InputMsg, Msg, Name, MODE_BIG_TEAM, MODE_CASUAL, MODE_CTF, MODE_CUP, MODE_DOUBLES, MODE_DUEL, MODE_FFA,
-    MODE_GUN_GAME, MODE_SIEGE,
+    MODE_GUN_GAME, MODE_SIEGE, MODE_TEAM_SLAYER,
 };
 use rayon::prelude::*;
 use room::Room;
@@ -218,6 +218,7 @@ pub struct Config {
     pub big_team: Rules,
     pub ctf: Rules,
     pub siege: Rules,
+    pub team_slayer: Rules,
     /// Ranked rooms' rules.
     pub duel: Rules,
     pub doubles: Rules,
@@ -330,6 +331,7 @@ impl Default for Config {
             big_team: Rules::big_team(),
             ctf: Rules::ctf(),
             siege: Rules::siege(),
+            team_slayer: Rules::team_slayer(),
             duel: Rules::duel(),
             doubles: Rules::doubles(),
             cup: Rules {
@@ -886,6 +888,7 @@ fn rotation_of(mode: u8) -> u16 {
         MODE_BIG_TEAM => ROT_BIG_TEAM,
         MODE_CTF => ROT_CTF,
         MODE_SIEGE => ROT_SIEGE,
+        MODE_TEAM_SLAYER => ROT_TEAM_SLAYER,
         _ => ROT_CASUAL,
     }
 }
@@ -1047,6 +1050,7 @@ impl Sim {
             MODE_BIG_TEAM => self.cfg.big_team,
             MODE_CTF => self.cfg.ctf,
             MODE_SIEGE => self.cfg.siege,
+            MODE_TEAM_SLAYER => self.cfg.team_slayer,
             MODE_GUN_GAME => self.cfg.gun_game,
             _ if ranked => self.cfg.duel,
             _ => self.cfg.rules,
@@ -1172,7 +1176,7 @@ impl Sim {
                             continue;
                         }
                         let mode = match mode {
-                            MODE_FFA | MODE_GUN_GAME | MODE_BIG_TEAM | MODE_CTF | MODE_SIEGE => mode,
+                            m if proto::party::shared(m) => mode,
                             _ => MODE_CASUAL,
                         };
                         // A mode closed for want of players is played where
@@ -2071,6 +2075,7 @@ fn mode_name(mode: u8) -> &'static str {
         MODE_BIG_TEAM => "Big Team",
         MODE_CTF => "Capture the Flag",
         MODE_SIEGE => "Siege",
+        MODE_TEAM_SLAYER => "Team Slayer",
         _ => "Against the bot",
     }
 }
