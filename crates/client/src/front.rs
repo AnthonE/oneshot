@@ -3092,6 +3092,11 @@ fn poll(
                 // Never a progress line in red: the refusal, or that it closed.
                 front.status = if e.is_empty() {
                     "The server closed the connection".into()
+                } else if e.starts_with("connect:") {
+                    // The browser's own words (`client_net::web::open`) go
+                    // to the console: they name no cause a player can act on.
+                    warn!("oneshot: {e}");
+                    "Can't reach the game. This network may block it: try another one, or a phone's hotspot".into()
                 } else {
                     e
                 };

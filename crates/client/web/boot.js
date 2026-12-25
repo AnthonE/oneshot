@@ -775,8 +775,31 @@ function clipButtons(styles) {
 }
 $c('clip-close').addEventListener('click', () => { clipReset(); clipUi.tape = null; $c('clip').hidden = true; });
 
+/* Whether this browser can play at all, told before the download and not
+   after it: the game speaks WebTransport (Safari's from 26.4, on an iPhone
+   whatever the browser) and draws with WebGPU or WebGL2. The words for
+   whoever can't, or null. */
+async function cantPlay() {
+  if (!('WebTransport' in window)) {
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    return ios
+      ? 'The game needs iOS 26.4 or later: Settings, General, Software Update'
+      : 'This browser can\'t reach the game. Chrome, Edge, Firefox and Safari 26.4 or later can';
+  }
+  const gl = document.createElement('canvas').getContext('webgl2');
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  if (gl || (await gpuProbe).ok) return null;
+  return 'This browser can\'t draw the game (no WebGL2). Turn on its hardware acceleration, or try another browser';
+}
+
 let base = '';
 try {
+  const cant = params.has('pose') ? null : await cantPlay();
+  if (cant) {
+    say(cant, true);
+    await new Promise(() => {}); // nothing more for the page to do
+  }
   buildInfo = await built;
   mods = buildInfo?.modules ?? null;
   let { gfx, why } = await pickModule();

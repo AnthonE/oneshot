@@ -78,11 +78,7 @@ impl WebLobby {
             h.set_value_u8_array(&bytes);
             opts.set_server_certificate_hashes(&[h]);
         }
-        let transport =
-            WebTransport::new_with_options(&format!("https://{addr}/"), &opts).map_err(|e| js_err("connect", &e))?;
-        JsFuture::from(transport.ready())
-            .await
-            .map_err(|e| js_err("connect", &e))?;
+        let transport = crate::web::open(&format!("https://{addr}/"), &opts).await?;
         let bidi: web_sys::WebTransportBidirectionalStream = JsFuture::from(transport.create_bidirectional_stream())
             .await
             .map_err(|e| js_err("stream", &e))?

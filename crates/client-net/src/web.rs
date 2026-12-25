@@ -34,6 +34,28 @@ pub(crate) fn js_err(what: &str, v: &JsValue) -> JsValue {
     JsValue::from_str(&format!("{what}: {msg}"))
 }
 
+/// A connection not open by now won't be: a network that drops the game's
+/// packets says nothing, and a browser may wait on it for a minute.
+const CONNECT_MS: i32 = 12_000;
+
+/// The connection, open, or why not (`connect: ...`).
+pub(crate) async fn open(url: &str, opts: &web_sys::WebTransportOptions) -> Result<WebTransport, JsValue> {
+    let t = WebTransport::new_with_options(url, opts).map_err(|e| js_err("connect", &e))?;
+    let late = js_sys::Promise::new(&mut |_, no| {
+        if let Some(w) = web_sys::window() {
+            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&no, CONNECT_MS);
+        }
+    });
+    let first = js_sys::Promise::race(&js_sys::Array::of2(&t.ready(), &late));
+    match JsFuture::from(first).await {
+        Ok(_) => Ok(t),
+        Err(e) => {
+            t.close();
+            Err(js_err("connect", &e))
+        }
+    }
+}
+
 fn now_ms() -> f64 {
     // Read a dozen times a frame: the page's clock found once.
     thread_local! {
@@ -254,10 +276,7 @@ impl Client {
             opts.set_server_certificate_hashes(&[h]);
         }
         let url = format!("https://{addr}/");
-        let transport = WebTransport::new_with_options(&url, &opts).map_err(|e| js_err("connect", &e))?;
-        JsFuture::from(transport.ready())
-            .await
-            .map_err(|e| js_err("connect", &e))?;
+        let transport = open(&url, &opts).await?;
 
         let bidi: web_sys::WebTransportBidirectionalStream = JsFuture::from(transport.create_bidirectional_stream())
             .await
