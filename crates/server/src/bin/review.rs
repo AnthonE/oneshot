@@ -219,8 +219,8 @@ fn show(replays: &Path, id: &str) {
 
 /// A wallet's profile, a match a line, then the median of each number.
 fn profile(replays: &Path, wallet: &str) {
-    if !proto::party::is_wallet(wallet) {
-        die(&format!("{wallet}: not a wallet"));
+    if !proto::party::is_player(wallet) {
+        die(&format!("{wallet}: not a wallet or an acct_ id"));
     }
     let p = replays.join(server::PROFILES).join(format!("{wallet}.jsonl"));
     let text = std::fs::read_to_string(&p).unwrap_or_else(|e| die(&format!("{}: {e}", p.display())));

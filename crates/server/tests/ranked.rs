@@ -3,8 +3,8 @@
 //! matched, play it out, and see the salt revealed; the result reaches the
 //! stand-in signed with the server's key; the replay on disk re-runs to the
 //! same hash, and the report's evidence names it. And what is refused: a
-//! ranked player without a wallet, a pass whose nonce was already used, and
-//! a wallet the game has banned. What each signed-in player did, ranked or
+//! guest, a pass whose nonce was already used, and a wallet the game has
+//! banned. What each signed-in player did, ranked or
 //! casual, reaches the game's stats on the stand-in the same way, and
 //! `online.json` lists them while they play.
 
@@ -292,13 +292,20 @@ async fn a_ranked_duel_is_matched_played_reported_and_replays() {
     .unwrap();
     let http = h.http.unwrap();
 
-    // Refused: ranked without a wallet; a nonce used twice.
+    // Refused: ranked as a guest; a nonce used twice.
     let n = nonce(http).await;
-    let got = play(&h, &pass(None, &n), MODE_DUEL).await;
+    let got = play(&h, "", MODE_DUEL).await;
     assert_eq!(
         got,
         vec![Msg::Refuse {
             reason: proto::REFUSE_NEEDS_WALLET
+        }]
+    );
+    let got = play(&h, &pass(Some(BANNED), &n), MODE_DUEL).await;
+    assert_eq!(
+        got,
+        vec![Msg::Refuse {
+            reason: proto::REFUSE_BANNED
         }]
     );
     let got = play(&h, &pass(Some(WALLETS[0]), &n), MODE_DUEL).await;
@@ -306,13 +313,6 @@ async fn a_ranked_duel_is_matched_played_reported_and_replays() {
         got,
         vec![Msg::Refuse {
             reason: proto::REFUSE_PASS
-        }]
-    );
-    let got = play(&h, &pass(Some(BANNED), &nonce(http).await), MODE_DUEL).await;
-    assert_eq!(
-        got,
-        vec![Msg::Refuse {
-            reason: proto::REFUSE_BANNED
         }]
     );
 
@@ -795,6 +795,62 @@ async fn a_cup_plays_its_heats_and_its_final_and_waits_on_a_review() {
         let bytes = std::fs::read(dir.join(heat["replay"].as_str().unwrap())).expect("the heat's replay");
         room::replay::verify(&bytes).expect("replays");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_login_with_no_wallet_plays_ranked_and_is_rated_as_itself() {
+    let (origin, seen) = stand_in(false).await;
+    let dir: PathBuf = std::env::temp_dir().join(format!("oneshot-login-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let key_path = dir.join("server.pem");
+    std::fs::write(&key_path, pem(&SERVER_SEED)).unwrap();
+    let account = Ed25519KeyPair::from_seed_unchecked(&ACCOUNT_SEED).unwrap();
+    let h = server::run(server::Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        http: Some("127.0.0.1:0".parse().unwrap()),
+        duel: Rules {
+            time_limit_ms: 3000,
+            ..Rules::duel()
+        },
+        domains: vec!["127.0.0.1".into()],
+        elo_pubkey: Some(account.public_key().as_ref().try_into().unwrap()),
+        elo_origin: origin,
+        elo_key: Some((key_path, "t-1".into())),
+        replays: Some(dir.clone()),
+        ..server::Config::default()
+    })
+    .await
+    .unwrap();
+    let http = h.http.unwrap();
+    let (login, wallet) = (
+        pass(None, &nonce(http).await),
+        pass(Some(WALLETS[1]), &nonce(http).await),
+    );
+    let (a, b) = tokio::join!(play(&h, &login, MODE_DUEL), play(&h, &wallet, MODE_DUEL));
+    assert_eq!((a.last(), b.last()), (Some(&Msg::Bye), Some(&Msg::Bye)));
+    let mut rated = None;
+    for _ in 0..50 {
+        rated = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(l, _, _)| l.starts_with("POST /api/ratings/oneshot/report "))
+            .map(|(_, _, b)| b.clone());
+        if rated.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let v: serde_json::Value = serde_json::from_str(&rated.expect("reported")).unwrap();
+    let mut players: Vec<&str> = v["matches"][0]["teams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["players"][0].as_str().unwrap())
+        .collect();
+    players.sort();
+    assert_eq!(players, [WALLETS[1], "acct_0123456789abcdef0123"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -699,7 +699,7 @@ async fn jobs(ctx: Arc<Ctx>, mut rx: tmpsc::UnboundedReceiver<Job>) {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| d.as_secs());
                     for seat in doc["seats"].as_array().into_iter().flatten() {
-                        let Some(wallet) = seat["wallet"].as_str().filter(|w| proto::party::is_wallet(w)) else {
+                        let Some(wallet) = seat["wallet"].as_str().filter(|w| proto::party::is_player(w)) else {
                             continue;
                         };
                         let line = serde_json::json!({

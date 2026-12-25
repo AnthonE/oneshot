@@ -864,7 +864,7 @@ async function walletAccount(w) {
  * server hands out the nonce the pass must carry; one is fetched ahead so
  * the popup opens on the click itself. Resolves to `{pass, wallet}`, or
  * `{}` (not signed in: the title's SIGN IN asks) when it was not a click
- * and there is no account; ranked needs the wallet. `fn` is null (and
+ * and there is no account; ranked needs a sign-in. `fn` is null (and
  * `off` says why) when there is no sign-in here. `fn.auto`: there is an
  * account, so the game signs in as it starts (door.rs). */
 async function setupSignIn(info) {

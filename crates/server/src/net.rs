@@ -749,8 +749,9 @@ async fn session(
             tx,
         },
         MODE_DUEL | MODE_DOUBLES | MODE_CUP => {
-            // Ranked is a wallet's: that is what a rating belongs to.
-            let Some(wallet) = who.and_then(|p| p.wallet) else {
+            // Ranked is for whoever signed in: a rating is their wallet's, or
+            // the login's own when it has none.
+            let Some(wallet) = who.filter(|p| p.signed()).map(|p| p.id) else {
                 return refuse(&mut send, proto::REFUSE_NEEDS_WALLET, &ctx).await;
             };
             // A ban is a person's call on a reviewed replay; a list that
@@ -771,7 +772,7 @@ async fn session(
                     Some(sit) if mode == MODE_DOUBLES => ctx.lobby.parties().present_members(sit.code),
                     _ => Vec::new(),
                 };
-                if party.iter().any(|m| !m.starts_with("0x") && m.len() < 32) {
+                if party.iter().any(|m| !proto::party::is_player(m)) {
                     return refuse(&mut send, proto::REFUSE_PARTY_MODE, &ctx).await;
                 }
                 let players = if party.len() > 1 { party } else { vec![wallet.clone()] };

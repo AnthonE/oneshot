@@ -668,8 +668,7 @@ pub const MAX_REPORTS: usize = 500;
 /// Whether `id` is a player Elo Pros keeps a record for: a wallet, or an
 /// account's own id (`gamestats._PLAYER_RE`).
 pub fn is_player(id: &str) -> bool {
-    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
-    proto::party::is_wallet(id) || id.strip_prefix("acct_").is_some_and(|h| hex(h, 20))
+    proto::party::is_player(id)
 }
 
 #[cfg(test)]

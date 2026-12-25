@@ -123,12 +123,12 @@ pub struct Parties {
 }
 
 /// Whether a party of `n` fits `mode`: ranked Duel and the bot are one
-/// player's; Doubles two at most, with wallets; the rest a side's worth.
-pub fn fits(mode: u8, n: usize, wallets: usize) -> bool {
+/// player's; Doubles two at most, signed in; the rest a side's worth.
+pub fn fits(mode: u8, n: usize, signed: usize) -> bool {
     match mode {
         proto::MODE_CASUAL | proto::MODE_DUEL => n == 1,
-        proto::MODE_DOUBLES => n <= 2 && wallets == n,
-        proto::MODE_CUP => wallets == n,
+        proto::MODE_DOUBLES => n <= 2 && signed == n,
+        proto::MODE_CUP => signed == n,
         proto::MODE_FFA | proto::MODE_GUN_GAME => n <= 8,
         proto::MODE_CTF => n <= 4,
         proto::MODE_BIG_TEAM | proto::MODE_SIEGE => n <= MAX_PARTY,
@@ -551,11 +551,11 @@ impl Parties {
                 let mode = (arg & 0xff) as u8;
                 let private = arg & pp::START_PRIVATE != 0;
                 let here: Vec<&Seat> = p.seats.iter().filter(|s| s.session.is_some()).collect();
-                let wallets = here
+                let signed = here
                     .iter()
-                    .filter(|s| proto::party::is_wallet(s.player.as_str()))
+                    .filter(|s| proto::party::is_player(s.player.as_str()))
                     .count();
-                if !fits(mode, here.len(), wallets) {
+                if !fits(mode, here.len(), signed) {
                     return Err(proto::REFUSE_PARTY_MODE);
                 }
                 let out = here
@@ -908,7 +908,7 @@ mod tests {
         assert_eq!(
             refused(&ps.act(1, pp::ACT_START, proto::MODE_DOUBLES as u32), 1),
             Some(proto::REFUSE_PARTY_MODE),
-            "ranked needs everyone's wallet"
+            "ranked needs everyone signed in"
         );
         let out = ps.act(1, pp::ACT_START, proto::MODE_BIG_TEAM as u32 | pp::START_PRIVATE);
         assert_eq!(out.len(), 2);

@@ -229,8 +229,9 @@ tools/fx-sync.sh [GATES_DIR]                         # the fx crate and fxstrip 
   server's hash is a bug in the sim or the room, never in the replay.
 - **Production never pins.** With `--cert`, `server.json` sends no hash;
   SIGTERM drains, SIGHUP reloads the certificate (`ops/README.md`).
-- **Ranked is a wallet's.** A pass without a wallet plays casual; a rating
-  is reported only for wallets. A cup is ranked.
+- **Ranked is for whoever signs in** (operator, 2026-12-25): a rating is
+  their wallet's, or the login's own `acct_` id when it has none. A guest
+  plays casual. A cup is ranked.
 - **Skins are cosmetic and checked:** worn only if the wallet owns it,
   never in the sim, a hitbox or a sound. A skin may glow, never hide: it
   shows its wearer more, never less.

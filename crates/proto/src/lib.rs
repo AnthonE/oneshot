@@ -2145,11 +2145,11 @@ pub const REFUSE_VERSION: u8 = 1;
 pub const REFUSE_FULL: u8 = 2;
 /// The pass didn't check out (signature, game, host, nonce or time).
 pub const REFUSE_PASS: u8 = 3;
-/// Ranked needs a pass with a wallet: ratings are a wallet's.
+/// Ranked needs a sign-in: a rating is a wallet's, or a login's own.
 pub const REFUSE_NEEDS_WALLET: u8 = 4;
 /// This wallet is already queued or playing.
 pub const REFUSE_BUSY: u8 = 5;
-/// The game has banned this wallet from ranked (Elo Pros `/bans/oneshot`).
+/// The game has banned this player from ranked (Elo Pros `/bans/oneshot`).
 pub const REFUSE_BANNED: u8 = 6;
 /// No party has that code (any more).
 pub const REFUSE_NO_PARTY: u8 = 7;

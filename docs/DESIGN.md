@@ -374,8 +374,9 @@ runs. A no-spread cheat has nothing to cancel.
   `POST /api/account/play`; the server verifies it offline against
   `/api/account/pubkey` (Gates' `server/src/auth.rs` `verify_pass`). It covers
   EVM and Solana wallets and Elo logins.
-- **Ranked needs a wallet.** `ratings.py` refuses login-only `acct_` ids. A
-  login plays casual.
+- **Ranked needs a sign-in, not a wallet** (operator, 2026-12-25). A login
+  with no wallet is rated as its `acct_` id. Its rating moves to a wallet only
+  when its holder says so on Elo Pros, since the match log is public.
 - **One seat per wallet per match.**
 - **Parties, friends, voice** (`server/src/party.rs`, `lobby.rs`; the
   client's `party.rs`, PARTY and FRIENDS on the title): the game keeps a

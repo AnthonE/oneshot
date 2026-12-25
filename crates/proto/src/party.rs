@@ -195,6 +195,16 @@ pub fn is_wallet(id: &str) -> bool {
     hex || base58
 }
 
+/// Whether `id` is someone signed in: a wallet, or an Elo Pros account's own
+/// `acct_` id when it has none. What ranked needs, and whom Elo Pros keeps a
+/// rating and a record for.
+pub fn is_player(id: &str) -> bool {
+    is_wallet(id)
+        || id
+            .strip_prefix("acct_")
+            .is_some_and(|h| h.len() == 20 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// A wallet's one spelling: an `0x` address is lower-case; base58 is exactly
 /// as written, because lower-casing it names somebody else.
 pub fn spell(id: &str) -> String {
@@ -232,9 +242,9 @@ impl Member {
         playing: PLAYING_NONE,
     };
 
-    /// Signed in with a wallet: what ranked needs.
-    pub fn wallet(&self) -> bool {
-        is_wallet(self.player.as_str())
+    /// Signed in, with a wallet or without: what ranked needs.
+    pub fn signed(&self) -> bool {
+        is_player(self.player.as_str())
     }
 }
 
@@ -360,9 +370,11 @@ mod tests {
         assert_eq!(p.as_str(), w, "its case is part of it");
         let mut m = Member::EMPTY;
         m.player = p;
-        assert!(m.wallet());
+        assert!(m.signed());
         assert!(is_wallet("0x00000000000000000000000000000000000000aa"));
         assert!(!is_wallet("acct_0123456789abcdef0123"));
+        assert!(is_player("acct_0123456789abcdef0123") && is_player(w));
+        assert!(!is_player("acct_0123") && !is_player("short") && !is_player(""));
         assert!(!is_wallet("short"));
         assert!(
             !is_wallet("0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl"),
