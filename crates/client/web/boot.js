@@ -486,6 +486,64 @@ addEventListener('beforeunload', (e) => {
   e.returnValue = true;
 });
 
+/* ── how far a visit gets ────────────────────────────────────────────
+   A note to the server at each step of a visit, once each, so the step
+   that loses people shows (crates/server/src/visits.rs counts them by the
+   day): the page open, the game running, its title up, the server
+   reached, in a match, a kill, a match seen to its end, another begun; on
+   the way out, how long it stayed. It says the step, the seconds since the
+   page opened, which module draws (once picked), whether a finger plays
+   and whether the browser has WebTransport: nothing of who. Not a
+   picture's run or the autopilot's. */
+if (!params.has('pose') && !flag('autoplay')) {
+  // Over to WebGL2 by itself (`gpuFallBack`) it is still the one visit:
+  // what it had sent, and its seconds, go on in the page that comes.
+  const GOES_ON = 'oneshot.visit';
+  let sent = new Set();
+  let had = 0;
+  try {
+    const was = JSON.parse(sessionStorage.getItem(GOES_ON));
+    sessionStorage.removeItem(GOES_ON);
+    if (was) [sent, had] = [new Set(was.sent), was.s];
+  } catch { /* storage blocked */ }
+  const secs = () => Math.round(had + performance.now() / 1000);
+  let at = null;
+  const step = (name) => {
+    if (sent.has(name)) return;
+    sent.add(name);
+    const note = JSON.stringify({
+      step: name, s: secs(), gfx: window.__oneshotGfx || '', touch: fingers, wt: 'WebTransport' in window,
+    });
+    const send = () => { try { navigator.sendBeacon(`${at}visit`, note); } catch { /* not counted */ } };
+    if (at !== null) send();
+    else origin.then((o) => { at = o; send(); }).catch(() => { /* the page says so */ });
+  };
+  step('open');
+  let within = false;
+  setInterval(() => {
+    const o = window.__oneshot;
+    if (!o) return;
+    step('game');
+    // In order, whichever came first: the server answers while the title
+    // still loads, and a friend's link goes through the title in a blink.
+    const now = !!(o.in_match && o.connected);
+    const up = now || (o.loaded && o.screen === 'title');
+    if (up) step('title');
+    if (now || (up && o.party?.connected)) step('server');
+    // Whoever watches is in nobody's seat.
+    if (!o.in_match) within = false;
+    if (!now || o.watching) return;
+    if (!within) step(sent.has('match') ? 'again' : 'match');
+    within = true;
+    if (o.kills > 0) step('kill');
+    if (o.carnage) step('end');
+  }, 500);
+  addEventListener('pagehide', () => {
+    if (!switching) { step('left'); return; }
+    try { sessionStorage.setItem(GOES_ON, JSON.stringify({ sent: [...sent], s: secs() })); } catch { /* counted twice */ }
+  });
+}
+
 /* ── the last breath ─────────────────────────────────────────────────
    A browser that is killed, a tab out of memory and a machine that
    stops all take the page with them, and nothing above gets a word

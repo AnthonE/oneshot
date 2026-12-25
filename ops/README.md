@@ -22,7 +22,7 @@ differences a ranked game needs:
 | Certificate | `/home/master/oneshot-certs/{fullchain,privkey}.pem` | Let's Encrypt for `game.elopros.com`, copied by `certbot-deploy-hook.sh` |
 | Binaries | `/home/master/oneshot-deploy/{a,b}/` with each slot's `slot.env` | `ci/deploy_server.sh` |
 | `online.json`, `status.json` | `https://game.elopros.com/oneshot/…` | either slot, for both: each writes its roster to `oneshot-data/online/` (`--roster-dir`) |
-| Data, shared | `/home/master/oneshot-data/` | `replays/` (with `review/`, `cups/`, `unreported/`), `bugs/`, `server.pem`, `nonce.key`, `live`, `online/` |
+| Data, shared | `/home/master/oneshot-data/` | `replays/` (with `review/`, `cups/`, `unreported/`), `bugs/`, `visits/`, `server.pem`, `nonce.key`, `live`, `online/` |
 
 No Docker; no `cargo` at run time. A slot runs its own staged binary, never
 the checkout, and never the other slot's.
@@ -151,6 +151,15 @@ renamed or removed; dropping it archives it on their profile.
   30; nginx's `oneshot_bugs` zone (6 a minute per address, a burst of 5) is
   the cap both share, so a deploy's overlap doesn't double it. The zone's
   `limit_req_zone` line goes in `oneshot-upstream.conf` with the upstream.
+- **Visits:** `/home/master/oneshot-deploy/<slot>/oneshot-review --visits
+  /home/master/oneshot-data/visits visits` prints a line a day: how many
+  opened the page, had the game running, the title, the server, a match, a
+  kill, a match's end, another match; when half had the title, how long half
+  stayed. Read down a day for the step that loses people; `server` far under
+  `title` is networks that block the game. No names or addresses are kept
+  (`crates/server/src/visits.rs`). It needs nginx's `/oneshot/visit`
+  location: after the first deploy that has it, `sudo nginx -t && sudo
+  systemctl reload nginx`.
 - **Health:** `curl -s https://game.elopros.com/oneshot/health.json`: joins,
   refusals by code (`proto::REFUSE_*`), late and skipped ticks, tick p50/p99/max,
   snapshot drops, cut sessions, loss and round trip, since that slot started.

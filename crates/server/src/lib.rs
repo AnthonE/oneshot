@@ -33,6 +33,7 @@ pub mod party;
 pub mod playlist;
 pub mod queue;
 pub mod stats;
+pub mod visits;
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -259,6 +260,8 @@ pub struct Config {
     /// Where players' bug and crash reports are kept (`bugs.rs`). None:
     /// `/bugs` isn't taken.
     pub bugs: Option<PathBuf>,
+    /// Where how far visitors get is counted (`visits.rs`). None: nowhere.
+    pub visits: Option<PathBuf>,
     /// Where players reach the game (`host:port`), told to the page in
     /// `server.json`. None: the host the page was asked on, at the bound
     /// port.
@@ -351,6 +354,7 @@ impl Default for Config {
             elo_key: None,
             replays: None,
             bugs: None,
+            visits: None,
             public_addr: None,
             allow_origins: Vec::new(),
             capacity: 256,
@@ -420,6 +424,8 @@ pub struct Ctx {
     pub health: health::Health,
     /// Players' reports, if they're taken (`--bugs`).
     pub bugs: Option<bugs::Intake>,
+    /// How far visitors get, if it is counted (`--visits`).
+    pub visits: Option<visits::Visits>,
     pub started: Instant,
     /// The threads rooms step on.
     pub sim_threads: usize,
@@ -573,6 +579,7 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
         }
         None => None,
     };
+    let slot = cfg.http.map_or(String::new(), |a| a.port().to_string());
     let ctx = Arc::new(Ctx {
         slug: cfg.slug.clone(),
         domains: cfg.domains.clone(),
@@ -596,11 +603,12 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
         live_file: cfg.live_file.clone(),
         counts: Arc::new(outlet::Counts::default()),
         health: health::Health::default(),
-        // Each slot its own file, by the HTTP port it answers on.
-        bugs: cfg.bugs.clone().map(|d| {
-            let tag = cfg.http.map_or(String::new(), |a| a.port().to_string());
-            bugs::Intake::new(d, &tag)
-        }),
+        // Each slot its own files, by the HTTP port it answers on.
+        bugs: cfg.bugs.clone().map(|d| bugs::Intake::new(d, &slot)),
+        visits: cfg
+            .visits
+            .clone()
+            .map(|d| visits::Visits::new(d, &slot, auth::now_unix())),
         started: Instant::now(),
         allow_origins: cfg.allow_origins.clone(),
         lobby: Arc::default(),
