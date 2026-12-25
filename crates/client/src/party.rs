@@ -406,7 +406,7 @@ fn pump(
     player: Res<Player>,
     mut view: ResMut<PartyView>,
     mut asks: ResMut<PartyAsks>,
-    in_match: Res<InMatch>,
+    (in_match, again): (Res<InMatch>, Res<crate::front::Again>),
     settle: Res<crate::loading::Settle>,
     time: Res<Time<Real>>,
     (mut polled, mut mic_frames, mut keys): (Local<f32>, Local<Vec<proto::voice::VoiceFrame>>, Local<VoiceKeys>),
@@ -554,7 +554,8 @@ fn pump(
             }
             // How the party plays (alone or not) the server already knows.
             Msg::Go { mode, .. } => {
-                if !in_match.0 {
+                // From the title, or the report of a match that is over.
+                if !in_match.0 || again.over() {
                     let party = view.party.as_ref().map_or(0, |p| p.code);
                     let ask = Ask {
                         name: name.to_string(),

@@ -1804,6 +1804,9 @@ pub const MODE_SIEGE: u8 = 10;
 pub const MODE_TEAM_SLAYER: u8 = 11;
 /// Modes fit this many bits.
 const MODE_BITS: u32 = 4;
+/// A finished match's end report stays up this long: the server keeps the
+/// match's sessions, and the client counts down to its next match by it.
+pub const REPORT_MS: u32 = 10_000;
 
 /// A mode as a player reads it.
 pub fn mode_name(mode: u8) -> &'static str {

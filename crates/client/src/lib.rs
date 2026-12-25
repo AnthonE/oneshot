@@ -2170,7 +2170,7 @@ fn expose(
     party: Option<Res<party::PartyView>>,
     ear: Res<sound::Ear>,
     real: Res<Time<Real>>,
-    (look, touch): (Res<Look>, Res<touch::Touch>),
+    (look, touch, again): (Res<Look>, Res<touch::Touch>, Option<Res<front::Again>>),
     (mut frames, mut described, mut wrote): (Local<u32>, Local<Option<String>>, Local<f64>),
 ) {
     use wasm_bindgen::JsValue;
@@ -2245,6 +2245,8 @@ fn expose(
         js_sys::Array::of4(&decoded.into(), &loading.into(), &sent.into(), &said.into()).into(),
     );
     set(&o, "in_match", matched.into());
+    // The next match on its way, as the report says it (`front::Again`).
+    set(&o, "next", again.map_or_else(String::new, |a| a.line.clone()).into());
     // Watching one (`MODE_WATCH`), in nobody's seat.
     set(&o, "watching", (matched && s.watch).into());
     // The party as this page sees it (ci/party.mjs).

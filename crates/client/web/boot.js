@@ -521,7 +521,9 @@ if (!params.has('pose') && !flag('autoplay') && !(params.has('watch') && flag('s
     else origin.then((o) => { at = o; send(); }).catch(() => { /* the page says so */ });
   };
   step('open');
-  let within = false;
+  // The match we are in, by its salt's commitment: the next one follows a
+  // report with no title between.
+  let within = null;
   setInterval(() => {
     const o = window.__oneshot;
     if (!o) return;
@@ -533,10 +535,9 @@ if (!params.has('pose') && !flag('autoplay') && !(params.has('watch') && flag('s
     if (up) step('title');
     if (now || (up && o.party?.connected)) step('server');
     // Whoever watches is in nobody's seat.
-    if (!o.in_match) within = false;
     if (!now || o.watching) return;
-    if (!within) step(sent.has('match') ? 'again' : 'match');
-    within = true;
+    if (within !== o.match) step(sent.has('match') ? 'again' : 'match');
+    within = o.match;
     if (o.kills > 0) step('kill');
     if (o.carnage) step('end');
   }, 500);

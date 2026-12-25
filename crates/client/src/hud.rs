@@ -1469,6 +1469,7 @@ pub fn draw(
     mut hitmark: Query<(&mut Visibility, &mut UiTransform), (With<HitMark>, Without<Reticle>, Without<HurtArc>)>,
     mut strokes: Query<&mut BackgroundColor, (With<HitStroke>, Without<HurtArc>)>,
     mut lines: Local<DrawLines>,
+    again: Option<Res<crate::front::Again>>,
 ) {
     let s = link.0.session();
     let now = time.elapsed_secs();
@@ -1529,9 +1530,11 @@ pub fn draw(
                 center.push('\n');
                 center.push_str(&st.cup);
             }
-            if let Some(g) = gone {
+            // The next match, or that this one is over for us.
+            let next = again.as_ref().map(|a| a.line.as_str()).filter(|l| !l.is_empty());
+            if let Some(l) = next.or(gone) {
                 center.push('\n');
-                center.push_str(g);
+                center.push_str(l);
             }
         }
         _ if gone.is_some() => center.push_str(gone.unwrap_or_default()),

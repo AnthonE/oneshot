@@ -192,7 +192,7 @@ async fn append_line(path: &std::path::Path, line: &serde_json::Value) {
 pub const PROFILES: &str = "profiles";
 
 /// A finished match stays up this long, for the end screen (`Config::linger`).
-pub const LINGER: Duration = Duration::from_secs(10);
+pub const LINGER: Duration = Duration::from_millis(proto::REPORT_MS as u64);
 
 /// How long a drain waits for the reports to go out once its rooms are
 /// done: past a report's whole retry budget. What is still unanswered then
