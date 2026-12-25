@@ -2484,9 +2484,12 @@ fn click(
         Hit::Quit => {
             exit.write(AppExit::Success);
         }
+        // Not while a knock is out: it was made for the mode picked then.
         Hit::Mode(m) => {
-            front.mode = m;
-            front.dirty = true;
+            if knocking.0.is_none() {
+                front.mode = m;
+                front.dirty = true;
+            }
         }
         Hit::Skin(i) => {
             player.skin = i;

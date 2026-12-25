@@ -29,6 +29,9 @@ const FULL: f32 = 0.95;
 /// A stick pushed this far takes the match over from the keys and the mouse:
 /// further than one that drifts.
 const TAKE: f32 = 0.5;
+/// The mouse moved no more than this since it took the match off a pad at
+/// rest, counts: a desk knocked, and any push takes it back.
+const KNOCK: f32 = 40.0;
 /// A trigger counts from this much of its pull, and is let go under this.
 const PULL: f32 = 0.3;
 const LET_GO: f32 = 0.2;
@@ -137,8 +140,12 @@ struct Frame {
     /// frame, by `Action` bit (X's two together).
     down: u32,
     pressed: u32,
-    /// A button went down, or a stick is pushed: the pad is what is used.
+    /// A button went down, or a stick went past [`TAKE`]: the pad is what is
+    /// used. One held there is no new use, so a key takes the match and keeps
+    /// it.
     used: bool,
+    /// A stick left its dead middle.
+    stirred: bool,
     /// Nothing on it is held.
     rest: bool,
     left: Vec2,
@@ -146,12 +153,30 @@ struct Frame {
     sony: bool,
 }
 
-fn frame<'a>(pads: impl Iterator<Item = &'a Gamepad>) -> Frame {
+/// What a pad's sticks were last frame.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Known {
+    /// They have been seen near the middle, as a pad's are from the first,
+    /// worn or not. Till then it plays nothing: a wheel's pedal or a
+    /// throttle rests at one end, and would walk by itself.
+    rested: bool,
+    /// How far the further one was pushed.
+    far: f32,
+}
+
+fn frame<'a>(pads: impl Iterator<Item = (&'a Gamepad, &'a mut Known)>) -> Frame {
     let mut f = Frame {
         rest: true,
         ..default()
     };
-    for g in pads {
+    for (g, was) in pads {
+        let (left, right) = (g.left_stick(), g.right_stick());
+        let far = left.length().max(right.length());
+        let before = std::mem::replace(&mut was.far, far);
+        was.rested |= far <= TAKE;
+        if !was.rested {
+            continue;
+        }
         for s in &SPECS {
             let Some(b) = place(s.action).0 else {
                 continue;
@@ -163,18 +188,19 @@ fn frame<'a>(pads: impl Iterator<Item = &'a Gamepad>) -> Frame {
                 f.pressed |= bit(s.action);
             }
         }
-        let (left, right) = (g.left_stick(), g.right_stick());
         if left.length() > f.left.length() {
             f.left = left;
         }
         if right.length() > f.right.length() {
             f.right = right;
         }
-        let far = left.length().max(right.length());
-        if g.get_just_pressed().next().is_some() || far > TAKE {
-            f.used = true;
+        let past = |t: f32| before <= t && far > t;
+        let (used, stirred) = (g.get_just_pressed().next().is_some() || past(TAKE), past(DEAD));
+        if used || (stirred && !f.used) {
             f.sony = g.vendor_id() == Some(SONY);
         }
+        f.used |= used;
+        f.stirred |= stirred;
         f.rest &= g.get_pressed().next().is_none() && far <= DEAD;
     }
     f
@@ -216,6 +242,9 @@ pub struct Held {
     /// Down since before the match had the screen (the A that pressed
     /// PLAY): nothing until let go.
     stale: u32,
+    /// The mouse's motion alone took the match from it, this much so far
+    /// ([`KNOCK`]).
+    knocked: Option<f32>,
     /// The match had the screen last frame.
     playing: bool,
     x: X,
@@ -259,13 +288,19 @@ impl Held {
     }
 
     /// A frame of what it holds: the pads as they are, whether the match
-    /// has the screen, whether something else was used (`away`), and
+    /// has the screen, whether something else was used (`away`: a key, a
+    /// button of the mouse, a finger) and how far the mouse `moved`, and
     /// whether USE would do anything here.
-    fn step(&mut self, f: &Frame, playing: bool, away: bool, usable: bool, dt: f32) {
-        if f.used {
-            (self.on, self.sony) = (true, f.sony);
+    fn step(&mut self, f: &Frame, playing: bool, (away, moved): (bool, f32), usable: bool, dt: f32) {
+        if f.used || (f.stirred && self.knocked.is_some()) {
+            (self.on, self.sony, self.knocked) = (true, f.sony, None);
         } else if away {
+            (self.on, self.knocked) = (false, None);
+        } else if moved > 0.0 && f.rest {
+            // The mouse, while no thumb is on the pad.
+            let so_far = if self.on { Some(0.0) } else { self.knocked };
             self.on = false;
+            self.knocked = so_far.map(|m| m + moved).filter(|m| *m <= KNOCK);
         }
         if playing && !self.playing {
             self.stale = f.down;
@@ -325,7 +360,8 @@ pub fn plugged(mut pads: Query<&mut GamepadSettings, Added<Gamepad>>) {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read(
     mut touch: ResMut<Touch>,
-    pads: Query<&Gamepad>,
+    pads: Query<(Entity, &Gamepad)>,
+    mut known: Local<Vec<(Entity, Known)>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
@@ -338,11 +374,15 @@ pub(crate) fn read(
     front: Option<Res<crate::front::Front>>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
-    let f = frame(pads.iter());
+    known.retain(|k| pads.contains(k.0));
+    for (e, _) in &pads {
+        if !known.iter().any(|k| k.0 == e) {
+            known.push((e, Known::default()));
+        }
+    }
+    let f = frame(known.iter_mut().filter_map(|(e, k)| Some((pads.get(*e).ok()?.1, k))));
     // A finger down since the pad was used is why touch is on again.
-    let other = keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some() || touch.on;
-    // The mouse only nudged is a desk knocked, while a thumb is on the pad.
-    let away = other || (motion.delta != Vec2::ZERO && f.rest);
+    let away = keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some() || touch.on;
     if f.used && touch.on {
         touch.off();
     }
@@ -351,7 +391,7 @@ pub(crate) fn read(
     let usable = f.down & bit(Action::Use) != 0 && crate::items::usable(core, &seen.vehicles);
     let dt = time.delta_secs();
     let pad = &mut touch.pad;
-    pad.step(&f, playing, away, usable, dt);
+    pad.step(&f, playing, (away, motion.delta.length()), usable, dt);
     if pad.live {
         if core.own().0.riding().is_some_and(|(_, s)| s == sim::vehicle::DRIVER) {
             pad.walk = squared(pad.walk);
@@ -495,7 +535,7 @@ mod tests {
         let of = |b: B| {
             let mut g = Gamepad::default();
             g.digital_mut().press(b);
-            let f = frame([&g].into_iter());
+            let f = frame([(&g, &mut Known::default())].into_iter());
             assert!(f.used && !f.rest && f.down == f.pressed);
             f.down
         };
@@ -573,36 +613,74 @@ mod tests {
             ..shot
         };
         let mut p = Held::default();
-        p.step(&idle, true, false, false, 0.01);
+        p.step(&idle, true, (false, 0.0), false, 0.01);
         assert!(!p.on && p.held() == 0);
-        p.step(&shot, true, false, false, 0.01);
+        p.step(&shot, true, (false, 0.0), false, 0.01);
         assert!(p.on && p.held() == bit(Action::Fire) && p.just() == bit(Action::Fire));
-        p.step(&holds, true, false, false, 0.01);
+        p.step(&holds, true, (false, 0.0), false, 0.01);
         assert!(p.held() == bit(Action::Fire) && p.just() == 0);
-        p.step(&holds, true, true, false, 0.01);
+        p.step(&holds, true, (true, 0.0), false, 0.01);
         assert!(!p.on && !p.live && p.held() == 0, "a key: the pad lets go");
         assert_eq!(p.key(Action::Fire), None);
-        p.step(&shot, true, true, false, 0.01);
+        p.step(&shot, true, (true, 0.0), false, 0.01);
         assert!(p.live, "both at once: the pad");
-        p.step(&shot, false, false, false, 0.01);
+        p.step(&shot, false, (false, 0.0), false, 0.01);
         assert!(p.on && !p.live && p.held() == 0, "a menu took the screen");
         // The A that pressed RESUME is still down as the match comes back.
-        p.step(&holds, true, false, false, 0.01);
+        p.step(&holds, true, (false, 0.0), false, 0.01);
         assert!(p.live && p.held() == 0);
-        p.step(&idle, true, false, false, 0.01);
-        p.step(&shot, true, false, false, 0.01);
+        p.step(&idle, true, (false, 0.0), false, 0.01);
+        p.step(&shot, true, (false, 0.0), false, 0.01);
         assert_eq!(p.held(), bit(Action::Fire));
     }
 
-    /// A stick that drifts leaves a mouse alone; one pushed takes over.
+    /// The right stick pushed `x` of its reach to the right.
+    fn over(g: &mut Gamepad, k: &mut Known, x: f32) -> Frame {
+        g.analog_mut().set(GamepadAxis::RightStickX, x);
+        frame([(&Gamepad::default(), &mut Known::default()), (&*g, k)].into_iter())
+    }
+
+    /// A stick that drifts leaves a mouse alone; one pushed takes over as it
+    /// is, and held there takes nothing back from a key.
     #[test]
-    fn a_drifting_stick_takes_nothing_over() {
-        let mut g = Gamepad::default();
-        g.analog_mut().set(GamepadAxis::RightStickX, 0.3);
-        let f = frame([&g].into_iter());
+    fn a_stick_takes_over_as_it_is_pushed() {
+        let (mut g, mut k) = (Gamepad::default(), Known::default());
+        let f = over(&mut g, &mut k, 0.3);
         assert!(!f.used && !f.rest);
-        g.analog_mut().set(GamepadAxis::RightStickX, 0.8);
-        assert!(frame([&Gamepad::default(), &g].into_iter()).used);
+        assert!(over(&mut g, &mut k, 0.8).used);
+        let f = over(&mut g, &mut k, 0.9);
+        assert!(!f.used && f.right.x > 0.8);
+        over(&mut g, &mut k, 0.1);
+        assert!(over(&mut g, &mut k, 0.8).used, "let go and pushed again");
+    }
+
+    /// A wheel's pedal or a throttle, at one end of its axis as it is plugged
+    /// in, never plays by itself, nor stands in a pad's way.
+    #[test]
+    fn what_rests_at_one_end_plays_nothing() {
+        let (mut g, mut k) = (Gamepad::default(), Known::default());
+        for _ in 0..3 {
+            let f = over(&mut g, &mut k, 1.0);
+            assert!(!f.used && f.rest && f.right == Vec2::ZERO);
+        }
+    }
+
+    /// A desk knocked takes the match off a pad at rest, and the least push
+    /// gives it back; a mouse really moved keeps it.
+    #[test]
+    fn a_knocked_desk_gives_the_pad_back() {
+        let (mut g, mut k) = (Gamepad::default(), Known::default());
+        let (none, desk, mouse) = ((false, 0.0), (false, 2.0), (false, 2.0 * KNOCK));
+        over(&mut g, &mut k, 0.0);
+        for (moved, back) in [(desk, true), (mouse, false)] {
+            let mut p = Held::default();
+            p.step(&over(&mut g, &mut k, 0.8), true, none, false, 0.01);
+            p.step(&over(&mut g, &mut k, 0.0), true, moved, false, 0.01);
+            assert!(!p.on, "the mouse moved with no thumb on the pad");
+            p.step(&over(&mut g, &mut k, 0.3), true, none, false, 0.01);
+            assert_eq!(p.on, back);
+            over(&mut g, &mut k, 0.0);
+        }
     }
 
     #[test]

@@ -309,10 +309,7 @@ pub fn offer(core: &NetCore, vehicles: &[client_net::core::DrawnVehicle]) -> Opt
     if core.rules.gun_game {
         return None;
     }
-    let near = |p: V3, r: f32| {
-        let d = p - at;
-        (d.x.abs() < r && d.z.abs() < r && d.y.abs() < 1.5).then(|| d.flat().len())
-    };
+    let near = |p: V3, r: f32| near(p, at, r);
     let pads = core
         .map
         .pads
@@ -328,6 +325,12 @@ pub fn offer(core: &NetCore, vehicles: &[client_net::core::DrawnVehicle]) -> Opt
         .filter_map(|d| near(d.pos, DROP_REACH).map(|r| (r, d.arm, false)));
     let (_, id, pad) = pads.chain(drops).min_by(|a, b| a.0.total_cmp(&b.0))?;
     take(f, id, pad)
+}
+
+/// How far a gun at `p` is from us at `at`, where it is within reach `r`.
+fn near(p: V3, at: V3, r: f32) -> Option<f32> {
+    let d = p - at;
+    (d.x.abs() < r && d.z.abs() < r && d.y.abs() < 1.5).then(|| d.flat().len())
 }
 
 /// The enemy's flag at our feet, on the floor or at its base, for USE to
@@ -348,10 +351,15 @@ pub fn flag_here(core: &NetCore) -> bool {
 }
 
 /// Whether USE would do anything for us here: out of a ride, the enemy's
-/// flag, or an [`offer`].
+/// flag, an [`offer`], or a gun on the floor of a kind we carry, which no
+/// prompt offers and which may be the fuller of the two (`World::pickup`).
 pub fn usable(core: &NetCore, vehicles: &[client_net::core::DrawnVehicle]) -> bool {
     let f = core.own().0;
-    f.alive && (f.riding().is_some() || flag_here(core) || offer(core, vehicles).is_some())
+    let dropped = || {
+        let mut drops = core.latest().drops().iter().filter(|d| d.arm != NONE);
+        !core.rules.gun_game && drops.any(|d| near(d.pos, f.body.pos, DROP_REACH).is_some())
+    };
+    f.alive && (f.riding().is_some() || flag_here(core) || offer(core, vehicles).is_some() || dropped())
 }
 
 /// How taking `id` would land, in pickup's words. A gun of a kind carried,
