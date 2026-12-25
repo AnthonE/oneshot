@@ -29,6 +29,13 @@ const HELD_MS = 1500;
 const HOLD_MS = 1000;
 // What a browser counts as a person's gesture: any one may start a context.
 const GESTURES = ['pointerdown', 'pointerup', 'mousedown', 'touchend', 'keydown', 'click'];
+// A pad's button is one too to Chrome, but comes as no event: looked at with
+// the game's own sounds, while there is still a context to wake.
+const padDown = () => {
+  try {
+    return [...navigator.getGamepads()].some((p) => p?.buttons.some((b) => b.pressed));
+  } catch { return false; /* a page whose frame may not see pads */ }
+};
 
 // crates/mix's `encode`: a command is its tag, then its bytes (a place is
 // four f32s: each ear's gain, the rate, the filter). Kept in step with it;
@@ -113,6 +120,8 @@ export function startMix(v, mv = v) {
   let tuneAt = 0;
   const tunePlay = () => { if (tune && tuneAt > 0 && tune.paused) tune.play().catch(() => {}); };
   let gestured = 0;
+  let padWas = false;
+  let wake = () => {};
   const running = () => ctx && ctx.state === 'running';
   // One-shots since the last gesture, each frame's with when it came, till
   // the mixer is up and the context runs (`heldFlush`: on both).
@@ -168,7 +177,7 @@ export function startMix(v, mv = v) {
     })().catch((e) => fail('the mixer did not start', e));
     // A browser starts a context only after a gesture: on any one, and
     // again whenever it was stopped since (a tab hidden, a device gone).
-    const wake = () => {
+    wake = () => {
       gestured = performance.now();
       if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
       setTimeout(settle, HELD_MS);
@@ -207,6 +216,11 @@ export function startMix(v, mv = v) {
      * context that gesture starts. What lasts goes on. */
     send(bytes) {
       st.sent++;
+      if (!running()) {
+        const pad = padDown();
+        if (pad && !padWas) { wake(); tunePlay(); }
+        padWas = pad;
+      }
       if (!node || !running()) {
         const [lasting, shots, n] = sieve(bytes);
         if (n && gestured && performance.now() - gestured < HOLD_MS) held.push([performance.now(), shots, n]);

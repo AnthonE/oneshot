@@ -15,6 +15,9 @@
 //! one size under every thumb), drawn under the UI's scale. Off a match a
 //! finger's drag is the wheel, so the title's and the settings' lists
 //! scroll under it.
+//!
+//! A pad is kept beside the fingers ([`Touch::pad`], `sticks.rs`): what it
+//! holds is held here too, and `key` names its buttons while it is used.
 
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::input::touch::{TouchInput, TouchPhase};
@@ -59,7 +62,7 @@ pub const PADS: [Pad; 12] = [
     Pad::Scores,
 ];
 
-const fn bit(a: Action) -> u32 {
+pub(crate) const fn bit(a: Action) -> u32 {
     1 << a as u32
 }
 
@@ -104,9 +107,12 @@ impl Pad {
     }
 }
 
-/// What a prompt calls `a`'s control: the button's word on a touchscreen,
-/// else the key's (`Binds::key`).
+/// What a prompt calls `a`'s control: the pad's button or the touchscreen's
+/// word while either is what is used, else the key's (`Binds::key`).
 pub fn key(binds: &Binds, touch: &Touch, a: Action) -> &'static str {
+    if let Some(name) = touch.pad.key(a) {
+        return name;
+    }
     match PADS.iter().find(|p| p.actions() & bit(a) != 0) {
         Some(p) if touch.on => p.label(),
         _ => binds.key(a),
@@ -278,28 +284,23 @@ pub struct Touch {
     pub tapped: bool,
     /// MENU came down this frame.
     pub menu: bool,
+    /// The pad beside them (`sticks.rs`).
+    pub pad: crate::sticks::Held,
     held: u32,
     just: u32,
 }
 
 impl Touch {
-    /// Actions held now, by `Action` bit: a key's `pressed`.
+    /// Actions held now, by a finger or on the pad, by `Action` bit: a key's
+    /// `pressed`.
     pub fn held(&self) -> u32 {
-        if self.live {
-            self.held
-        } else {
-            0
-        }
+        self.pad.held() | if self.live { self.held } else { 0 }
     }
 
     /// Actions pressed this frame: a key's `just_pressed`, which a tap that
     /// came and went inside one frame still is.
     pub fn just(&self) -> u32 {
-        if self.live {
-            self.just
-        } else {
-            0
-        }
+        self.pad.just() | if self.live { self.just } else { 0 }
     }
 
     pub fn is_down(&self, p: Pad) -> bool {
@@ -396,15 +397,19 @@ impl Touch {
 }
 
 /// The stick's push for a finger `off` its base (screen px, down is +y),
-/// with reach `r`: nothing in its dead middle, full over near its rim, and
-/// forward up.
+/// with reach `r`, forward up.
 pub fn stick_of(off: Vec2, r: f32) -> Vec2 {
-    let len = off.length() / r;
-    if len <= DEAD {
+    push(Vec2::new(off.x, -off.y) / r, DEAD, FULL)
+}
+
+/// A stick `v` of its reach off its middle: nothing in the dead middle
+/// (round, so a slow turn goes the way it is pushed), 1 from `full` out.
+pub fn push(v: Vec2, dead: f32, full: f32) -> Vec2 {
+    let len = v.length();
+    if len <= dead {
         return Vec2::ZERO;
     }
-    let push = ((len - DEAD) / (FULL - DEAD)).min(1.0);
-    Vec2::new(off.x, -off.y).normalize() * push
+    v / len * ((len - dead) / (full - dead)).min(1.0)
 }
 
 #[derive(Component)]

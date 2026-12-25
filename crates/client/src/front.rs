@@ -23,6 +23,7 @@ use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 
+use crate::binds::Action;
 use crate::door::{self, Ask, Door, News, SignIn};
 use crate::party::{self, Do, Friend, Mic, PartyAsks, PartyView, TalkLight};
 use crate::settings::{Player, NAME_MAX};
@@ -262,9 +263,10 @@ pub(crate) fn mode_name(id: u8) -> &'static str {
     mode(id).name
 }
 
-/// Whether a mode is a rated one.
-pub(crate) fn ranked(id: u8) -> bool {
-    mode(id).ranked
+/// Whether a mode is rated, or one nobody told us of: the pad's help with
+/// the aim (`sticks.rs`) and a newcomer's hints (`hints.rs`) stay out of it.
+pub(crate) fn rated(id: u8) -> bool {
+    MODES.iter().find(|m| m.id == id).is_none_or(|m| m.ranked)
 }
 
 /// What the panel beside the nav shows: what to play, the party, friends.
@@ -3041,14 +3043,15 @@ fn again(
         format!("{who} starts the next match")
     } else {
         let left = proto::REPORT_MS as f32 / 1000.0 - (now - since);
+        let go = keys.just_pressed(KeyCode::Enter)
+            || keys.just_pressed(KeyCode::NumpadEnter)
+            || touch.pad.just() & crate::touch::bit(Action::Jump) != 0;
         // Never from under a menu: it waits for whoever is reading one.
-        if *screen.get() == Screen::Playing
-            && (left <= 0.0 || st.ended || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter))
-        {
+        if *screen.get() == Screen::Playing && (left <= 0.0 || st.ended || go) {
             again.asked = Some(game);
             play(&mut front, &party, &mut asks, &mut door, &mut knocking, &player, game);
         }
-        next_line(left, touch.on)
+        next_line(left, &touch)
     };
     if again.line != line {
         again.line = line;
@@ -3060,10 +3063,14 @@ fn again(
 }
 
 /// The countdown to the next match, `left` seconds from now, and the keys
-/// that don't wait for it (a phone's report has none).
-fn next_line(left: f32, fingers: bool) -> String {
+/// or the pad's buttons that don't wait for it (a phone has none).
+fn next_line(left: f32, touch: &crate::touch::Touch) -> String {
     let n = left.max(0.0).ceil() as u32;
-    if fingers {
+    let pad = &touch.pad;
+    if pad.on {
+        let (go, menu) = (pad.name(Action::Jump), pad.menu());
+        format!("Next match in {n}  -  {go}: now  -  {menu}: menu")
+    } else if touch.on {
         format!("Next match in {n}")
     } else {
         format!("Next match in {n}  -  Enter: now  -  Esc: menu")

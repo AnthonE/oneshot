@@ -249,7 +249,7 @@ pub(crate) fn draw(
     let taken = cursor.single().is_ok_and(|c| c.grab_mode != CursorGrabMode::None);
     let quiet = opts.hints
         || (ours
-            && front.is_some_and(|f| !crate::front::ranked(f.mode))
+            && front.is_some_and(|f| !crate::front::rated(f.mode))
             && (taken || !hands.mouse_needed())
             && seat.since.is_some_and(|at| now - at >= FIRST_S)
             && st.hurt_ago(now) >= UNHURT_S

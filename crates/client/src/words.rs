@@ -67,10 +67,10 @@ pub struct Hands<'w> {
 
 impl Hands<'_> {
     /// Whether the mouse must be taken before a page's match plays at all.
-    /// A finger needs none, nor the autopilot. The one place that says so:
-    /// another way to play (a pad) is a line here.
+    /// A finger or a pad needs none, nor the autopilot. The one place that
+    /// says so: another way to play is a line here.
     pub fn mouse_needed(&self) -> bool {
-        !self.thumbs() && !self.autopilot()
+        !self.thumbs() && !self.pad() && !self.autopilot()
     }
 
     /// Fingers play: what they press is on the glass, not on a keyboard.
@@ -78,9 +78,23 @@ impl Hands<'_> {
         self.touch.on
     }
 
+    /// A pad plays (`sticks.rs`).
+    pub fn pad(&self) -> bool {
+        self.touch.pad.on
+    }
+
     /// The autopilot plays, not a person.
     pub fn autopilot(&self) -> bool {
         self.auto.on
+    }
+
+    /// What opens the Esc menu; nothing to press on glass but its button.
+    pub fn menu(&self) -> Option<&'static str> {
+        match (self.thumbs(), self.pad()) {
+            (true, _) => None,
+            (_, true) => Some(self.touch.pad.menu()),
+            _ => Some("Esc"),
+        }
     }
 
     /// What `a`'s control is called where we play.
@@ -145,8 +159,8 @@ pub type KeyLine = (Vec<&'static str>, &'static str);
 
 /// The keys that matter, `key` naming each action's. `thumbs`: on a
 /// touchscreen, where the buttons say their own names, only what a word on
-/// a button doesn't tell.
-pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool) -> Vec<KeyLine> {
+/// a button doesn't tell. `pad`: a stick walks and the other one looks.
+pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool, pad: bool) -> Vec<KeyLine> {
     use Action as A;
     let one = |a: A, what: &'static str| (vec![key(a)], what);
     if thumbs {
@@ -161,9 +175,17 @@ pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool) -> Vec<KeyLine> 
             one(A::Use, "Pick up, get in"),
         ];
     }
+    let (walk, look) = if pad {
+        (vec!["LEFT STICK"], "RIGHT STICK")
+    } else {
+        (
+            vec![key(A::Forward), key(A::Left), key(A::Back), key(A::Right)],
+            "MOUSE",
+        )
+    };
     vec![
-        (vec![key(A::Forward), key(A::Left), key(A::Back), key(A::Right)], "Move"),
-        (vec!["MOUSE"], "Look"),
+        (walk, "Move"),
+        (vec![look], "Look"),
         one(A::Fire, "Fire"),
         one(A::Zoom, "Zoom"),
         one(A::Jump, "Jump"),
@@ -214,7 +236,7 @@ pub fn brief(p: &mut ChildSpawnerCommands, s: &Session, hands: &Hands, scale: f3
     if s.watch {
         return;
     }
-    let lines = keys(|a| hands.key(a), hands.thumbs());
+    let lines = keys(|a| hands.key(a), hands.thumbs(), hands.pad());
     let px = legible(KEY_PX, scale);
     let half = lines.len().div_ceil(2);
     p.spawn(Node {
@@ -513,12 +535,17 @@ mod tests {
         let mut b = Binds::default();
         b.set(Action::Grenade, 0, crate::binds::Bind::from_token("KeyH"));
         let mut t = Touch::default();
-        let on_keys = keys(|a| crate::touch::key(&b, &t, a), false);
+        let on_keys = keys(|a| crate::touch::key(&b, &t, a), false, false);
         assert_eq!(on_keys[0].0, ["W", "A", "S", "D"]);
         let throw = on_keys.iter().find(|l| l.1 == "Throw a grenade").unwrap();
         assert_eq!(throw.0, ["H"]);
+        t.pad.on = true;
+        let on_pad = keys(|a| crate::touch::key(&b, &t, a), false, true);
+        assert_eq!((&on_pad[0].0[..], on_pad[0].1), (&["LEFT STICK"][..], "Move"));
+        assert!(on_pad.iter().any(|l| l.0 == ["RT"]) && !on_pad.iter().any(|l| l.0 == ["MOUSE"]));
+        t.pad.on = false;
         t.on = true;
-        let on_glass = keys(|a| crate::touch::key(&b, &t, a), true);
+        let on_glass = keys(|a| crate::touch::key(&b, &t, a), true, false);
         assert!(on_glass.iter().all(|l| l.0.len() == 1));
         assert!(on_glass.iter().any(|l| l.0 == ["SWAP"]));
         assert!(!on_glass.iter().any(|l| l.0 == ["W"] || l.0 == ["H"]));

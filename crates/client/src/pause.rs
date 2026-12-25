@@ -11,6 +11,7 @@
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+use crate::binds::Action;
 use crate::ui;
 use crate::Screen;
 
@@ -33,7 +34,7 @@ const VERBS: &[(Verb, &str, &str)] = &[
     (
         Verb::Settings,
         "SETTINGS",
-        "The mouse, the view, the sound and your keys",
+        "The mouse, the controller, the view, the sound and your keys",
     ),
     (Verb::Leave, "LEAVE THE MATCH", "Back to the title screen"),
     #[cfg(target_arch = "wasm32")]
@@ -72,7 +73,7 @@ pub fn lock_cursor(cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>, 
     look.armed = false;
 }
 
-fn setup(mut commands: Commands) {
+fn setup(mut commands: Commands, touch: Res<crate::touch::Touch>) {
     commands
         .spawn((PauseRoot, ui::screen(Color::srgba(0.055, 0.047, 0.039, 0.86))))
         .with_children(|p| {
@@ -90,8 +91,14 @@ fn setup(mut commands: Commands) {
                     b.spawn(ui::label(*detail, 13.0, ui::DIM));
                 });
             }
+            let how = if touch.pad.on {
+                let (go, back) = (touch.pad.name(Action::Jump), touch.pad.name(Action::Melee));
+                format!("{back} resumes · {go} picks a row")
+            } else {
+                "Esc resumes · click a row or press its number".into()
+            };
             p.spawn((
-                ui::label("Esc resumes · click a row or press its number", 13.0, ui::FAINT),
+                ui::label(how, 13.0, ui::FAINT),
                 Node {
                     margin: UiRect::top(Val::Px(12.0)),
                     ..default()
@@ -106,7 +113,7 @@ fn choose(
     keys: Res<ButtonInput<KeyCode>>,
     mut next: ResMut<NextState<Screen>>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
-    mut look: ResMut<crate::Look>,
+    (mut look, touch): (ResMut<crate::Look>, Res<crate::touch::Touch>),
     (leaving, in_match): (
         Option<ResMut<crate::front::Leaving>>,
         Option<Res<crate::front::InMatch>>,
@@ -128,7 +135,11 @@ fn choose(
     };
     match verb {
         Verb::Resume => {
-            lock_cursor(&mut cursor, &mut look);
+            // A page gives the mouse only to a click, and a pad needs none:
+            // the next click in the match takes it (`grab`).
+            if !(touch.pad.on && cfg!(target_arch = "wasm32")) {
+                lock_cursor(&mut cursor, &mut look);
+            }
             next.set(Screen::Playing);
         }
         Verb::Settings => next.set(Screen::Settings),

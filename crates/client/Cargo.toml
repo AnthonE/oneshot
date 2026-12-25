@@ -58,8 +58,9 @@ lewton = "0.10"
 sound = ["bevy/bevy_audio", "bevy/vorbis"]
 # Wayland beside X11 on Linux: needs libwayland-dev (the release builds have it).
 wayland = ["bevy/wayland"]
-# Gamepads on the desktop's screens (`pad.rs`): needs libudev's headers on
-# Linux (libudev-dev; the release builds have it). Always in a browser.
+# Gamepads on the desktop (`pad.rs` its screens, `sticks.rs` a match): needs
+# libudev's headers on Linux (libudev-dev; the release builds have it).
+# Always in a browser.
 pad = ["bevy/bevy_gilrs"]
 # The browser's WebGPU module (after Gates' `webgpu`): ci/client.sh builds the
 # page's wasm twice, with and without this, and web/index.html loads the one

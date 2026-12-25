@@ -425,7 +425,9 @@ fn start(
         "The match has started"
     };
     // A phone has no Esc.
-    let esc = if hands.thumbs() { "" } else { " · Esc opens the menu" };
+    let esc = hands
+        .menu()
+        .map_or_else(String::new, |k| format!(" · {k} opens the menu"));
     let map = sim::maps::ALL
         .iter()
         .find(|d| d.id == map_id)

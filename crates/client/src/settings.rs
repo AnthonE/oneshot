@@ -41,6 +41,12 @@ pub const SENS_FINE: f32 = 1.0;
 pub const SENS_STEP: f32 = 0.05;
 pub const SENS_COARSE: f32 = 5.0;
 pub const SENS_STEP_COARSE: f32 = 0.25;
+/// A pad's look speed on Halo's scale, 1 to 10 with 3 where it starts
+/// (`sticks.rs` says what a step turns).
+pub const PAD_SPEED_DEFAULT: f32 = 3.0;
+pub const PAD_SPEED_MIN: f32 = 1.0;
+pub const PAD_SPEED_MAX: f32 = 10.0;
+pub const PAD_SPEED_STEP: f32 = 0.5;
 /// The field of view, degrees across a 16:9 screen (`look::rig::FOV_DEG`).
 pub const FOV_MIN: f32 = 70.0;
 pub const FOV_MAX: f32 = 120.0;
@@ -62,6 +68,10 @@ pub struct Settings {
     pub sensitivity: f32,
     /// Mouse up looks down.
     pub invert: bool,
+    /// How fast a pad's stick turns the view, and whether up looks down on
+    /// it: its own, whatever the mouse's are (`sticks.rs`).
+    pub pad_speed: f32,
+    pub pad_invert: bool,
     /// The field of view, degrees across a 16:9 screen, unscoped (a scope
     /// divides it); drawn at its height on any screen (`rig::fov_tall`).
     pub fov: f32,
@@ -115,6 +125,8 @@ impl Default for Settings {
         Self {
             sensitivity: SENS_DEFAULT,
             invert: false,
+            pad_speed: PAD_SPEED_DEFAULT,
+            pad_invert: false,
             fov: crate::look::rig::FOV_DEG,
             master: 1.0,
             effects: 1.0,
@@ -217,6 +229,9 @@ impl Player {
 pub enum Knob {
     Sensitivity,
     Invert,
+    /// A pad's look speed and its own invert.
+    PadSpeed,
+    PadInvert,
     Fov,
     Master,
     Effects,
@@ -406,6 +421,7 @@ impl Settings {
         let d = Self::default();
         Self {
             sensitivity: sens_snap(fin(self.sensitivity, d.sensitivity)),
+            pad_speed: step(fin(self.pad_speed, d.pad_speed), PAD_SPEED_STEP).clamp(PAD_SPEED_MIN, PAD_SPEED_MAX),
             fov: step(fin(self.fov, d.fov), FOV_STEP).clamp(FOV_MIN, FOV_MAX),
             master: step(fin(self.master, d.master), VOL_STEP).clamp(0.0, 1.0),
             effects: step(fin(self.effects, d.effects), VOL_STEP).clamp(0.0, 1.0),
@@ -432,6 +448,8 @@ impl Settings {
                 }
             }
             Knob::Invert => self.invert = !self.invert,
+            Knob::PadSpeed => self.pad_speed += d * PAD_SPEED_STEP,
+            Knob::PadInvert => self.pad_invert = !self.pad_invert,
             Knob::Fov => self.fov += d * FOV_STEP,
             Knob::Master => self.master += d * VOL_STEP,
             Knob::Effects => self.effects += d * VOL_STEP,
@@ -478,6 +496,8 @@ impl Settings {
         match knob {
             Knob::Sensitivity => format!("{:.2}", self.sensitivity),
             Knob::Invert => on_off(self.invert),
+            Knob::PadSpeed => format!("{:.1}", self.pad_speed),
+            Knob::PadInvert => on_off(self.pad_invert),
             Knob::Fov => format!("{:.0}°", self.fov),
             Knob::Master => format!("{:.0}%", self.master * 100.0),
             Knob::Effects => format!("{:.0}%", self.effects * 100.0),
@@ -509,6 +529,8 @@ impl Settings {
         let mut out = vec![
             ("sensitivity", format!("{:.2}", self.sensitivity)),
             ("invert", self.invert.to_string()),
+            ("pad_speed", format!("{:.1}", self.pad_speed)),
+            ("pad_invert", self.pad_invert.to_string()),
             ("fov", format!("{:.0}", self.fov)),
             ("master", format!("{:.1}", self.master)),
             ("effects", format!("{:.1}", self.effects)),
@@ -581,6 +603,8 @@ impl Settings {
                 "effects" => s.effects = num.unwrap_or(s.effects),
                 "voice" => s.voice = num.unwrap_or(s.voice),
                 "invert" => s.invert = v == "true",
+                "pad_speed" => s.pad_speed = num.unwrap_or(s.pad_speed),
+                "pad_invert" => s.pad_invert = flag.unwrap_or(s.pad_invert),
                 "streamer" => s.streamer = flag.unwrap_or(s.streamer),
                 "quality" => s.quality = Quality::from_name(v).unwrap_or(s.quality),
                 "quality_auto" => s.quality_auto = flag.unwrap_or(s.quality_auto),
@@ -861,6 +885,23 @@ mod tests {
         assert_eq!(at(&r), 63);
         let (r, ..) = read(Some("sensitivity = 2.62\n"));
         assert_eq!(at(&r), 260);
+    }
+
+    /// A pad's rows are its own: kept, clamped, and no matter to the mouse's.
+    #[test]
+    fn the_pads_rows_are_kept_beside_the_mouses() {
+        let mut s = Settings::default();
+        s.adjust(Knob::PadSpeed, 1);
+        s.adjust(Knob::PadInvert, 0);
+        assert_eq!((s.pad_speed, s.pad_invert), (PAD_SPEED_DEFAULT + PAD_SPEED_STEP, true));
+        assert_eq!((s.sensitivity, s.invert), (SENS_DEFAULT, false));
+        let t = text(&s, &Binds::default(), &Player::default(), 1, &[], &[]);
+        let (back, ..) = read(Some(&t));
+        assert_eq!(back, s);
+        s.adjust(Knob::PadSpeed, -100);
+        assert_eq!(s.pad_speed, PAD_SPEED_MIN);
+        let (s, ..) = read(Some("pad_speed = 99\npad_invert = maybe\n"));
+        assert_eq!((s.pad_speed, s.pad_invert), (PAD_SPEED_MAX, false));
     }
 
     /// A file from before the base moved turns a hand as fast as it did,

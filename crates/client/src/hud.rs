@@ -1692,6 +1692,7 @@ pub fn feed(
     link: NonSend<crate::LinkRes>,
     time: Res<Time>,
     st: Res<HudState>,
+    touch: Res<crate::touch::Touch>,
     mut parts: Query<(&mut TextSpan, &mut TextColor, &FeedPart)>,
     (mut rows, mut v): (Local<Vec<(String, f32)>>, Local<String>),
 ) {
@@ -1713,9 +1714,11 @@ pub fn feed(
         }
     };
     if s.watch && core.slot < sim::consts::MAX_FIGHTERS as u8 {
+        // A pad's A, as `pump` reads it (`sticks::Held::next`).
+        let next = touch.pad.key(crate::binds::Action::Jump).unwrap_or("CLICK");
         put(
             &mut |o| {
-                let _ = write!(o, "WATCHING {}\tCLICK for the next player", st.shown(core.slot));
+                let _ = write!(o, "WATCHING {}\t{next} for the next player", st.shown(core.slot));
             },
             1.0,
         );
@@ -1976,21 +1979,7 @@ pub fn gear(
     }
     let out = crate::touch::key(&binds, &touch, crate::binds::Action::Use);
     let swap = crate::touch::key(&binds, &touch, crate::binds::Action::Swap);
-    // The enemy's flag at our feet, on the floor or at its base.
-    let at = s.core.own().1;
-    let flag_here = !f.flag
-        && f.alive
-        && f.riding().is_none()
-        && s.core
-            .latest()
-            .flags()
-            .get((s.core.team as usize & 1) ^ 1)
-            .is_some_and(|fl| {
-                let d = fl.pos - at;
-                fl.state != sim::world::FLAG_HELD
-                    && d.flat().len() < sim::consts::FLAG_REACH
-                    && d.y.abs() < sim::consts::FLAG_RISE
-            });
+    let flag_here = crate::items::flag_here(&s.core);
     let text = GearText {
         gren: [f.grenades, f.stickies],
         hands: hands.map(|h| h.map(|g| (g.count, g.name, g.note))),
