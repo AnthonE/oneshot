@@ -857,7 +857,10 @@ pub fn decide(
     }
     let s = link.0.session();
     let of = (gen.map_or(0, |g| g.0), s.welcomes);
-    if !s.ready || of != ear.heard_of {
+    // Nor is a match heard in whose seat a bot still plays for us, behind
+    // the loading screen: its gun and its wounds would be in our ears.
+    let here = s.ready && (!s.awaited || s.core.phase() == sim::world::Phase::Over);
+    if !here || of != ear.heard_of {
         if ear.in_match {
             for slot in 0..mix::LOOPS as u8 {
                 ear.cmds.push(Cmd::Stop { slot });
@@ -879,7 +882,7 @@ pub fn decide(
             ear.bodies = [Body::default(); MAX_FIGHTERS];
         }
         ear.heard_of = of;
-        if !s.ready {
+        if !here {
             flush(ear);
             return;
         }

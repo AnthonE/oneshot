@@ -100,6 +100,9 @@ pub struct Look {
     /// The link (`front::LinkGen`) and welcome, and whether our fighter was
     /// alive last frame: a spawn turns us the way it faces (`face_spawn`).
     lived: Option<((u32, u32), bool)>,
+    /// Our seat was a bot's a moment ago (`Session::awaited`): where its
+    /// fighter was last seen, and the tick then ([`face_spawn`]).
+    handed: Option<(sim::geom::V3, u32)>,
 }
 
 /// How fast a scope comes up and goes down: `1 − exp(−k·dt)` a frame
@@ -1165,12 +1168,12 @@ fn pump(
     if (mx, mz) == (0, 0) {
         let stick = touch.stick + touch.pad.walk;
         (mx, mz) = ((stick.x * 127.0) as i32, (stick.y * 127.0) as i32);
-    }
-    // JUMP rolls a flier to the side its stick is over to, by a hair or all
-    // the way (`vehicle::fly`), and no thumb pushes dead ahead: only a stick
-    // well over means it.
-    if bomber && mx.abs() < ROLL_LEAN {
-        buttons &= !JUMP;
+        // JUMP rolls a flier to the side its stick is over to, by a hair or
+        // all the way (`vehicle::fly`), and no thumb pushes dead ahead: only
+        // one well over means it.
+        if bomber && mx != 0 && mx.abs() < ROLL_LEAN {
+            buttons &= !JUMP;
+        }
     }
     if auto.on {
         (buttons, mx, mz) = autopilot(&mut auto, &mut look, &link.0.session().core, link.0.now_ms());
@@ -1188,6 +1191,8 @@ fn pump(
 /// How near a spawn point we must be, just alive, to be turned the way it
 /// faces, metres: a welcome to a match already under way finds us anywhere.
 const SPAWN_NEAR_M: f32 = 2.0;
+/// Further than any frame carries a fighter on foot: another place.
+const LEAP_M: f32 = 3.0;
 
 /// Our fighter just come alive (a respawn, or a new welcome): the mouse
 /// starts from the way the spawn faces. The sim takes our aim from our
@@ -1200,12 +1205,6 @@ fn face_spawn(look: &mut Look, s: &client_net::session::Session, gen: u32) {
     }
     let key = (gen, s.welcomes);
     let (f, at) = s.core.own();
-    let was = look.lived.filter(|(k, _)| *k == key).is_some_and(|(_, a)| a);
-    look.lived = Some((key, f.alive));
-    if was || !f.alive {
-        return;
-    }
-    let turn = core::f32::consts::TAU / 65536.0;
     let near = s
         .core
         .map
@@ -1214,6 +1213,26 @@ fn face_spawn(look: &mut Look, s: &client_net::session::Session, gen: u32) {
         .map(|sp| ((sp.pos.x - at.x).hypot(sp.pos.z - at.z), sp))
         .filter(|(d, _)| *d < SPAWN_NEAR_M)
         .min_by(|a, b| a.0.total_cmp(&b.0));
+    let mut was = look.lived.filter(|(k, _)| *k == key).is_some_and(|(_, a)| a);
+    look.lived = Some((key, f.alive && !s.awaited));
+    // Handed our seat by the bot that played on in it, we go from its life to
+    // ours with no death between, and the word of it (the stream's) and the
+    // place (a snapshot's) come in either order: found at a spawn, a leap
+    // away from where it was, is the start of ours.
+    if s.awaited {
+        look.handed = Some((at, s.core.tick()));
+        return;
+    }
+    if let Some((from, t)) = look.handed {
+        let leapt = (at.x - from.x).hypot(at.z - from.z) > LEAP_M && near.is_some();
+        let late = s.core.tick().wrapping_sub(t) > sim::consts::TICK_HZ;
+        look.handed = (!leapt && !late).then_some((at, t));
+        was &= !leapt;
+    }
+    if was || !f.alive {
+        return;
+    }
+    let turn = core::f32::consts::TAU / 65536.0;
     let (yaw, pitch) = near.map_or((f.yaw, f.pitch), |(_, sp)| (sp.yaw, 0));
     look.yaw = yaw as f32 * turn;
     look.pitch = pitch as f32 * turn;
@@ -2543,7 +2562,86 @@ mod web_start {
 
 #[cfg(test)]
 mod tests {
-    use super::Opts;
+    use client_net::session::Session;
+    use proto::{Msg, Name, Snapshot};
+    use sim::fighter::Fighter;
+    use sim::movement::Body;
+
+    use super::{face_spawn, Look, Opts};
+
+    /// Taking the seat of a bot that played on in it while we loaded, we
+    /// look the way our own spawn faces, not the way it was looking, whether
+    /// the word of it or the place of it comes first; and from there the
+    /// view is ours.
+    #[test]
+    fn a_seat_handed_over_faces_its_spawn() {
+        let turn = core::f32::consts::TAU / 65536.0;
+        let seat = |bot| Msg::Seat {
+            slot: 2,
+            team: 0,
+            bot,
+            name: Name::new("us"),
+            skin: 0,
+            emblem: 0,
+            headwear: 0,
+            footwear: 0,
+        };
+        for word_first in [true, false] {
+            let mut s = Session::new();
+            s.on_msg(Msg::Welcome {
+                slot: 2,
+                team: 0,
+                tick: 0,
+                tick_hz: 128,
+                map: 0,
+                rules: sim::world::Rules::ffa(),
+                salt_commit: [0; 32],
+            });
+            s.on_msg(seat(true));
+            let sp = s.core.map.spawns[3];
+            let mut look = Look::default();
+            let at = |s: &mut Session, look: &mut Look, tick: u32, pos, yaw| {
+                let own = Fighter {
+                    seated: true,
+                    alive: true,
+                    body: Body { pos, ..Body::default() },
+                    yaw,
+                    ..Fighter::default()
+                };
+                s.core.on_snapshot(
+                    tick as f64 * 1000.0 / 128.0,
+                    &Snapshot {
+                        tick,
+                        own,
+                        ..Snapshot::default()
+                    },
+                );
+                face_spawn(look, s, 1);
+            };
+            let away = sim::geom::V3::new(sp.pos.x + 9.0, sp.pos.y, sp.pos.z + 9.0);
+            at(&mut s, &mut look, 10, away, 12_345);
+            assert_eq!(look.yaw, 0.0, "the bot's way isn't ours");
+            if word_first {
+                s.on_msg(seat(false));
+                face_spawn(&mut look, &s, 1);
+                at(&mut s, &mut look, 14, sp.pos, sp.yaw);
+            } else {
+                at(&mut s, &mut look, 14, sp.pos, sp.yaw);
+                s.on_msg(seat(false));
+                face_spawn(&mut look, &s, 1);
+            }
+            assert!(
+                (look.yaw - sp.yaw as f32 * turn).abs() < 1e-3,
+                "{word_first}: {}",
+                look.yaw
+            );
+            look.yaw = 1.0;
+            for tick in [18, 22, 26] {
+                at(&mut s, &mut look, tick, sp.pos, sp.yaw);
+                assert_eq!(look.yaw, 1.0, "ours from here");
+            }
+        }
+    }
 
     /// The page's and the command line's words for a stream: `watch` (any
     /// public match), `watch=CODE` (a party's; a code that doesn't read is

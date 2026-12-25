@@ -379,7 +379,7 @@ pub fn seat(
     let s = link.0.session();
     // The server's goodbye and a dead line have words of their own.
     let gone = st.ended || link.0.closed();
-    let on = s.ready && !s.watch && !gone && in_match.is_some_and(|m| m.0);
+    let on = s.ready && !s.watch && !s.awaited && !gone && in_match.is_some_and(|m| m.0);
     let of = gen.filter(|_| on).map(|g| (g.0, s.welcomes));
     if seat.of != of {
         *seat = Seat { of, since: None };

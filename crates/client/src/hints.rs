@@ -95,6 +95,8 @@ const TIMES: u8 = 3;
 const FIRST_S: f32 = crate::words::BANNER_S + 6.0;
 const UNHURT_S: f32 = 5.0;
 const HELD_FIRE_S: f32 = 2.0;
+/// What we do is learnt from this long into our playing.
+const SETTLED_S: f32 = 1.0;
 /// The line, up from the bottom over Siege's cards (`cards.rs`) and a
 /// phone's scores (`hud::score_corner`), and its type.
 const BOTTOM_PX: f32 = 158.0;
@@ -235,7 +237,9 @@ pub(crate) fn draw(
     // A picture's hints (`Opts::hints`) are up at once, the autopilot
     // playing, and teach nothing.
     let ours = seat.of.is_some() && !hands.autopilot();
-    if ours {
+    // Not in the first moment: the fighter may still be the bot's whose seat
+    // it was (`Session::awaited`), a snapshot behind the stream.
+    if ours && seat.since.is_some_and(|at| now - at >= SETTLED_S) {
         let done = was.map_or(HintSet::default(), |was| did(&was, f));
         let learnt = settings.learnt.or(done).with_if(Hint::Zoom, look.zoom);
         if settings.learnt != learnt {

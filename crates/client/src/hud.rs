@@ -206,6 +206,9 @@ pub fn broke(part: u8, shield_as_drawn: Option<u8>) -> bool {
     (part == 1 || part == 2) && shield_as_drawn.is_some_and(|s| s > 0)
 }
 
+/// No seat's slot.
+const NOBODY: u8 = u8::MAX;
+
 /// Names by slot (from `Msg::Seat`), the feed, and the markers' clocks.
 #[derive(Resource, Default)]
 pub struct HudState {
@@ -272,6 +275,9 @@ pub struct HudState {
     pub cup: String,
     /// The server said goodbye: the match (or the cup) is over.
     pub ended: bool,
+    /// Our seat is still its bot's (`Session::awaited`), in the stream's
+    /// order: the kills, deaths and medals told of it aren't ours.
+    awaited: bool,
     /// The net graph is up.
     pub net: bool,
 }
@@ -1382,14 +1388,8 @@ pub fn on_events(
                 team,
                 bot,
             } => {
-                // Ours now, a bot having played on in it while we loaded
-                // (`room::Room::take_over`): what it did isn't ours.
-                if *slot == me && !*bot {
-                    (st.kills, st.deaths, st.assists) = (0, 0, 0);
-                    (st.killed, st.death) = (None, None);
-                    st.medals.clear();
-                    st.announce.clear();
-                    st.earned.clear();
+                if *slot == me {
+                    st.awaited = *bot && !s.watch;
                 }
                 // Someone else in a seat already told: their K/D starts at
                 // nothing, not the last one's (the server's medals and
@@ -1415,6 +1415,7 @@ pub fn on_events(
                 cause,
                 head,
             } => {
+                let me = if st.awaited { NOBODY } else { me };
                 let how = crate::tally::how(*cause);
                 let at_head = if *head { " \u{b7} HEAD" } else { "" };
                 // Name, how, name: the parts `feed` draws (a tab ends one).
@@ -1457,7 +1458,10 @@ pub fn on_events(
                     st.spree_ended.insert(*victim, r);
                 }
             }
-            &Msg::Medal { slot, medal, victim } => on_medal(st, me, slot, medal, victim, now),
+            &Msg::Medal { slot, medal, victim } => {
+                let me = if st.awaited { NOBODY } else { me };
+                on_medal(st, me, slot, medal, victim, now);
+            }
             &Msg::Carnage { slot, .. } => {
                 st.carnage.insert(slot, *m);
             }
@@ -1569,7 +1573,7 @@ pub fn draw(
                 } else {
                     write!(center, "Your side lost")
                 }
-            } else if w == core.slot {
+            } else if w == core.slot && !s.awaited {
                 write!(center, "You win")
             } else {
                 write!(center, "{} wins", st.shown(w))
