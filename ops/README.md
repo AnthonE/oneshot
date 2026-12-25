@@ -154,8 +154,10 @@ renamed or removed; dropping it archives it on their profile.
 - **Visits:** `/home/master/oneshot-deploy/<slot>/oneshot-review --visits
   /home/master/oneshot-data/visits visits` prints a line a day: how many
   opened the page, had the game running, the title, the server, a match, a
-  kill, a match's end, another match; when half had the title, how long half
-  stayed. Read down a day for the step that loses people; `server` far under
+  kill, a match's end, another match. Then, of those who got the title, when
+  half had it; and of those seen leaving, how long half stayed (a page
+  drawing under two frames a second is closed before it can say). Read down
+  a day for the step that loses people; `server` far under
   `title` is networks that block the game. No names or addresses are kept
   (`crates/server/src/visits.rs`). It needs nginx's `/oneshot/visit`
   location: after the first deploy that has it, `sudo nginx -t && sudo

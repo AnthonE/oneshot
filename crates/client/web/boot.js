@@ -476,12 +476,13 @@ addEventListener('unhandledrejection', (e) => { if (trap(e.reason)) stopped(Stri
 document.getElementById('game').addEventListener('webglcontextlost', () => stopped(LOST, 'gpu', LOST_WORDS));
 
 /* Closing the tab in a match asks first: a slip (Ctrl+W, with Ctrl bound
-   to crouch) would cost the match. Not once it is over (its report is up),
-   nor one only watched, nor when the page goes by itself (a crash's
-   RELOAD, over to WebGL2). */
+   to crouch) would cost the match. Not once it is over (its report is up;
+   a cup's stays up till its next heat, which closing would cost), nor one
+   only watched, nor when the page goes by itself (a crash's RELOAD, over
+   to WebGL2). */
 addEventListener('beforeunload', (e) => {
   const o = window.__oneshot;
-  if (!o?.in_match || o.watching || o.ended || o.carnage || crashed || switching) return;
+  if (!o?.in_match || o.watching || o.ended || (o.carnage && !o.cup) || crashed || switching) return;
   e.preventDefault();
   e.returnValue = true;
 });
@@ -494,8 +495,8 @@ addEventListener('beforeunload', (e) => {
    the way out, how long it stayed. It says the step, the seconds since the
    page opened, which module draws (once picked), whether a finger plays
    and whether the browser has WebTransport: nothing of who. Not a
-   picture's run or the autopilot's. */
-if (!params.has('pose') && !flag('autoplay')) {
+   picture's run, the autopilot's, or our own stream's page (ops/stream). */
+if (!params.has('pose') && !flag('autoplay') && !flag('streamer')) {
   // Over to WebGL2 by itself (`gpuFallBack`) it is still the one visit:
   // what it had sent, and its seconds, go on in the page that comes.
   const GOES_ON = 'oneshot.visit';

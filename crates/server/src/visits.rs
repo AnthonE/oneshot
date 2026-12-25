@@ -40,9 +40,10 @@ pub const EDGES: [u64; 24] = [
     1, 2, 3, 5, 8, 12, 16, 20, 25, 30, 40, 50, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200, 1800, 3600,
 ];
 /// The largest note taken, and how many a sender and everyone may send per
-/// [`bugs::WINDOW`]: a visit is nine at most.
+/// [`bugs::WINDOW`]: a visit is nine at most, and a school or an office is
+/// one address (cut short, its later steps would read as people leaving).
 pub const BODY_MAX: usize = 256;
-pub const PER_ADDR: u32 = 90;
+pub const PER_ADDR: u32 = 400;
 pub const ALL: u32 = 9000;
 
 /// One step's visits, and how many of them were of each kind.
@@ -164,7 +165,9 @@ impl Visits {
         let mut t = self.today.lock().map_err(|_| No::Full)?;
         let day = unix_s / 86_400;
         if t.0 != day {
-            *t = (day, Day::default());
+            // Back a day too (two notes at midnight, a clock set back): on
+            // from what the file has.
+            *t = (day, read(&self.dir.join(name(day, &self.tag))).unwrap_or_default());
         }
         t.1.count(body)?;
         write(&self.dir, &name(day, &self.tag), &t.1).map_err(|_| No::Full)
@@ -205,8 +208,9 @@ pub fn days(dir: &Path) -> BTreeMap<String, Day> {
     out
 }
 
-/// The last `n` days as a table: how many reached each step, then when half
-/// had the title, how long half stayed, and what they came with.
+/// The last `n` days as a table: how many reached each step; when half of
+/// those who got the title had it; how long half of those seen leaving had
+/// stayed; and what they came with.
 pub fn table(days: &BTreeMap<String, Day>, n: usize) -> String {
     let at = |s: &str| STEPS.iter().position(|x| *x == s).unwrap_or(0);
     let mut out = format!("{:<12}", "day");
@@ -272,13 +276,14 @@ mod tests {
         other
             .note(a, br#"{"step":"open","s":0,"wt":false}"#, NOON, now)
             .unwrap();
-        // Past midnight, a new day.
+        // Past midnight, a new day; one late for the day before adds to it.
         v.note(a, &note("open", 0), NOON + 86_400, now).unwrap();
+        v.note(a, &note("open", 0), NOON, now).unwrap();
         let days = days(&d);
         assert_eq!(days.keys().collect::<Vec<_>>(), ["2024-10-04", "2024-10-05"]);
         let day = &days["2024-10-04"];
-        assert_eq!((day.0[0].n, day.0[1].n, day.0[2].n), (3, 1, 3));
-        assert_eq!(day.0[0].of, [0, 2, 2, 1], "webgl2, touch, one with no WebTransport");
+        assert_eq!((day.0[0].n, day.0[1].n, day.0[2].n), (4, 1, 3));
+        assert_eq!(day.0[0].of, [0, 3, 3, 1], "webgl2, touch, one with no WebTransport");
         assert_eq!(day.0[2].half_by(), Some(16), "14, 15 and 40 s");
         assert_eq!(day.0[8].half_by(), Some(900));
         let t = table(&days, 1);
