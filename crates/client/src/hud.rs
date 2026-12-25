@@ -443,6 +443,10 @@ pub struct FeedText;
 pub struct FeedPart(pub usize);
 #[derive(Component)]
 pub struct CenterText;
+/// The middle's lines on the end report (`medals::carnage`), which lies over
+/// the middle: who won, and the next match.
+#[derive(Component)]
+pub struct ReportText;
 #[derive(Component)]
 pub struct NetText;
 /// What USE would take here (`items::offer`): the row, the key on its
@@ -1464,7 +1468,7 @@ pub fn draw(
     time: Res<Time>,
     st: Res<HudState>,
     mut arc: Query<(&mut Node, &mut UiTransform, &mut BackgroundColor), With<HurtArc>>,
-    mut texts: Query<(&mut Text, Option<&CenterText>, Option<&NetText>)>,
+    mut texts: Query<(&mut Text, Option<&CenterText>, Option<&NetText>, Option<&ReportText>)>,
     mut reticle: Query<&mut Visibility, With<Reticle>>,
     mut hitmark: Query<(&mut Visibility, &mut UiTransform), (With<HitMark>, Without<Reticle>, Without<HurtArc>)>,
     mut strokes: Query<&mut BackgroundColor, (With<HitStroke>, Without<HurtArc>)>,
@@ -1487,7 +1491,7 @@ pub fn draw(
             None if st.status.is_empty() => center.push_str("connecting..."),
             None => center.push_str(&st.status),
         }
-        for (mut t, ce, _) in texts.iter_mut() {
+        for (mut t, ce, ..) in texts.iter_mut() {
             if ce.is_some() && t.0 != *center {
                 t.0.clone_from(center);
             }
@@ -1550,8 +1554,11 @@ pub fn draw(
             n.snapshots, n.confirmations, n.corrections, n.depth, n.rate, n.delay_ticks, s.dropped
         );
     }
-    for (mut t, ce, ne) in texts.iter_mut() {
-        let v = if ce.is_some() {
+    let report = core.phase() == Phase::Over && !st.carnage.is_empty();
+    for (mut t, ce, ne, re) in texts.iter_mut() {
+        let v = if ce.is_some() && report {
+            ""
+        } else if ce.is_some() || re.is_some() {
             &*center
         } else if ne.is_some() {
             &*net

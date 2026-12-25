@@ -321,6 +321,18 @@ pub fn carnage(
                 BackgroundColor(ui::SHADE),
             ))
             .with_children(|p| {
+                p.spawn((
+                    crate::hud::ReportText,
+                    Text::default(),
+                    ui::display(24.0),
+                    TextColor(ui::TITLE),
+                    TextLayout::new_with_justify(Justify::Center),
+                    Node {
+                        align_self: AlignSelf::Center,
+                        margin: UiRect::bottom(Val::Px(10.0)),
+                        ..default()
+                    },
+                ));
                 p.spawn((Text::new("CARNAGE REPORT"), ui::display(20.0), TextColor(ui::TITLE)));
                 p.spawn(Node::default()).with_children(|r| {
                     for (h, w) in COLS {

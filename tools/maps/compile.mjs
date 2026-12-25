@@ -23,9 +23,10 @@
 //             terrain, dug well under it where the edge is (an island's
 //             `base` far down and an `outline` raising the island)
 //   modes     ["doubles", "ffa", ...]: the rotations it is played in (casual,
-//             duel, doubles, ffa, gun_game, cup, big_team, ctf); none: by its
-//             size (Big Team on a big map, the rest on an arena). `practice`
-//             keeps it out of all of them (a new map: a private match picks it)
+//             duel, doubles, ffa, gun_game, cup, big_team, ctf, siege,
+//             team_slayer); none: by its size (Big Team on a big map, the
+//             rest on an arena). `practice` keeps it out of all of them (a
+//             new map: a private match picks it)
 //   mirror    "x": everything marked "mirror" is placed again at -x, red
 //             swapped for blue; "xz": also at -z, and at -x -z; "turn":
 //             again at -x -z only, a half turn about the middle (a pinwheel)

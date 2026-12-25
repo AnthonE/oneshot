@@ -190,7 +190,7 @@ const MODES: [Mode; 11] = [
         id: proto::MODE_BIG_TEAM,
         name: "BIG TEAM",
         short: "8V8 · VEHICLES",
-        about: "Team Slayer on terrain, with vehicles. First side to 50 kills. Bots fill the empty seats.",
+        about: "Eight a side on terrain, with vehicles. First side to 50 kills. Bots fill the empty seats.",
         ranked: false,
         tag: "mode6",
     },
