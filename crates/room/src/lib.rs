@@ -419,6 +419,9 @@ pub enum Seat {
 /// ([`Room::wait_loads`]): a page that never says so (a shader that never
 /// compiles) doesn't hold everyone else for ever.
 pub const LOAD_WAIT_MS: u32 = 30_000;
+/// And while nobody seated in it has loaded yet: a newcomer on a slow line
+/// is who the match is for, and bots don't mind waiting.
+pub const LOAD_ALONE_MS: u32 = 90_000;
 
 /// Stream messages to send: to one seat, or to everyone.
 pub type Outbox = Vec<(Option<u8>, Msg)>;
@@ -432,8 +435,9 @@ pub struct Room {
     /// Bots stand still and never fire: for tests that need a target.
     pub passive_bots: bool,
     /// The countdown waits for each person seated in it to say its level is
-    /// there ([`Room::loaded`]), each at most [`LOAD_WAIT_MS`] from its seat:
-    /// the server's rooms. Off, people are taken as loaded (tests).
+    /// there ([`Room::loaded`]), each only so long from its seat
+    /// ([`LOAD_WAIT_MS`], [`LOAD_ALONE_MS`]): the server's rooms. Off,
+    /// people are taken as loaded (tests).
     pub wait_loads: bool,
     seed: u64,
     phase: Phase,
@@ -883,15 +887,25 @@ impl Room {
     }
 
     /// Someone seated in the countdown is still loading, and within
-    /// [`LOAD_WAIT_MS`] of their seat.
+    /// [`LOAD_WAIT_MS`] of their seat ([`LOAD_ALONE_MS`] while nobody is
+    /// there to be kept waiting).
     fn loading(&self) -> bool {
-        let tick = self.world.tick;
-        self.wait_loads
-            && self.world.phase == Phase::Countdown
-            && self.seats.iter().any(|x| match x {
-                Seat::Person(c, _) => !c.loaded && tick.wrapping_sub(c.joined) < ticks(LOAD_WAIT_MS),
-                _ => false,
+        if !self.wait_loads || self.world.phase != Phase::Countdown {
+            return false;
+        }
+        let people = || {
+            self.seats.iter().filter_map(|x| match x {
+                Seat::Person(c, _) => Some(c),
+                _ => None,
             })
+        };
+        let most = ticks(if people().any(|c| c.loaded) {
+            LOAD_WAIT_MS
+        } else {
+            LOAD_ALONE_MS
+        });
+        let tick = self.world.tick;
+        people().any(|c| !c.loaded && tick.wrapping_sub(c.joined) < most)
     }
 
     /// The transport's round trip to seat `s` ([`ClientNet::set_link`]).
