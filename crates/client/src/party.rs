@@ -135,6 +135,14 @@ impl PartyView {
         p.members().iter().find(|m| m.tag == p.leader)
     }
 
+    /// Of the others, one whose match we could walk into now
+    /// ([`pp::shared`]), the leader before another: PLAY is JOIN then.
+    pub fn going_on(&self) -> Option<&Member> {
+        let p = self.party.as_ref()?;
+        let on = |m: &&Member| m.tag != p.me && pp::shared(m.playing);
+        p.members().iter().filter(on).min_by_key(|m| m.tag != p.leader)
+    }
+
     /// Whether member `tag` is talking at `now`.
     pub fn talking(&self, tag: u8, now: f32) -> bool {
         if self.party.as_ref().is_some_and(|p| p.me == tag) {

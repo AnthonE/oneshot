@@ -731,9 +731,10 @@ async fn session(
     let _playing = ctx.gate.play();
     // Who to count casual play for: the wallet, else the account itself.
     let player = who.as_ref().filter(|w| w.signed()).map(|w| w.id.clone());
-    // Who their party and friends see in a match while this session plays
+    // Who their party (a guest's too: a friend on their link comes to where
+    // they are) and friends see in a match while this session plays
     // (`party::Parties::set_playing`); a watcher plays nothing.
-    let shown = player.clone().filter(|_| mode != MODE_WATCH);
+    let shown = who.as_ref().map(|w| w.id.clone()).filter(|_| mode != MODE_WATCH);
     // Where it connects from, for the watch rule; the box itself (tests,
     // local bots) is nowhere.
     let ip = Some(conn.remote_address().ip().to_canonical()).filter(|ip| !ip.is_loopback());

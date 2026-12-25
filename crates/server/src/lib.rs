@@ -1194,18 +1194,26 @@ impl Sim {
                         };
                         // A party's room: where a member sits now, seated as
                         // the party, on that member's side, while it has a
-                        // seat; as private as the start says.
-                        let with_party = party.and_then(|p| {
+                        // seat; as private as the start says. Else where one
+                        // of it plays who went in alone (a host whose friend
+                        // came after), if the rest have seats there too; not
+                        // on a start just made for the party by itself.
+                        let beside = |p: party::Seating, seated: bool, n: usize| {
                             rooms.iter().enumerate().find_map(|(i, r)| {
                                 let r = r.as_ref()?;
-                                if !live_room(r) || r.private != p.private {
+                                if !live_room(r) || r.private != (p.private && seated) {
                                     return None;
                                 }
                                 let s = (0..MAX_FIGHTERS)
-                                    .find(|&s| r.links[s].is_some() && r.codes[s] == (p.code, true))?;
+                                    .find(|&s| r.links[s].is_some() && r.codes[s] == (p.code, seated))?;
                                 let team = r.room.world.rules.teams.then(|| r.room.world.fighters[s].team);
-                                (free(r, team, p.code) > 0).then_some((i, team))
+                                (free(r, team, p.code) >= n).then_some((i, team))
                             })
+                        };
+                        let with_party = party.and_then(|p| match beside(p, true, 1) {
+                            None if !p.fresh => beside(p, false, 1),
+                            None if !p.private => beside(p, false, (p.size as usize - 1).max(1)),
+                            at => at,
                         });
                         // A start long gone (a later PLAY alone with the
                         // party's code) seats them only back with the party.
@@ -1826,6 +1834,12 @@ impl Sim {
         spectate(sessions, r);
         if r.room.world.phase == Phase::Over && r.over_at.is_none() {
             r.over_at = Some(now);
+            if proto::party::shared(r.mode) {
+                let mut ps = self.ctx.lobby.parties();
+                let out = r.links.iter().flatten().flat_map(|&s| ps.over(s)).collect();
+                drop(ps);
+                self.ctx.lobby.send(out);
+            }
             self.finish(r);
         }
     }

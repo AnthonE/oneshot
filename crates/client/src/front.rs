@@ -65,6 +65,9 @@ const CANCEL_AFTER_S: f32 = 0.6;
 /// A party leader's PLAY, again this soon after it asked the party to
 /// start, asks nothing (a double click starts one match, not two).
 const START_AGAIN_S: f32 = 5.0;
+/// A party's start held while the page first loaded (`page_cmds`) this long
+/// is let go if by then nobody of the party is in a match.
+const HELD_STALE_S: f32 = 10.0;
 /// The match over: this long on the HUD's banner, then the title.
 const END_HOLD_S: f32 = 3.5;
 
@@ -793,13 +796,18 @@ fn play_foot(p: &mut ChildSpawnerCommands, front: &Front, party: &PartyView, kno
         },
     ));
     let m = mode(front.mode);
-    // In a party the leader's PLAY is everyone's.
+    // In a party the leader's PLAY is everyone's; one who isn't in the
+    // match the party is in walks into it.
     let size = party.size();
     let waiting = size > 1 && !party.leads();
-    let ready = !knocking && !waiting;
+    let going = party.going_on().filter(|_| waiting);
+    let ready = !knocking && (!waiting || going.is_some());
     let ink = ui::go_ink(ready);
     let (word, sub) = if knocking {
         ("CANCEL".to_string(), "STOP LOOKING FOR A MATCH".to_string())
+    } else if let Some(m) = going {
+        let who = m.name.as_str().to_uppercase();
+        ("JOIN".to_string(), format!("{who} IS {}", playing_words(m.playing)))
     } else if waiting {
         let who = party
             .leader()
@@ -2596,12 +2604,18 @@ fn click(
                 front.status = "Cancelled".into();
                 front.bad = false;
             } else {
-                let m = mode(front.mode);
+                // The party is in a match and we aren't: into it (`play_foot`).
+                let going = party.going_on().filter(|_| !party.leads()).map(|g| g.playing);
+                let m = mode(going.unwrap_or(front.mode));
                 let signin = door.signin();
                 if m.ranked && !signin.ranked() {
                     front.status = "Ranked needs a sign-in with a wallet".into();
                     front.bad = true;
-                } else if m.id != proto::MODE_WATCH && party.connected && (party.size() > 1 || party.alone) {
+                } else if going.is_none()
+                    && m.id != proto::MODE_WATCH
+                    && party.connected
+                    && (party.size() > 1 || party.alone)
+                {
                     // A party's game: its leader starts it, and the server
                     // tells each of us to go (`party.rs`).
                     if party.leads() {
@@ -2635,6 +2649,9 @@ fn click(
                         look: player.look(),
                         party: if m.id == proto::MODE_WATCH { 0 } else { code },
                     };
+                    // JOIN's is the party's, not our last pick: the loading
+                    // screen names it.
+                    front.mode = m.id;
                     knocking.0 = Some(door.knock(ask));
                     front.knocked_at = now;
                     front.status.clear();
@@ -2824,18 +2841,40 @@ fn page_cmds(
     mut knocking: NonSendMut<Knocking>,
     in_match: Res<InMatch>,
     time: Res<Time>,
+    (cover, gen, party): (Res<crate::loading::Cover>, Res<LinkGen>, Res<PartyView>),
+    // How many wait here, and since when the last has.
+    mut held: Local<(usize, f32)>,
 ) {
+    let now = time.elapsed_secs();
+    // While the page first loads, a match one may walk into any time waits
+    // for it: a friend still fetching the game would stand in the host's,
+    // seen and shot, the whole while.
+    let (n, late) = PAGE.with(|p| {
+        let p = p.borrow();
+        let late = matches!(p.last(), Some(PageCmd::Knock(a)) if pp::shared(a.mode));
+        (p.len(), late)
+    });
+    if cover.up && gen.0 == 0 && late {
+        if held.0 != n {
+            *held = (n, now);
+        }
+        return;
+    }
     let cmds: Vec<PageCmd> = PAGE.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    // One that waited long goes only if the party is still in there; one
+    // just asked, its leader may only not be listed as playing yet.
+    let (waited, since) = std::mem::take(&mut *held);
+    let stale = waited > 0 && now - since > HELD_STALE_S && party.going_on().is_none();
     for c in cmds {
         match c {
-            PageCmd::Knock(ask) if !in_match.0 => {
+            PageCmd::Knock(ask) if !in_match.0 && !stale => {
                 front.mode = ask.mode;
                 front.status.clear();
                 front.bad = false;
                 front.dirty = true;
                 // The knock it replaces is this one's, cancel guard and all;
                 // the party's start asked for has come.
-                front.knocked_at = time.elapsed_secs();
+                front.knocked_at = now;
                 front.started_at = None;
                 knocking.0 = Some(door.knock(ask));
             }
