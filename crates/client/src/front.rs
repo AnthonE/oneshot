@@ -217,6 +217,11 @@ pub(crate) fn mode_name(id: u8) -> &'static str {
     mode(id).name
 }
 
+/// Whether a mode is a rated one.
+pub(crate) fn ranked(id: u8) -> bool {
+    mode(id).ranked
+}
+
 /// What the panel beside the nav shows: what to play, the party, friends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Tab {

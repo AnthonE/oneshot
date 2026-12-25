@@ -29,6 +29,7 @@ pub mod elo;
 pub mod film;
 pub mod flags;
 pub mod front;
+pub mod hints;
 pub mod hud;
 pub mod items;
 pub mod level;
@@ -56,6 +57,7 @@ pub mod ui;
 pub mod visor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod window_icon;
+pub mod words;
 
 use std::collections::BTreeMap;
 
@@ -374,6 +376,11 @@ pub struct Opts {
     /// `touch` (`?touch=1`, or a page on a phone): the touch controls on
     /// from the start, not from the first finger (`touch.rs`).
     pub touch: bool,
+    /// For a picture of a match: `click` puts CLICK TO PLAY up where the
+    /// mouse is never free (`words::click`); `hints` tells the hints at
+    /// once, the autopilot playing, and learns nothing (`hints.rs`).
+    pub click: bool,
+    pub hints: bool,
 }
 
 impl Opts {
@@ -410,6 +417,8 @@ impl Opts {
             }),
             streamer: has("streamer"),
             touch: has("touch"),
+            click: has("click"),
+            hints: has("hints"),
             open: if has("settings") || has("graphics") {
                 Screen::Settings
             } else if has("menu") {
@@ -550,6 +559,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     .init_resource::<Early>()
     .init_resource::<Now>()
     .init_resource::<Seen>()
+    .init_resource::<words::Seat>()
     .add_systems(First, stamp)
     .init_resource::<look::trees::TreeCards>()
     .init_resource::<look::viewmodel::ViewMuzzles>()
@@ -860,6 +870,8 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
                 scope::setup.after(hud::setup),
                 visor::setup.after(hud::setup),
                 cards::setup.after(hud::setup),
+                words::setup.after(hud::setup),
+                hints::setup.after(hud::setup),
             ),
         )
         .add_systems(
@@ -875,6 +887,13 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
             )
                 .after(hud::draw)
                 .run_if(in_match),
+        )
+        // Not gated: they go with the match they are about.
+        .add_systems(
+            Update,
+            (words::seat, (words::banner, words::click, hints::draw))
+                .chain()
+                .after(hud::draw),
         );
     }
     if opts.fxdemo {
