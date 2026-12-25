@@ -2133,7 +2133,7 @@ fn roster(sessions: &BTreeMap<u64, Sess>, rooms: &[Option<Live>]) -> online::Slo
 /// the end of the match, else as they leave it.
 fn played(r: &Live, s: usize, finished: bool) -> Option<stats::Played> {
     let player = r.players[s].clone()?;
-    if !matches!(r.room.seats[s], room::Seat::Person(..)) || !stats::is_player(&player) {
+    if !r.room.there(s) || !stats::is_player(&player) {
         return None;
     }
     let w = &r.room.world;
@@ -2195,6 +2195,7 @@ fn watch_doc(r: &Live, salt_commit: &str) -> (serde_json::Value, bool) {
             let st = &r.room.watch().stats[s];
             let flags = st.flags();
             flagged |= !flags.is_empty();
+        .filter(|&s| r.room.there(s))
             let t = r.room.medals().tally(s);
             let medals: serde_json::Map<String, serde_json::Value> = t
                 .medals

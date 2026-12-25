@@ -125,6 +125,10 @@ pub struct ClientNet {
     /// Its level is all there (`Msg::Loaded`): the countdown no longer
     /// waits for it ([`Room::wait_loads`]).
     pub loaded: bool,
+    /// The bot whose seat it took in a match being played. It plays on till
+    /// their level is there ([`Room::take_over`]): nobody stands behind a
+    /// loading screen to be shot, and their side isn't one short meanwhile.
+    stand_in: Option<Bot>,
     pub playout: u8,
     /// The view of the frame last run (a repeat's: the newest).
     ran: View,
@@ -234,6 +238,7 @@ impl Default for ClientNet {
             acked: None,
             joined: 0,
             loaded: false,
+            stand_in: None,
             playout: PLAYOUT_MIN as u8,
             ran: View::default(),
             sent: [(u32::MAX, 0.0); SENT],
@@ -649,7 +654,7 @@ impl Room {
     /// The seat a new watcher follows: the first person, else the first
     /// seated.
     pub fn spectate_first(&self) -> u8 {
-        let person = (0..self.size).find(|&s| matches!(self.seats[s], Seat::Person(..)));
+        let person = (0..self.size).find(|&s| self.there(s));
         person
             .or_else(|| (0..self.size).find(|&s| self.world.fighters[s].seated))
             .unwrap_or(0) as u8
@@ -764,6 +769,17 @@ impl Room {
         Some((s as u8, self.seat_person(s, name, look)))
     }
 
+    /// Whether a person plays in seat `s`: not one still loading, whose bot
+    /// plays on.
+    pub fn there(&self, s: usize) -> bool {
+        matches!(self.seats[s], Seat::Person(..)) && !self.awaited(s)
+    }
+
+    /// Whether whoever has seat `s` is still loading, its bot playing on.
+    fn awaited(&self, s: usize) -> bool {
+        matches!(&self.seats[s], Seat::Person(c, _) if c.stand_in.is_some())
+    }
+
     /// Whether a person could take seat `s` (a bot holds it, or nobody).
     fn open(&self, s: usize) -> bool {
         matches!(self.seats[s], Seat::Bot(_) | Seat::Empty)
@@ -777,10 +793,18 @@ impl Room {
     }
 
     /// A person in seat `s`: the welcome for them, the seats for everyone.
+    /// In a match being played the bot there plays on till they have loaded,
+    /// and only then is anyone told ([`Room::take_over`]).
     pub fn seat_person(&mut self, s: usize, name: Name, look: proto::Look) -> Outbox {
+        let stand_in = match &self.seats[s] {
+            Seat::Bot(b) if self.wait_loads && self.world.phase == Phase::Playing => Some(*b),
+            _ => None,
+        };
+        let waits = stand_in.is_some();
         self.seats[s] = Seat::Person(
             Box::new(ClientNet {
                 joined: self.world.tick,
+                stand_in,
                 ..ClientNet::default()
             }),
             name,
@@ -797,7 +821,9 @@ impl Room {
         };
         self.fogs[s] = fog::Fog::default();
         let team = self.team_of(s);
-        self.world_seat(s, team);
+        if !waits {
+            self.world_seat(s, team);
+        }
         let mut out: Outbox = vec![(
             Some(s as u8),
             Msg::Welcome {
@@ -813,9 +839,33 @@ impl Room {
         for q in 0..self.size {
             out.push((Some(s as u8), self.seat_msg(q)));
         }
-        out.push((None, self.seat_msg(s)));
+        if !waits {
+            out.push((None, self.seat_msg(s)));
+        }
         self.note(&out);
         out
+    }
+
+    /// Whoever's level is there by now takes their seat from the bot that
+    /// played on in it, at a spawn of their own and with nothing to their
+    /// name; so does a page that never says, after [`LOAD_WAIT_MS`].
+    fn take_over(&mut self, out: &mut Outbox) {
+        if self.world.phase != Phase::Playing {
+            return;
+        }
+        let tick = self.world.tick;
+        for s in 0..self.size {
+            let Seat::Person(c, _) = &mut self.seats[s] else {
+                continue;
+            };
+            let ready = c.loaded || tick.wrapping_sub(c.joined) >= ticks(LOAD_WAIT_MS);
+            if !ready || c.stand_in.take().is_none() {
+                continue;
+            }
+            let team = self.team_of(s);
+            self.world_seat(s, team);
+            out.push((None, self.seat_msg(s)));
+        }
     }
 
     /// Messages made outside the tick (a seat taken or left) join the
@@ -834,6 +884,16 @@ impl Room {
     /// A person left: a bot takes the seat, or in a ranked room nobody does
     /// and the fighter stands where it was.
     pub fn leave(&mut self, s: u8) -> Outbox {
+        // Gone before they were there: nobody was told, and the bot that
+        // played on just does.
+        if let Seat::Person(c, _) = &mut self.seats[s as usize] {
+            if let Some(bot) = c.stand_in.take() {
+                self.dropped_gone += c.queue.dropped as u64;
+                self.seats[s as usize] = Seat::Bot(bot);
+                self.looks[s as usize] = proto::Look::default();
+                return Outbox::new();
+            }
+        }
         if let Seat::Person(c, name) = &self.seats[s as usize] {
             self.dropped_gone += c.queue.dropped as u64;
             // Their aim's numbers stay for the review, under their name;
@@ -856,19 +916,19 @@ impl Room {
     }
 
     fn seat_msg(&self, s: usize) -> Msg {
-        let (bot, name) = match &self.seats[s] {
-            Seat::Person(_, n) => (false, *n),
-            _ => (true, Name::new("BOT")),
+        let (bot, name, look) = match &self.seats[s] {
+            Seat::Person(_, n) if self.there(s) => (false, *n, self.looks[s]),
+            _ => (true, Name::new("BOT"), proto::Look::default()),
         };
         Msg::Seat {
             slot: s as u8,
             team: self.team_of(s),
             bot,
             name,
-            skin: self.looks[s].skin,
-            emblem: self.looks[s].emblem,
-            headwear: self.looks[s].headwear,
-            footwear: self.looks[s].footwear,
+            skin: look.skin,
+            emblem: look.emblem,
+            headwear: look.headwear,
+            footwear: look.footwear,
         }
     }
 
@@ -879,7 +939,8 @@ impl Room {
         }
     }
 
-    /// Seat `s` has its level there: the countdown stops waiting for it.
+    /// Seat `s` has its level there: the countdown stops waiting for it, or
+    /// it takes its place in the match being played.
     pub fn loaded(&mut self, s: u8) {
         if let Some(c) = self.client(s) {
             c.loaded = true;
@@ -945,6 +1006,7 @@ impl Room {
     /// encoded once.
     pub fn step_into(&mut self, now_ms: f64, out: &mut Outbox, mut send: impl FnMut(u8, &Snapshot, &[u8])) {
         out.clear();
+        self.take_over(out);
         let mut inputs = [Input::default(); MAX_FIGHTERS];
         let mut rewind = [0u32; MAX_FIGHTERS];
         let mut seen = [Seen::PAST; MAX_FIGHTERS];
@@ -957,9 +1019,16 @@ impl Room {
                     }
                 }
                 Seat::Person(c, _) => {
-                    inputs[s] = c.take_frame();
-                    rewind[s] = c.rewind_q8(next);
-                    seen[s] = c.seen();
+                    let frame = c.take_frame();
+                    match &mut c.stand_in {
+                        None => {
+                            inputs[s] = frame;
+                            rewind[s] = c.rewind_q8(next);
+                            seen[s] = c.seen();
+                        }
+                        Some(b) if !self.passive_bots => inputs[s] = b.think(&self.world, s),
+                        Some(_) => {}
+                    }
                 }
                 Seat::Empty => {}
             }
@@ -977,9 +1046,9 @@ impl Room {
         let (fogs, tick) = (&self.fogs, self.world.tick);
         let mut plain = fog::Plain::default();
         // The review is of people (`watch`): a bot's sight is nobody's to read.
-        let people = (0..MAX_FIGHTERS)
-            .filter(|&s| matches!(self.seats[s], Seat::Person(..)))
-            .fold(0u16, |m, s| m | 1 << s);
+        let mask = |is: &dyn Fn(usize) -> bool| (0..MAX_FIGHTERS).filter(|&s| is(s)).fold(0u16, |m, s| m | 1 << s);
+        let people = mask(&|s| self.there(s));
+        let awaited = mask(&|s| self.awaited(s));
         self.watch
             .observe_with(&self.world, &mut plain, people, |v, t| fogs[v].shows(t, tick));
 
@@ -1000,6 +1069,10 @@ impl Room {
         // it says no more than the feed.
         for a in self.medals.observe(&self.world) {
             let to = (!proto::medal::info(a.medal).public).then_some(a.slot);
+            // Not to whoever waits for the seat: their bot's.
+            if to.is_some_and(|q| awaited & 1 << q != 0) {
+                continue;
+            }
             out.push((
                 to,
                 Msg::Medal {
