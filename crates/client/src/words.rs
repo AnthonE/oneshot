@@ -175,15 +175,15 @@ pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool) -> Vec<KeyLine> 
     ]
 }
 
-/// A key's cap, `(ground, edge, ink)`.
-pub fn cap(word: &str, px: f32, (ground, edge, ink): (Color, Color, Color)) -> impl Bundle {
+/// A key's cap, `(ground, edge, ink)`, in a UI drawn at `scale`: its edge a
+/// whole pixel however small that is.
+pub fn cap(word: &str, px: f32, scale: f32, (ground, edge, ink): (Color, Color, Color)) -> impl Bundle {
     (
         Node {
             min_width: Val::Px(px * 1.9),
             padding: UiRect::axes(Val::Px(px * 0.5), Val::Px(px * 0.16)),
             justify_content: JustifyContent::Center,
-            // A pixel at any scale `legible` has grown `px` for.
-            border: UiRect::all(Val::Px((px / LEAST_PX).round())),
+            border: UiRect::all(Val::Px((1.0 / scale.max(0.1)).max(1.0))),
             border_radius: BorderRadius::all(Val::Px(3.0)),
             flex_shrink: 0.0,
             ..default()
@@ -242,7 +242,7 @@ pub fn brief(p: &mut ChildSpawnerCommands, s: &Session, hands: &Hands, scale: f3
                     })
                     .with_children(|r| {
                         for k in caps {
-                            r.spawn(cap(k, px, (ui::ROW_IDLE, ui::RULE_HI, ui::TITLE)));
+                            r.spawn(cap(k, px, scale, (ui::ROW_IDLE, ui::RULE_HI, ui::TITLE)));
                         }
                     });
                     g.spawn(ui::strong(*what, px, ui::DIM));

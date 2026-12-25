@@ -87,8 +87,9 @@ impl HintSet {
 const UP_S: f32 = 8.0;
 const SOON_S: f32 = 4.0;
 const LATER_S: f32 = 14.0;
-/// One not done comes round again, this often a match in all.
-const TIMES: u8 = 2;
+/// One not done comes round again, this often in all till the game is
+/// opened again: it isn't said for ever to somebody who won't.
+const TIMES: u8 = 3;
 /// Quiet: this long into our playing, and since we were hit and since we
 /// fired, seconds.
 const FIRST_S: f32 = crate::words::BANNER_S + 6.0;
@@ -109,7 +110,7 @@ pub struct Moment {
 }
 
 /// Which hint is up and since when, when the next may come, and how often
-/// each has had its time this match.
+/// each has had its time.
 #[derive(Default)]
 pub struct Coach {
     up: Option<(Hint, f32)>,
@@ -193,13 +194,12 @@ pub fn setup(mut commands: Commands, root: Query<Entity, With<HudRoot>>) {
     ));
 }
 
-/// What [`draw`] keeps from frame to frame: the match its hints are for,
-/// the hints, our fighter last frame, and when it last fired.
+/// What [`draw`] keeps from frame to frame: the hints, our fighter last
+/// frame in the match it was in, when it last fired, and what is drawn.
 #[derive(Default)]
 pub struct Watch {
-    of: Option<(u32, u32)>,
     coach: Coach,
-    was: Option<Fighter>,
+    was: Option<((u32, u32), Fighter)>,
     fired_at: f32,
     drawn: Option<(Hint, &'static str)>,
 }
@@ -227,25 +227,21 @@ pub(crate) fn draw(
     let now = time.elapsed_secs();
     let core = &link.0.session().core;
     let f = core.own().0;
-    if w.of != seat.of {
-        w.of = seat.of;
-        w.coach = Coach::default();
-        w.was = None;
-    }
-    if w.was.is_some_and(|was| was.shots != f.shots) {
+    let was = w.was.filter(|(of, _)| seat.of == Some(*of)).map(|(_, f)| f);
+    w.was = seat.of.map(|of| (of, *f));
+    if was.is_some_and(|was| was.shots != f.shots) {
         w.fired_at = now;
     }
     // A picture's hints (`Opts::hints`) are up at once, the autopilot
     // playing, and teach nothing.
     let ours = seat.of.is_some() && !hands.autopilot();
     if ours {
-        let done = w.was.map_or(HintSet::default(), |was| did(&was, f));
+        let done = was.map_or(HintSet::default(), |was| did(&was, f));
         let learnt = settings.learnt.or(done).with_if(Hint::Zoom, look.zoom);
         if settings.learnt != learnt {
             settings.learnt = learnt;
         }
     }
-    w.was = seat.of.map(|_| *f);
     let taken = cursor.single().is_ok_and(|c| c.grab_mode != CursorGrabMode::None);
     let quiet = opts.hints
         || (ours
@@ -285,7 +281,7 @@ pub(crate) fn draw(
             BackgroundColor(hud::KEY_BG),
         ))
         .with_children(|c| {
-            c.spawn(cap(key, px, (hud::KEY_BG, hud::KEY_EDGE, hud::INK)));
+            c.spawn(cap(key, px, scale.0, (hud::KEY_BG, hud::KEY_EDGE, hud::INK)));
             c.spawn((ui::strong(h.says().1, px, hud::INK), hud::SHADOW));
         });
     });
@@ -310,7 +306,7 @@ mod tests {
     }
 
     /// One at a time and in order; one ignored makes way for the next, comes
-    /// round once more, and is then left alone for the match.
+    /// round again, and is then left alone.
     #[test]
     fn they_come_in_order_and_give_up() {
         let mut c = Coach::default();
@@ -324,7 +320,7 @@ mod tests {
             }
             t += 0.25;
         }
-        assert_eq!(told, [HINTS, HINTS].concat());
+        assert_eq!(told, HINTS.repeat(TIMES as usize));
         assert_eq!(c.step(&at(t, none)), None);
     }
 
