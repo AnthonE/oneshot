@@ -93,6 +93,8 @@ public half goes on Elo Pros' dev desk for `oneshot` (`ops/README.md`).
   page's `?watch=1` opens watching any public match and `?watch=CODE` a
   party's (the PARTY tab's COPY WATCH LINK); on the desktop, `--mode watch
   [--party CODE]`.
+- **A controller** plays a whole match, on the page and the desktop, laid out
+  as Halo 2's (SETTINGS > CONTROLLER); so does a phone, by touch.
 - **Streaming:** SETTINGS > STREAM's streamer mode keeps the party code and
   the wallet off the screen (`?streamer=1`, `--streamer` for one run); F9
   saves the last half minute as a video, F12 a screenshot. The overlays, an
