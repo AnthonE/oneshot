@@ -124,8 +124,9 @@ impl Rules {
         }
     }
 
-    /// Big Team as it is played: Capture the Flag at its sixteen seats,
-    /// first side to 3 captures, or the most at 15 minutes.
+    /// Big Team by flags, not as it is served (`big_team`): Capture the
+    /// Flag at its sixteen seats, first side to 3 captures, or the most at
+    /// 15 minutes.
     pub fn big_ctf() -> Rules {
         Rules {
             score_limit: 3,

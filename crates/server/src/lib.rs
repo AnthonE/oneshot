@@ -324,7 +324,7 @@ impl Default for Config {
             rules: Rules::duel(),
             ffa: Rules::ffa(),
             gun_game: Rules::gun_game(),
-            big_team: Rules::big_ctf(),
+            big_team: Rules::big_team(),
             ctf: Rules::ctf(),
             siege: Rules::siege(),
             duel: Rules::duel(),
