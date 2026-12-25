@@ -336,7 +336,10 @@ function gpuFallBack(why, msg) {
 window.__oneshotGpuError = (msg, kind) => {
   if (window.__oneshotGfx !== 'webgpu') return;
   if (kind === 'lost') { gpuFallBack('the graphics device was lost under WebGPU', msg); return; }
-  if (!boot.classList.contains('gone')) { gpuFallBack('WebGPU refused the frame', msg); return; }
+  // Before the game has drawn, or behind a loading screen: a match's own
+  // pipelines are first made under its.
+  const covered = !boot.classList.contains('gone') || window.__oneshot?.loaded === false;
+  if (covered) { gpuFallBack('WebGPU refused the frame', msg); return; }
   try { localStorage.setItem(GPU_FAILED, key()); } catch { /* private window */ }
   if (document.getElementById('gpubar')) return;
   const bar = document.createElement('div');
@@ -1064,6 +1067,8 @@ function voiceBridge(glue) {
   const voice = new Voice((seq, end, bytes) => glue.voice_up(seq, end, bytes), () => {}, pageV);
   window.__oneshotVoice = {
     hear: (tag, seq, flags, bytes, key) => voice.hear(tag, seq, flags, bytes, key),
+    // A pad's press, which is no event of the page's (mix.js).
+    wake: () => wake(),
     toggle: async () => {
       toggled = true;
       // The mic on its way back as the page wakes: the UI showed it off,

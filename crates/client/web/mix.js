@@ -218,7 +218,7 @@ export function startMix(v, mv = v) {
       st.sent++;
       if (!running()) {
         const pad = padDown();
-        if (pad && !padWas) { wake(); tunePlay(); }
+        if (pad && !padWas) { wake(); tunePlay(); window.__oneshotVoice?.wake?.(); }
         padWas = pad;
       }
       if (!node || !running()) {
