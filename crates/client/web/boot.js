@@ -495,8 +495,9 @@ addEventListener('beforeunload', (e) => {
    the way out, how long it stayed. It says the step, the seconds since the
    page opened, which module draws (once picked), whether a finger plays
    and whether the browser has WebTransport: nothing of who. Not a
-   picture's run, the autopilot's, or our own stream's page (ops/stream). */
-if (!params.has('pose') && !flag('autoplay') && !flag('streamer')) {
+   picture's run, the autopilot's, or our own stream's match cam
+   (ops/stream: `?watch=1` in streamer mode). */
+if (!params.has('pose') && !flag('autoplay') && !(params.has('watch') && flag('streamer'))) {
   // Over to WebGL2 by itself (`gpuFallBack`) it is still the one visit:
   // what it had sent, and its seconds, go on in the page that comes.
   const GOES_ON = 'oneshot.visit';
