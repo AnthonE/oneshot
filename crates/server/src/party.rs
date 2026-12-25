@@ -78,6 +78,9 @@ struct PartyState {
     /// What the leader last started, whether the party plays alone, (alone)
     /// its own settings, and when.
     started: Option<(u8, bool, pp::Custom, Instant)>,
+    /// How many of them were told to go to it, if not all who are here
+    /// ([`pp::START_NEXT`]).
+    told: Option<u8>,
     /// Where the next seat's tag is looked for from.
     next_tag: u8,
 }
@@ -499,6 +502,7 @@ impl Parties {
                 kicked: BTreeSet::new(),
                 lapsed: BTreeSet::new(),
                 started: None,
+                told: None,
                 next_tag: 0,
             },
         );
@@ -602,6 +606,7 @@ impl Parties {
                     pp::Custom::default()
                 };
                 let now = Instant::now();
+                let told = here.len() as u8;
                 let p = self.parties.get_mut(&code).unwrap();
                 p.seats.iter_mut().for_each(|s| s.stayed = None);
                 if p.started.is_some_and(|(m, pr, c, at)| {
@@ -610,6 +615,7 @@ impl Parties {
                     return Ok(Outbox::new());
                 }
                 p.started = Some((mode, private, custom, now));
+                p.told = next.then_some(told);
                 Ok(out)
             }
             pp::ACT_KICK => {
@@ -827,7 +833,7 @@ impl Parties {
             return Some(Seating {
                 code,
                 // Those away are on their way (a page reloading into the match).
-                size: p.seats.len().max(1) as u8,
+                size: p.told.unwrap_or(p.seats.len() as u8).max(1),
                 private,
                 custom,
                 fresh: at.elapsed() < START_FRESH,
@@ -1183,10 +1189,13 @@ mod tests {
         }
         ps.off(103);
         assert_eq!(start(&mut ps, proto::MODE_FFA as u32 | pp::START_NEXT), [1, 4]);
+        // And room is looked for beside others for the two of them.
+        assert_eq!(ps.seating(code, &who(1).id, proto::MODE_FFA).unwrap().size, 2);
         ps.set_playing(&who(1).id, proto::MODE_FFA, 201);
         ps.over(201);
         assert_eq!(start(&mut ps, proto::MODE_GUN_GAME as u32 | pp::START_NEXT), [1]);
         assert_eq!(start(&mut ps, proto::MODE_BIG_TEAM as u32), [1, 2, 3, 4]);
+        assert_eq!(ps.seating(code, &who(1).id, proto::MODE_BIG_TEAM).unwrap().size, 4);
     }
 
     #[test]

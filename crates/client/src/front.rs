@@ -2737,7 +2737,8 @@ fn play(
         // A party's game: its leader starts it, and the server
         // tells each of us to go (`party.rs`).
         let most = pp::most(m.id);
-        if party.leads() && press != Press::Next && party.size() > most {
+        let here = party.members().iter().filter(|m| !m.away).count();
+        if party.leads() && press != Press::Next && here > most {
             front.status = format!("{} takes a party of {most} at most", m.name);
             front.bad = true;
         } else if party.leads() {
@@ -3031,7 +3032,6 @@ fn company(party: &PartyView) -> bool {
     !party.unreachable && party.modes.is_none_or(|(_, online)| online > 1)
 }
 
-/// PLAY that waits for what any match draws ([`Front::held`]): how far that
 /// Whether nothing more of what any match draws has come for
 /// [`HELD_STUCK_S`]: a file that keeps breaking is no reason to wait longer.
 fn stuck(front: &mut Front, now: f32) -> bool {
@@ -3042,18 +3042,16 @@ fn stuck(front: &mut Front, now: f32) -> bool {
     now - front.kit.1 > HELD_STUCK_S
 }
 
-/// is, then the knock. `came`: how much was here, and since when no more has.
+/// PLAY that waits for what any match draws ([`Front::held`]): how far that
+/// is, then the knock.
 fn held(
     mut front: ResMut<Front>,
     (party, mut asks, player): (Res<PartyView>, ResMut<PartyAsks>, Res<Player>),
     mut door: NonSendMut<Door>,
     mut knocking: NonSendMut<Knocking>,
     time: Res<Time>,
-    mut came: Local<(f32, f32)>,
 ) {
-    let now = time.elapsed_secs();
     if !front.held {
-        *came = (0.0, now);
         return;
     }
     let now = time.elapsed_secs();
