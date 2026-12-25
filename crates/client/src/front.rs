@@ -100,7 +100,8 @@ pub struct Again {
     here: bool,
     /// The next one is ours to ask for (a party's is its leader's).
     on: bool,
-    /// When we asked for it.
+    /// When we asked for it (the game's time: a tab out of sight asks and
+    /// waits, it doesn't give up).
     asked: Option<f32>,
     /// It didn't let us in: the title says why, in red.
     failed: bool,
@@ -472,7 +473,14 @@ pub fn install(app: &mut App, door: Door, start: Start, open: Screen) {
                 .chain()
                 .run_if(in_state(Screen::Title)),
         )
-        .add_systems(Update, (page_cmds, join, again, poll, ended, hud_shown).chain())
+        .add_systems(
+            Update,
+            // After what the match said this frame: a party's next start may
+            // come with the last one's end.
+            (page_cmds, join, again, poll, ended, hud_shown)
+                .chain()
+                .after(crate::pump),
+        )
         .add_systems(Update, (fly.after(crate::view), backdrop_focus));
 }
 
@@ -2893,7 +2901,7 @@ fn page_cmds(
     mut front: ResMut<Front>,
     mut door: NonSendMut<Door>,
     mut knocking: NonSendMut<Knocking>,
-    (in_match, again): (Res<InMatch>, Res<Again>),
+    (in_match, link): (Res<InMatch>, NonSend<LinkRes>),
     (time, real): (Res<Time>, Res<Time<Real>>),
     (cover, gen, party): (Res<crate::loading::Cover>, Res<LinkGen>, Res<PartyView>),
     // How many wait here, and since when the last has: in real time, as the
@@ -2922,7 +2930,8 @@ fn page_cmds(
     let stale = now - since > HELD_STALE_S && party.going_on().is_none();
     for (i, c) in cmds.into_iter().enumerate() {
         match c {
-            PageCmd::Knock(ask) if (!in_match.0 || again.over()) && !(stale && i < waited) => {
+            // From the title, or from the report of a match decided.
+            PageCmd::Knock(ask) if (!in_match.0 || decided(&link)) && !(stale && i < waited) => {
                 front.mode = ask.mode;
                 front.status.clear();
                 front.bad = false;
@@ -2966,6 +2975,12 @@ fn join(
     front.dirty = true;
 }
 
+/// The link's match is decided: its report is up, or it has gone since.
+fn decided(link: &LinkRes) -> bool {
+    let s = link.0.session();
+    s.ready && s.core.phase() == sim::world::Phase::Over
+}
+
 /// Ours decided: the next one, by itself ([`Again`]).
 #[allow(clippy::too_many_arguments)]
 fn again(
@@ -2995,7 +3010,7 @@ fn again(
         || mouse.get_just_pressed().next().is_some()
         || touches.any_just_pressed()
         || pads.iter().any(|p| p.get_just_pressed().next().is_some());
-    if !s.ready || s.core.phase() != sim::world::Phase::Over {
+    if !decided(&link) {
         // A cup's next heat, on the same line as the last.
         if again.over() {
             *again = Again {
@@ -3005,7 +3020,7 @@ fn again(
         }
         return;
     }
-    let now = real.elapsed_secs();
+    let (now, game) = (real.elapsed_secs(), time.elapsed_secs());
     let since = *again.over.get_or_insert(now);
     let playlist = pp::shared(front.mode) && !s.watch && again.here;
     // A party's next is its leader's to start (`play`): the rest are told to
@@ -3025,16 +3040,8 @@ fn again(
         if *screen.get() == Screen::Playing
             && (left <= 0.0 || st.ended || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter))
         {
-            again.asked = Some(now);
-            play(
-                &mut front,
-                &party,
-                &mut asks,
-                &mut door,
-                &mut knocking,
-                &player,
-                time.elapsed_secs(),
-            );
+            again.asked = Some(game);
+            play(&mut front, &party, &mut asks, &mut door, &mut knocking, &player, game);
         }
         next_line(left, touch.on)
     };
@@ -3042,7 +3049,7 @@ fn again(
         again.line = line;
     }
     // Asked, and no word: not left on a report for good.
-    if again.asked.is_some_and(|t| now - t > AGAIN_GIVE_UP_S) && again.on {
+    if again.asked.is_some_and(|t| game - t > AGAIN_GIVE_UP_S) && again.on {
         leaving.0 = Some("Match over".into());
     }
 }

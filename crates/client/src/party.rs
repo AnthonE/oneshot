@@ -406,7 +406,7 @@ fn pump(
     player: Res<Player>,
     mut view: ResMut<PartyView>,
     mut asks: ResMut<PartyAsks>,
-    (in_match, again): (Res<InMatch>, Res<crate::front::Again>),
+    in_match: Res<InMatch>,
     settle: Res<crate::loading::Settle>,
     time: Res<Time<Real>>,
     (mut polled, mut mic_frames, mut keys): (Local<f32>, Local<Vec<proto::voice::VoiceFrame>>, Local<VoiceKeys>),
@@ -553,19 +553,17 @@ fn pump(
                 view.touch();
             }
             // How the party plays (alone or not) the server already knows.
+            // Whether we can go is `front::page_cmds`' to say.
             Msg::Go { mode, .. } => {
-                // From the title, or the report of a match that is over.
-                if !in_match.0 || again.over() {
-                    let party = view.party.as_ref().map_or(0, |p| p.code);
-                    let ask = Ask {
-                        name: name.to_string(),
-                        pass: match_pass(&view, &door),
-                        mode,
-                        look: player.look(),
-                        party,
-                    };
-                    crate::front::PAGE.with(|q| q.borrow_mut().push(crate::front::PageCmd::Knock(ask)));
-                }
+                let party = view.party.as_ref().map_or(0, |p| p.code);
+                let ask = Ask {
+                    name: name.to_string(),
+                    pass: match_pass(&view, &door),
+                    mode,
+                    look: player.look(),
+                    party,
+                };
+                crate::front::PAGE.with(|q| q.borrow_mut().push(crate::front::PageCmd::Knock(ask)));
             }
             Msg::Friends { n, reachable } => {
                 view.friends_n = n as usize;
