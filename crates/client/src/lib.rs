@@ -985,6 +985,9 @@ fn grab(
     }
 }
 
+/// How far over the stick is for JUMP to roll a flier, of 127: a third.
+const ROLL_LEAN: i32 = 42;
+
 /// The controls into an input, and the session's frame. Only with the
 /// mouse taken, as the page does; a press that came and went inside one
 /// frame still counts (`just_pressed` without `pressed`).
@@ -1162,6 +1165,12 @@ fn pump(
     if (mx, mz) == (0, 0) {
         let stick = touch.stick + touch.pad.walk;
         (mx, mz) = ((stick.x * 127.0) as i32, (stick.y * 127.0) as i32);
+    }
+    // JUMP rolls a flier to the side its stick is over to, by a hair or all
+    // the way (`vehicle::fly`), and no thumb pushes dead ahead: only a stick
+    // well over means it.
+    if bomber && mx.abs() < ROLL_LEAN {
+        buttons &= !JUMP;
     }
     if auto.on {
         (buttons, mx, mz) = autopilot(&mut auto, &mut look, &link.0.session().core, link.0.now_ms());

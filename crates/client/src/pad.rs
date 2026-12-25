@@ -205,6 +205,11 @@ fn nav(
         back_held |= g.pressed(GamepadButton::Start) || (menu && g.pressed(GamepadButton::East));
         any |= g.get_just_pressed().next().is_some();
     }
+    // A stick already over as a menu opens (backing away as START went down)
+    // moves nothing till it is let go.
+    if menu && screen.is_changed() {
+        (pad.held, pad.next_move) = (dir, f32::INFINITY);
+    }
     // B and Start are Esc, held while they are.
     if back && !pad.esc {
         keys.press(KeyCode::Escape);

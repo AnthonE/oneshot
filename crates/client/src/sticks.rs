@@ -29,9 +29,10 @@ const FULL: f32 = 0.95;
 /// A stick pushed this far takes the match over from the keys and the mouse:
 /// further than one that drifts.
 const TAKE: f32 = 0.5;
-/// The mouse moved no more than this since it took the match off a pad at
-/// rest, counts: a desk knocked, and any push takes it back.
+/// The mouse takes the match off a pad no thumb is on once it has moved this
+/// far, counts, with no rest this long, seconds: less is a desk knocked.
 const KNOCK: f32 = 40.0;
+const KNOCK_REST_S: f32 = 0.3;
 /// A trigger counts from this much of its pull, and is let go under this.
 const PULL: f32 = 0.3;
 const LET_GO: f32 = 0.2;
@@ -56,40 +57,65 @@ const SLOW_RATE: f32 = 20.0;
 /// X held this long is USE; let go sooner, RELOAD.
 const USE_HOLD_S: f32 = 0.25;
 
-/// Sony's USB vendor id: a pad that has shapes for letters.
-const SONY: u16 = 0x054c;
+/// Who made it: what is printed on its buttons. They are read by where they
+/// are, so a Nintendo pad's letters are two and two the other way round.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Make {
+    #[default]
+    Xbox,
+    Sony,
+    Nintendo,
+}
 
-/// Where `a` is on the pad, and what a prompt calls it, on an Xbox's and on
-/// a PlayStation's. Every action is named, so a new one gets its button here
-/// or is left out on purpose.
-fn place(a: Action) -> (Option<GamepadButton>, [&'static str; 2]) {
+/// The USB vendor ids that tell, and the words in its name where a browser
+/// gives no id (Safari).
+const MAKES: [(u16, Make, &[&str]); 2] = [
+    (0x054c, Make::Sony, &["dualsense", "dualshock", "playstation"]),
+    (0x057e, Make::Nintendo, &["nintendo", "joy-con", "pro controller"]),
+];
+
+impl Make {
+    fn of(vendor: Option<u16>, name: &str) -> Make {
+        let name = name.to_lowercase();
+        let is = |(id, _, words): &&(u16, Make, &[&str])| match vendor {
+            Some(v) => v == *id,
+            None => words.iter().any(|w| name.contains(w)),
+        };
+        MAKES.iter().find(is).map_or(Make::Xbox, |m| m.1)
+    }
+}
+
+/// Where `a` is on the pad, and what a prompt calls it on each [`Make`].
+/// Every action is named, so a new one gets its button here or is left out
+/// on purpose.
+fn place(a: Action) -> (Option<GamepadButton>, [&'static str; 3]) {
     use GamepadButton as B;
     let (button, names) = match a {
-        Action::Fire => (B::RightTrigger2, ["RT", "R2"]),
+        Action::Fire => (B::RightTrigger2, ["RT", "R2", "ZR"]),
         // Never both: with a gun in each hand there is no throw, with one
         // no left gun. A flier's bomb is the left gun's trigger too.
-        Action::Grenade | Action::FireLeft => (B::LeftTrigger2, ["LT", "L2"]),
-        Action::Jump => (B::South, ["A", "CROSS"]),
-        Action::Melee => (B::East, ["B", "CIRCLE"]),
+        Action::Grenade | Action::FireLeft => (B::LeftTrigger2, ["LT", "L2", "ZL"]),
+        Action::Jump => (B::South, ["A", "CROSS", "B"]),
+        Action::Melee => (B::East, ["B", "CIRCLE", "A"]),
         // One button: [`X`] tells its tap from its hold.
-        Action::Reload => (B::West, ["X", "SQUARE"]),
-        Action::Use => (B::West, ["HOLD X", "HOLD SQUARE"]),
-        Action::Swap => (B::North, ["Y", "TRIANGLE"]),
-        Action::Crouch => (B::LeftThumb, ["CLICK LEFT STICK", "L3"]),
-        Action::Zoom => (B::RightThumb, ["CLICK RIGHT STICK", "R3"]),
-        Action::GrenSwitch => (B::LeftTrigger, ["LB", "L1"]),
+        Action::Reload => (B::West, ["X", "SQUARE", "Y"]),
+        Action::Use => (B::West, ["HOLD X", "HOLD SQUARE", "HOLD Y"]),
+        Action::Swap => (B::North, ["Y", "TRIANGLE", "X"]),
+        Action::Crouch => (B::LeftThumb, ["CLICK LEFT STICK", "L3", "CLICK LEFT STICK"]),
+        Action::Zoom => (B::RightThumb, ["CLICK RIGHT STICK", "R3", "CLICK RIGHT STICK"]),
+        Action::GrenSwitch => (B::LeftTrigger, ["LB", "L1", "L"]),
         // A boost is for a craft's controls, a card is played on foot.
-        Action::Boost | Action::CardA => (B::RightTrigger, ["RB", "R1"]),
-        Action::CardB => (B::DPadDown, ["D-PAD DOWN"; 2]),
-        Action::PickA => (B::DPadLeft, ["D-PAD LEFT"; 2]),
-        Action::PickB => (B::DPadRight, ["D-PAD RIGHT"; 2]),
+        Action::Boost | Action::CardA => (B::RightTrigger, ["RB", "R1", "R"]),
+        Action::CardB => (B::DPadDown, ["D-PAD DOWN"; 3]),
+        Action::PickA => (B::DPadLeft, ["D-PAD LEFT"; 3]),
+        Action::PickB => (B::DPadRight, ["D-PAD RIGHT"; 3]),
         // The page's voice reads it for itself, as it does the key
         // (`web/voice.js`).
-        Action::Talk => (B::DPadUp, ["D-PAD UP"; 2]),
-        Action::Scores => (B::Select, ["BACK", "SHARE"]),
-        Action::Forward | Action::Back | Action::Left | Action::Right => return (None, ["LEFT STICK"; 2]),
+        Action::Talk => (B::DPadUp, ["D-PAD UP"; 3]),
+        Action::Scores => (B::Select, ["BACK", "SHARE", "MINUS"]),
+        Action::Forward | Action::Back | Action::Left | Action::Right => return (None, ["LEFT STICK"; 3]),
         // Nothing a match needs: its key's alone.
-        Action::NetGraph => return (None, [""; 2]),
+        Action::NetGraph => return (None, [""; 3]),
     };
     (Some(button), names)
 }
@@ -144,18 +170,17 @@ struct Frame {
     /// used. One held there is no new use, so a key takes the match and keeps
     /// it.
     used: bool,
-    /// A stick left its dead middle.
-    stirred: bool,
     /// Nothing on it is held.
     rest: bool,
     left: Vec2,
     right: Vec2,
-    sony: bool,
+    make: Make,
 }
 
-/// What a pad's sticks were last frame.
+/// A pad: whose it is, and what its sticks were last frame.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Known {
+    make: Make,
     /// They have been seen near the middle, as a pad's are from the first,
     /// worn or not. Till then it plays nothing: a wheel's pedal or a
     /// throttle rests at one end, and would walk by itself.
@@ -194,13 +219,9 @@ fn frame<'a>(pads: impl Iterator<Item = (&'a Gamepad, &'a mut Known)>) -> Frame 
         if right.length() > f.right.length() {
             f.right = right;
         }
-        let past = |t: f32| before <= t && far > t;
-        let (used, stirred) = (g.get_just_pressed().next().is_some() || past(TAKE), past(DEAD));
-        if used || (stirred && !f.used) {
-            f.sony = g.vendor_id() == Some(SONY);
+        if g.get_just_pressed().next().is_some() || (before <= TAKE && far > TAKE) {
+            (f.used, f.make) = (true, was.make);
         }
-        f.used |= used;
-        f.stirred |= stirred;
         f.rest &= g.get_pressed().next().is_none() && far <= DEAD;
     }
     f
@@ -242,9 +263,9 @@ pub struct Held {
     /// Down since before the match had the screen (the A that pressed
     /// PLAY): nothing until let go.
     stale: u32,
-    /// The mouse's motion alone took the match from it, this much so far
-    /// ([`KNOCK`]).
-    knocked: Option<f32>,
+    /// How far the mouse has moved of late with no thumb on the pad, and how
+    /// long it has been still since ([`KNOCK`]).
+    knocked: (f32, f32),
     /// The match had the screen last frame.
     playing: bool,
     x: X,
@@ -252,7 +273,7 @@ pub struct Held {
     over: f32,
     /// How much of `SLOW` is on.
     slow: f32,
-    sony: bool,
+    make: Make,
 }
 
 impl Held {
@@ -274,12 +295,12 @@ impl Held {
     /// What it calls `a`'s button, whether it is in use or not; empty for
     /// what isn't on it.
     pub fn name(&self, a: Action) -> &'static str {
-        place(a).1[self.sony as usize]
+        place(a).1[self.make as usize]
     }
 
     /// What it calls the button that is Esc.
     pub fn menu(&self) -> &'static str {
-        ["START", "OPTIONS"][self.sony as usize]
+        ["START", "OPTIONS", "PLUS"][self.make as usize]
     }
 
     /// What a prompt calls `a`'s button, while the pad is what is used.
@@ -292,15 +313,16 @@ impl Held {
     /// button of the mouse, a finger) and how far the mouse `moved`, and
     /// whether USE would do anything here.
     fn step(&mut self, f: &Frame, playing: bool, (away, moved): (bool, f32), usable: bool, dt: f32) {
-        if f.used || (f.stirred && self.knocked.is_some()) {
-            (self.on, self.sony, self.knocked) = (true, f.sony, None);
-        } else if away {
-            (self.on, self.knocked) = (false, None);
-        } else if moved > 0.0 && f.rest {
-            // The mouse, while no thumb is on the pad.
-            let so_far = if self.on { Some(0.0) } else { self.knocked };
+        let (far, still) = self.knocked;
+        self.knocked = match (self.on && f.rest, moved > 0.0) {
+            (true, true) => (far + moved, 0.0),
+            (true, false) if still + dt < KNOCK_REST_S => (far, still + dt),
+            _ => (0.0, 0.0),
+        };
+        if f.used {
+            (self.on, self.make) = (true, f.make);
+        } else if away || self.knocked.0 > KNOCK {
             self.on = false;
-            self.knocked = so_far.map(|m| m + moved).filter(|m| *m <= KNOCK);
         }
         if playing && !self.playing {
             self.stale = f.down;
@@ -360,7 +382,7 @@ pub fn plugged(mut pads: Query<&mut GamepadSettings, Added<Gamepad>>) {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn read(
     mut touch: ResMut<Touch>,
-    pads: Query<(Entity, &Gamepad)>,
+    pads: Query<(Entity, &Gamepad, Option<&Name>)>,
     mut known: Local<Vec<(Entity, Known)>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -375,9 +397,10 @@ pub(crate) fn read(
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     known.retain(|k| pads.contains(k.0));
-    for (e, _) in &pads {
+    for (e, g, name) in &pads {
         if !known.iter().any(|k| k.0 == e) {
-            known.push((e, Known::default()));
+            let make = Make::of(g.vendor_id(), name.map_or("", |n| n.as_str()));
+            known.push((e, Known { make, ..default() }));
         }
     }
     let f = frame(known.iter_mut().filter_map(|(e, k)| Some((pads.get(*e).ok()?.1, k))));
@@ -665,22 +688,53 @@ mod tests {
         }
     }
 
-    /// A desk knocked takes the match off a pad at rest, and the least push
-    /// gives it back; a mouse really moved keeps it.
+    /// A desk knocked now and then is no hand on the mouse; one that moves it
+    /// takes the match, but not from under a thumb.
     #[test]
-    fn a_knocked_desk_gives_the_pad_back() {
+    fn a_knocked_desk_takes_nothing_from_a_pad() {
         let (mut g, mut k) = (Gamepad::default(), Known::default());
-        let (none, desk, mouse) = ((false, 0.0), (false, 2.0), (false, 2.0 * KNOCK));
         over(&mut g, &mut k, 0.0);
-        for (moved, back) in [(desk, true), (mouse, false)] {
-            let mut p = Held::default();
-            p.step(&over(&mut g, &mut k, 0.8), true, none, false, 0.01);
-            p.step(&over(&mut g, &mut k, 0.0), true, moved, false, 0.01);
-            assert!(!p.on, "the mouse moved with no thumb on the pad");
-            p.step(&over(&mut g, &mut k, 0.3), true, none, false, 0.01);
-            assert_eq!(p.on, back);
-            over(&mut g, &mut k, 0.0);
+        let mut p = Held::default();
+        p.step(&over(&mut g, &mut k, 0.8), true, (false, 0.0), false, 0.01);
+        let rest = over(&mut g, &mut k, 0.0);
+        for _ in 0..20 {
+            p.step(&rest, true, (false, 6.0), false, 0.01);
+            assert!(p.on);
+            for _ in 0..40 {
+                p.step(&rest, true, (false, 0.0), false, 0.01);
+            }
         }
+        let aims = over(&mut g, &mut k, 0.3);
+        for _ in 0..20 {
+            p.step(&aims, true, (false, 6.0), false, 0.01);
+        }
+        assert!(p.on, "a thumb is on it");
+        for _ in 0..8 {
+            p.step(&rest, true, (false, 6.0), false, 0.01);
+        }
+        assert!(!p.on, "somebody has the mouse");
+    }
+
+    #[test]
+    fn a_pad_is_told_by_its_maker() {
+        assert_eq!(Make::of(Some(0x045e), "Xbox 360 Controller"), Make::Xbox);
+        assert_eq!(Make::of(Some(0x054c), "Wireless Controller"), Make::Sony);
+        assert_eq!(Make::of(Some(0x057e), "Pro Controller"), Make::Nintendo);
+        assert_eq!(
+            Make::of(None, "DualSense Wireless Controller Extended Gamepad"),
+            Make::Sony
+        );
+        assert_eq!(Make::of(None, ""), Make::Xbox);
+        let mut p = Held {
+            make: Make::Nintendo,
+            ..default()
+        };
+        assert_eq!(
+            (p.name(Action::Jump), p.name(Action::Use), p.menu()),
+            ("B", "HOLD Y", "PLUS")
+        );
+        p.make = Make::Sony;
+        assert_eq!((p.name(Action::Jump), p.menu()), ("CROSS", "OPTIONS"));
     }
 
     #[test]
@@ -692,7 +746,7 @@ mod tests {
         assert_eq!(crate::touch::key(&b, &t, Action::Use), "HOLD X");
         assert_eq!(crate::touch::key(&b, &t, Action::Swap), "Y");
         assert_eq!(crate::touch::key(&b, &t, Action::NetGraph), "N", "the key's alone");
-        t.pad.sony = true;
+        t.pad.make = Make::Sony;
         assert_eq!(crate::touch::key(&b, &t, Action::Use), "HOLD SQUARE");
     }
 
