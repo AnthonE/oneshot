@@ -761,7 +761,8 @@ fn click(
                     settings.pad_speed = d.pad_speed;
                     settings.pad_invert = d.pad_invert;
                 }
-                _ => *binds = Binds::default(),
+                KEYS => *binds = Binds::default(),
+                _ => settings.streamer = d.streamer,
             }
             st.note = format!("{} is back to its defaults", CATEGORIES[st.cat]);
             st.dirty = true;
