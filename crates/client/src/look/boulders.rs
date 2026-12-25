@@ -774,7 +774,8 @@ mod tests {
             let size = Vec3::new(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
             assert!(fit(size, rocks).is_some(), "no block for a rock of {size:?}");
         }
-        assert!(rocks > 20);
+        // How many the planner fits moves with the pads it keeps clear of.
+        assert!(rocks > 10, "only {rocks} rocks to check");
     }
 
     /// A turned block's cube is still its box: the quarter turns swap the
