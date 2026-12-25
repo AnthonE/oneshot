@@ -290,9 +290,10 @@ const LOOT_RISE: f32 = 0.6;
 const ASIDE_M: f32 = 10.0;
 const ASIDE_OFF_M: f32 = 15.0;
 const ASIDE_MS: u32 = 5000;
-/// Who fights from where they stand leave a gun they would fire only
-/// nearer than this (a shotgun, a sword).
-const STAND_REACH_M: f32 = 20.0;
+/// On a job, a new gun it would fire only nearer than this (a shotgun, a
+/// sword) is let lie: it would cross the open with it, or stand at its
+/// post, and answer nobody farther off.
+const JOB_REACH_M: f32 = 20.0;
 /// A bot on its way somewhere that matters lets enemies farther than this
 /// be, unless they shoot it or it is this near where it is going.
 const OBJECTIVE_IGNORE_M: f32 = 30.0;
@@ -994,10 +995,10 @@ impl Bot {
     /// A gun (or a power-up) it wants, near, on its level and a straight
     /// walk away: on a pad that holds it, or on the floor. Wanted: ranked
     /// over the best it carries that has rounds, or rounds for one of its
-    /// own running low; one that `stands` to fight, no new gun that kills
-    /// only near. The one it is on its way to (`kept`) stays on its level
-    /// over a hop or a dip in the ground.
-    fn loot(w: &World, slot: usize, stands: bool, kept: Option<V3>) -> Option<V3> {
+    /// own running low; on a job (`busy`), no new gun that kills only near.
+    /// The one it is on its way to (`kept`) stays on its level over a hop
+    /// or a dip in the ground.
+    fn loot(w: &World, slot: usize, busy: bool, kept: Option<V3>) -> Option<V3> {
         if w.rules.gun_game {
             return None;
         }
@@ -1017,7 +1018,7 @@ impl Bot {
             let a = arm(id);
             match me.guns.iter().find(|g| g.arm == id) {
                 Some(g) => !a.hot() && (g.mag as u32 + g.reserve as u32) < a.mag as u32,
-                None => a.rank > top && !(stands && reach(a) < STAND_REACH_M),
+                None => a.rank > top && !(busy && reach(a) < JOB_REACH_M),
             }
         };
         let mut best = None;
@@ -1066,7 +1067,7 @@ impl Bot {
         if !spare {
             return None;
         }
-        let at = Self::loot(w, slot, !matches!(job, Job::Attack), kept)?;
+        let at = Self::loot(w, slot, true, kept)?;
         let near_hull = |v: &crate::vehicle::Vehicle| v.active && by(v.pos, at) < ENTER_R + 1.0;
         if w.vehicles.iter().any(near_hull) {
             return None;
