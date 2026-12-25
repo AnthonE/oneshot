@@ -556,6 +556,7 @@ fn update(
     mut bar: Query<&mut Node, (With<Bar>, Without<Sweep>)>,
     mut sweep: Query<&mut Node, (With<Sweep>, Without<Bar>)>,
     mut stage: Query<&mut Text, With<Stage>>,
+    mut link: NonSendMut<LinkRes>,
 ) {
     let now = time.elapsed_secs_f64();
     let p = settle.now;
@@ -567,6 +568,10 @@ fn update(
         if ours && (settle.ready() || guard) {
             if !settle.ready() {
                 warn!("oneshot: the loading overlay lifted at its guard, at {}", p.stage());
+                // We are there all the same, and the match is not to wait on.
+                if !root.title {
+                    link.0.session_mut().loaded();
+                }
             }
             commands.entity(e).insert(Fading { t: 0.0, k: 1.0 });
         } else {

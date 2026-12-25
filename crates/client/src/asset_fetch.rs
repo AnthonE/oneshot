@@ -19,11 +19,11 @@
 //! `render/asset_fetch.rs` (MIT, NOTICE). Bevy's `HttpWasmAssetReader`
 //! (bevy_asset 0.18 `io/wasm.rs`) unwraps the body read, so a download that
 //! breaks after its headers panics the whole module. Gates' public page died
-//! that way (HTTP/3 dropped one file mid-body). This one tries a file up to
-//! four times when the failure looks transient (a dropped connection, 408,
-//! 429, a 5xx), waiting longer each time, and otherwise hands Bevy an error,
-//! which fails that one asset and keeps the match. 403 and 404 are "not
-//! found", as in Bevy's.
+//! that way (HTTP/3 dropped one file mid-body). This one asks for a file again
+//! while the failure looks transient (a dropped connection, a transfer that
+//! stalls, 408, 429, a 5xx), waiting longer each time, and otherwise hands
+//! Bevy an error, which fails that one asset and keeps the match. 403 and 404
+//! are "not found", as in Bevy's.
 //!
 //! **And it hands the loaders their files a few a frame** ([`Budget`]). A
 //! browser's module decodes on the one thread that draws, so every file
@@ -63,11 +63,14 @@ pub enum Failed {
     Status(u16),
 }
 
-/// The wait before each retry: four tries in all, ~4.6 s of waiting.
-const BACKOFF_MS: [u32; 3] = [400, 1_200, 3_000];
+/// The wait before each retry, the last again and again: a file is asked for
+/// once a visit, so one given up on over a line that dropped for a minute
+/// would be missing till the page is loaded again. Whatever waits for it has
+/// a guard of its own (`loading.rs`).
+const BACKOFF_MS: [u32; 5] = [400, 1_200, 3_000, 5_000, 10_000];
 
 /// How long to wait after try `attempt` (0-based) failed this way, or
-/// `None` to give up.
+/// `None` to give up: the answer won't change.
 pub fn retry_after_ms(attempt: u32, failed: Failed) -> Option<u32> {
     let transient = match failed {
         Failed::Network => true,
@@ -76,7 +79,8 @@ pub fn retry_after_ms(attempt: u32, failed: Failed) -> Option<u32> {
     if !transient {
         return None;
     }
-    BACKOFF_MS.get(attempt as usize).copied()
+    let last = BACKOFF_MS.len() - 1;
+    Some(BACKOFF_MS[(attempt as usize).min(last)])
 }
 
 /// The bytes of files the loaders are handed in one frame under a loading
@@ -580,11 +584,24 @@ mod wasm {
         fn value(this: &Part) -> Option<js_sys::Uint8Array>;
     }
 
+    /// Nothing for this long is a line that died without a word.
+    const STALL_MS: i32 = 20_000;
+
+    /// `p`, or a failure once [`STALL_MS`] have gone by.
+    async fn within(p: js_sys::Promise) -> Result<JsValue, JsValue> {
+        let late = js_sys::Promise::new(&mut |_, no| {
+            if let Some(w) = web_sys::window() {
+                let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&no, STALL_MS);
+            }
+        });
+        JsFuture::from(js_sys::Promise::race(&js_sys::Array::of2(&p, &late))).await
+    }
+
     /// One try: the whole body, counted as it comes (a loading bar moves by
     /// it), or how it failed and why.
     async fn once(url: &str, path: &Path) -> Result<Vec<u8>, (Failed, String)> {
         let window = web_sys::window().ok_or((Failed::Network, "no window".to_string()))?;
-        let resp = JsFuture::from(window.fetch_with_str(url))
+        let resp = within(window.fetch_with_str(url))
             .await
             .map_err(|e| lost("fetch", &e))?;
         let resp: web_sys::Response = resp.dyn_into().map_err(|e| lost("response", &e))?;
@@ -603,7 +620,7 @@ mod wasm {
         if let Some(body) = resp.body() {
             let body = body.reader();
             loop {
-                let part = JsFuture::from(body.read()).await.map_err(|e| lost("body", &e))?;
+                let part = within(body.read()).await.map_err(|e| lost("body", &e))?;
                 // The last has none.
                 let Some(part) = part.unchecked_into::<Part>().value() else {
                     break;
@@ -667,7 +684,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn transient_failures_retry_three_times_and_the_rest_never() {
+    fn transient_failures_are_tried_again_and_the_rest_never() {
         for f in [
             Failed::Network,
             Failed::Status(503),
@@ -676,7 +693,7 @@ mod tests {
         ] {
             assert_eq!(retry_after_ms(0, f), Some(400));
             assert_eq!(retry_after_ms(2, f), Some(3_000));
-            assert_eq!(retry_after_ms(3, f), None);
+            assert_eq!(retry_after_ms(99, f), Some(10_000));
         }
         for s in [403, 404, 400, 410] {
             assert_eq!(retry_after_ms(0, Failed::Status(s)), None);
