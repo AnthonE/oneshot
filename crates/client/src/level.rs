@@ -166,6 +166,68 @@ pub fn set_of(look: u8) -> Option<&'static str> {
     dress(look).map(|d| d.0)
 }
 
+/// Every look map `def` draws of its own, what a built set draws aside
+/// (`look/built.rs`).
+fn looks(def: &sim::map::Def) -> impl Iterator<Item = u8> + '_ {
+    let floor = def.terrain.is_none().then_some(match def.light.floor {
+        255 => FLOOR,
+        l => l,
+    });
+    let solids = def.solid_looks.iter().chain(def.looks).copied();
+    let drawn = def
+        .dress
+        .iter()
+        .map(|d| d.1)
+        .chain(def.dress_solids.iter().map(|d| d.2));
+    let profiles = def.profiles.iter().chain(def.dress_profiles).map(|p| p.3);
+    solids.chain(drawn).chain(profiles).chain(floor)
+}
+
+/// The photographs and the models map `def` is drawn from, its built things
+/// aside: what it waits for (`stages.rs`).
+pub fn files(def: &sim::map::Def) -> Vec<std::path::PathBuf> {
+    use crate::look::{boulders, textures};
+    let mut files = Vec::new();
+    let mut sets: Vec<&str> = looks(def)
+        .chain(crate::look::built::looks(def.id))
+        .filter_map(set_of)
+        .collect();
+    let (land, snow) = (Land::of(def), crate::look::mood::of(def.id).snow);
+    if def.terrain.is_some() {
+        sets.extend(
+            textures::layers(land == Land::Isle, snow)
+                .iter()
+                .map(|&l| textures::GROUND[l]),
+        );
+        // Nothing grows on an island under snow.
+        if !snow || land == Land::Alpine {
+            files.push(textures::GRASS_CARD.into());
+        }
+    }
+    // The rock boxes: a block each, or a mass of pieces out of reach.
+    if looks(def).any(|l| l == ROCK) {
+        let first = if land == Land::Canyon { 0 } else { boulders::ISLE_BLOCKS };
+        files.extend(boulders::GLB[first..first + boulders::BLOCKS].iter().map(Into::into));
+        files.extend(rock::PIECE_GLB.map(Into::into));
+    }
+    sets.sort_unstable();
+    sets.dedup();
+    // The rest of the sets are made here (`textures::by_rule`).
+    let photographed = |s: &&str| textures::photographed().any(|p| p == *s);
+    files.extend(sets.into_iter().filter(photographed).flat_map(textures::files));
+    let props = looks(def).filter_map(|l| match l {
+        PYLON => Some(boulders::PYLON_MODEL),
+        WRECK_CAR | WRECK_VAN => Some(boulders::wreck_model(l)),
+        HUSK..=FONT => Some(boulders::prop_model(l)),
+        _ => None,
+    });
+    let models = props.chain(boulders::scenery(def.id).iter().map(|p| p.model));
+    files.extend(models.map(|m| boulders::GLB[m].into()));
+    files.sort_unstable();
+    files.dedup();
+    files
+}
+
 /// A base's metal (tools/maps/compile.mjs LOOKS): its plate, its plate in
 /// each side's paint, its tread plate; and a turned box drawn as a pylon.
 pub const PYLON: u8 = 25;
@@ -509,9 +571,9 @@ type Undressed = (
     Without<crate::look::boulders::Pylon>,
 );
 
-/// The level's ground and boxes in their textures, once those are ready:
-/// the ground (and its rock skin) in the splat material, every textured
-/// box weathered (`look/weathering.rs`). The grass and the clutter dress
+/// The level's ground and boxes in their textures, each once its own are
+/// ready: the ground (and its rock skin) in the splat material, every
+/// textured box weathered (`look/weathering.rs`). The grass and the clutter dress
 /// themselves (`look/grass.rs`, `look/clutter.rs`).
 #[allow(clippy::too_many_arguments)]
 pub fn dress_level(
@@ -546,16 +608,16 @@ pub fn dress_level(
     // under a roof.
     let wet = if mood.roofed { 0.0 } else { mood.mood.wet };
     let dusty = mood.mood.dust > 0.0;
-    let Some((albedo, normal)) = tex.ground.clone() else {
-        return;
-    };
     // The ground and the rock skin over it in the splat material: the sea's
     // height for its wet band, the deck's shadows and the rain's wet, and
     // on the lite frame no wall planes or rock face.
     for (e, g) in ground.iter() {
+        let Some((albedo, normal)) = tex.ground(g.isle, mood.mood.snow) else {
+            continue;
+        };
         let m = ground_mats.add(crate::look::ground::material(
-            albedo.clone(),
-            normal.clone(),
+            albedo,
+            normal,
             g.sea,
             lite,
             g.isle,

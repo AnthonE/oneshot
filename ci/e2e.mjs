@@ -11,10 +11,10 @@
 // flowed, its predictions confirmed and it scored a kill. The map is
 // Proving Grounds (id 0) unless named (several: `0,7`, the server's
 // rotation). `E2E_AGAIN=N` (`E2E_MATCH_SECS`, 30): matches on that clock,
-// and the title's player sits through each, rides its end back to the
-// title and presses PLAY again, N more times: each next match must start,
-// draw, and (given two maps or more) be on another map than the last, as
-// in the browser between rounds; `node ci/e2e.mjs 60 0 0,7` with
+// and the title's player, a key pressed in each, sits through its end:
+// each next match must start by itself with no title between, draw, and
+// (given two maps or more) be on another map than the last, N times; the
+// last one, no key pressed, ends on the title. `node ci/e2e.mjs 60 0 0,7` with
 // `E2E_AGAIN=2` goes 0, 7, 0 or 7, 0, 7. Build first: ci/client.sh and
 // `cargo build --release -p server`. A screenshot goes to
 // traces/e2e-<mode>-<map>.png.
@@ -135,43 +135,48 @@ try {
     await p.screenshot({ path: `traces/e2e-title-${mode}.png`, timeout: SHOT_MS });
     const NAMES = ['vs the bot', 'duel', 'doubles', 'free for all', 'gun game', 'cup', 'big team'];
     checks.push([`the title's ${NAMES[row]} row and PLAY got us into a match`, !!m?.connected && m.screen === 'playing']);
-    // Again and again: each match runs out its clock, the page rides its
-    // end back to the title, and PLAY starts the next, on another map.
+    // Again and again: each match runs out its clock and the next starts
+    // from its report, on another map; whoever touched nothing in one is
+    // let go to the title.
     if (again && m?.connected) {
       const look = () => p.evaluate(() => ({
-        connected: !!window.__oneshot?.connected, screen: window.__oneshot?.screen,
-        map: window.__oneshot?.map, frames: window.__oneshot?.frames ?? 0,
+        connected: !!window.__oneshot?.connected, screen: window.__oneshot?.screen, match: window.__oneshot?.match,
+        next: window.__oneshot?.next, map: window.__oneshot?.map, frames: window.__oneshot?.frames ?? 0,
       }));
-      const played = [(await look()).map];
+      let s = await look();
+      const played = [s.map];
       let ok = true;
       for (let k = 1; k <= again && ok; k++) {
-        // The clock, the countdown and the end's hold, at SwiftShader's pace.
+        await p.keyboard.press('KeyR');
+        // The clock, the countdown and the report, at SwiftShader's pace.
         const t = Date.now();
-        let s = await look();
-        while (Date.now() - t < (matchSecs + 90) * 1000 && s.screen === 'playing') {
-          await p.waitForTimeout(1000);
+        const was = s.match;
+        const seen = new Set();
+        while (Date.now() - t < (matchSecs + 90) * 1000 && !(s.connected && s.match !== was)) {
+          await p.waitForTimeout(500);
           s = await look();
+          seen.add(s.screen);
         }
-        const back = s.screen === 'title' && !s.connected;
-        checks.push([`match ${k} ran out and the page came back to the title`, back]);
-        if (!back) { ok = false; break; }
-        await press('go');
-        const t2 = Date.now();
-        while (Date.now() - t2 < 90000) {
-          await p.waitForTimeout(1000);
-          s = await look();
-          if (s.connected && s.screen === 'playing') break;
-        }
+        const on = s.connected && s.match !== was && !seen.has('title');
+        checks.push([`match ${k} ran out and the next began from its report (screens: ${[...seen].join(', ')})`, on]);
+        if (!on) { ok = false; break; }
         const f0 = s.frames;
         await p.waitForTimeout(8000);
         const drew = (await look()).frames - f0;
         await p.screenshot({ path: `traces/e2e-again-${k}.png`, timeout: SHOT_MS });
         played.push(s.map);
         const fresh = maps.length < 2 || s.map !== played[played.length - 2];
-        checks.push([`PLAY again started match ${k + 1} on map ${s.map} and drew it (${drew} frames in 8 s)`,
-          s.connected && s.screen === 'playing' && drew > 0]);
+        checks.push([`match ${k + 1} is on map ${s.map} and drew (${drew} frames in 8 s)`, drew > 0]);
         checks.push([`match ${k + 1} is on another map than the last (${played.join(' → ')})`, fresh]);
-        ok = s.connected && fresh;
+        ok = fresh;
+      }
+      if (ok) {
+        const t = Date.now();
+        while (Date.now() - t < (matchSecs + 90) * 1000 && s.screen !== 'title') {
+          await p.waitForTimeout(1000);
+          s = await look();
+        }
+        checks.push(['nobody touched the last one: it ended on the title', s.screen === 'title' && !s.connected]);
       }
     }
     await p.close();

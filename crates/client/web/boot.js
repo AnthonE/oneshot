@@ -336,7 +336,10 @@ function gpuFallBack(why, msg) {
 window.__oneshotGpuError = (msg, kind) => {
   if (window.__oneshotGfx !== 'webgpu') return;
   if (kind === 'lost') { gpuFallBack('the graphics device was lost under WebGPU', msg); return; }
-  if (!boot.classList.contains('gone')) { gpuFallBack('WebGPU refused the frame', msg); return; }
+  // Before the game has drawn, or behind a loading screen: a match's own
+  // pipelines are first made under its.
+  const covered = !boot.classList.contains('gone') || window.__oneshot?.loaded === false;
+  if (covered) { gpuFallBack('WebGPU refused the frame', msg); return; }
   try { localStorage.setItem(GPU_FAILED, key()); } catch { /* private window */ }
   if (document.getElementById('gpubar')) return;
   const bar = document.createElement('div');
@@ -521,7 +524,9 @@ if (!params.has('pose') && !flag('autoplay') && !(params.has('watch') && flag('s
     else origin.then((o) => { at = o; send(); }).catch(() => { /* the page says so */ });
   };
   step('open');
-  let within = false;
+  // The match we are in, by its salt's commitment: the next one follows a
+  // report with no title between.
+  let within = null;
   setInterval(() => {
     const o = window.__oneshot;
     if (!o) return;
@@ -533,10 +538,9 @@ if (!params.has('pose') && !flag('autoplay') && !(params.has('watch') && flag('s
     if (up) step('title');
     if (now || (up && o.party?.connected)) step('server');
     // Whoever watches is in nobody's seat.
-    if (!o.in_match) within = false;
     if (!now || o.watching) return;
-    if (!within) step(sent.has('match') ? 'again' : 'match');
-    within = true;
+    if (within !== o.match) step(sent.has('match') ? 'again' : 'match');
+    within = o.match;
     if (o.kills > 0) step('kill');
     if (o.carnage) step('end');
   }, 500);
@@ -774,8 +778,31 @@ function clipButtons(styles) {
 }
 $c('clip-close').addEventListener('click', () => { clipReset(); clipUi.tape = null; $c('clip').hidden = true; });
 
+/* Whether this browser can play at all, told before the download and not
+   after it: the game speaks WebTransport (Safari's from 26.4, on an iPhone
+   whatever the browser) and draws with WebGPU or WebGL2. The words for
+   whoever can't, or null. */
+async function cantPlay() {
+  if (!('WebTransport' in window)) {
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    return ios
+      ? 'The game needs iOS 26.4 or later: Settings, General, Software Update'
+      : 'This browser can\'t reach the game. Chrome, Edge, Firefox and Safari 26.4 or later can';
+  }
+  const gl = document.createElement('canvas').getContext('webgl2');
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  if (gl || (await gpuProbe).ok) return null;
+  return 'This browser can\'t draw the game (no WebGL2). Turn on its hardware acceleration, or try another browser';
+}
+
 let base = '';
 try {
+  const cant = params.has('pose') ? null : await cantPlay();
+  if (cant) {
+    say(cant, true);
+    await new Promise(() => {}); // nothing more for the page to do
+  }
   buildInfo = await built;
   mods = buildInfo?.modules ?? null;
   let { gfx, why } = await pickModule();
@@ -1040,6 +1067,8 @@ function voiceBridge(glue) {
   const voice = new Voice((seq, end, bytes) => glue.voice_up(seq, end, bytes), () => {}, pageV);
   window.__oneshotVoice = {
     hear: (tag, seq, flags, bytes, key) => voice.hear(tag, seq, flags, bytes, key),
+    // A pad's press, which is no event of the page's (mix.js).
+    wake: () => wake(),
     toggle: async () => {
       toggled = true;
       // The mic on its way back as the page wakes: the UI showed it off,

@@ -4,6 +4,8 @@
 //! are what `finish` printed: `traces/guns/<name>.json`),
 //! and how each gun is held, after the three.js page's `art.ts`'s `GUNS`.
 
+use std::path::PathBuf;
+
 use bevy::prelude::*;
 use sim::arms;
 
@@ -353,7 +355,8 @@ pub fn view_basis() -> Quat {
     Quat::from_mat3(&Mat3::from_cols(Vec3::X, Vec3::NEG_Z, Vec3::Y))
 }
 
-/// Every model, asked for at startup.
+/// Every model, asked for at startup, and fetched in its turn
+/// (`stages.rs`).
 #[derive(Resource)]
 pub struct Models {
     /// Triple T's file, whole: its clips and, once it is in, its scene
@@ -385,20 +388,45 @@ pub struct Models {
     pub boots: Vec<Option<[Handle<Scene>; 2]>>,
 }
 
+/// Triple T's model.
+pub const BODY: &str = "triple-t";
+
 /// A left boot, a right boot: `Models::boots`' order.
 pub const LEFT: usize = 0;
 pub const RIGHT: usize = 1;
 
 impl Models {
-    /// Headwear `g`, none for no gear.
+    /// Headwear `g`, none for no gear. Gear is fetched once it is asked for
+    /// here: nobody else ever wears most of it.
     pub fn head_scene(&self, g: u8) -> Option<Handle<Scene>> {
+        crate::asset_fetch::first(headwear_file(g));
         self.headwear.get(g as usize).cloned().flatten()
     }
 
     /// Footwear `g`'s boot for `side`, none for no gear.
     pub fn boot_scene(&self, g: u8, side: usize) -> Option<Handle<Scene>> {
+        crate::asset_fetch::first(footwear_files(g));
         self.boots.get(g as usize)?.as_ref().map(|b| b[side].clone())
     }
+}
+
+/// Model `name`'s file.
+pub fn file(name: &str) -> PathBuf {
+    format!("models/{name}.glb").into()
+}
+
+/// Headwear `g`'s file, none for no gear.
+pub fn headwear_file(g: u8) -> Option<PathBuf> {
+    proto::HEADWEAR[1..]
+        .get((g as usize).wrapping_sub(1))
+        .map(|name| file(name))
+}
+
+/// Footwear `g`'s two, none for no gear.
+pub fn footwear_files(g: u8) -> impl Iterator<Item = PathBuf> {
+    let name = proto::FOOTWEAR[1..].get((g as usize).wrapping_sub(1));
+    name.into_iter()
+        .flat_map(|name| ["left", "right"].map(|side| file(&format!("{name}-{side}"))))
 }
 
 /// A model's file is a piece of gear's (`models/<name>.glb`, or its boots',
@@ -412,13 +440,13 @@ pub fn is_gear_file(stem: &str) -> bool {
 }
 
 pub fn load(mut commands: Commands, assets: Res<AssetServer>) {
-    let scene = |f: &str| assets.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{f}.glb")));
+    let scene = |f: &str| assets.load(GltfAssetLabel::Scene(0).from_asset(file(f)));
     let mut guns = vec![None; arms::COUNT];
     for (arm, g) in &GUNS {
         guns[*arm as usize] = Some(scene(g.file));
     }
     commands.insert_resource(Models {
-        body: assets.load("models/triple-t.glb"),
+        body: assets.load(file(BODY)),
         hand: scene("hand"),
         hand_left: scene("hand-left"),
         hand_sword: scene("hand-sword"),

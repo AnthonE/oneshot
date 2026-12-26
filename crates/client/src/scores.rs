@@ -117,7 +117,7 @@ fn rule(c: Color) -> BackgroundGradient {
 }
 
 /// The card's band: dark across the middle, clear at the sides.
-fn band(a: f32) -> BackgroundGradient {
+pub(crate) fn band(a: f32) -> BackgroundGradient {
     let ink = |k: f32| Color::srgba(0.03, 0.03, 0.035, BAND_A * k * a);
     BackgroundGradient(vec![LinearGradient::to_right(vec![
         ColorStop::new(ink(0.0), Val::Percent(0.0)),

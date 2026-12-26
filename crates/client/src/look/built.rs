@@ -380,9 +380,45 @@ pub fn of(id: u8) -> Option<&'static Set> {
     }
 }
 
+impl Set {
+    /// Where `part` is.
+    fn file(&self, part: &Part) -> String {
+        format!("models/{}/{}_{}.glb", self.dir, self.prefix, part.name)
+    }
+}
+
+/// The looks map `id`'s set wears.
+pub fn looks(id: u8) -> impl Iterator<Item = u8> {
+    of(id)
+        .into_iter()
+        .flat_map(|set| set.parts)
+        .filter_map(|p| match p.paint {
+            Paint::Look(l) | Paint::Wet(l) | Paint::Reflected(Some(l)) => Some(l),
+            _ => None,
+        })
+}
+
+/// The files of map `id`'s set.
+pub fn files(id: u8) -> impl Iterator<Item = std::path::PathBuf> {
+    of(id).into_iter().flat_map(|set| {
+        set.parts.iter().flat_map(|p| {
+            let picture = match p.paint {
+                Paint::Picture(file) => Some(file.into()),
+                _ => None,
+            };
+            core::iter::once(set.file(p).into()).chain(picture)
+        })
+    })
+}
+
 /// A set, waiting for the asset server.
 #[derive(Component)]
 pub struct Wanted(&'static Set);
+
+/// A part of a set, for the level's loading screen: it is there when its
+/// mesh is, whatever it wears.
+#[derive(Component)]
+pub struct Piece;
 
 /// What turns: a point on the line it turns about, the line's way, how fast.
 #[derive(Component)]
@@ -408,17 +444,15 @@ pub fn dress(
         commands.entity(e).despawn();
         let set = w.0;
         for p in set.parts {
-            let mesh: Handle<Mesh> = server.load(
-                GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }
-                    .from_asset(format!("models/{}/{}_{}.glb", set.dir, set.prefix, p.name)),
-            );
+            let mesh: Handle<Mesh> =
+                server.load(GltfAssetLabel::Primitive { mesh: 0, primitive: 0 }.from_asset(set.file(p)));
             // A light lights the floor under it (`look/floor_shade.rs`).
             if let Paint::Light(colour) = p.paint {
                 for mut w in &mut floors {
                     w.light(mesh.clone(), LinearRgba::from(colour) * crate::level::STRIP_GLOW);
                 }
             }
-            let mut c = commands.spawn((LevelPart, Mesh3d(mesh), Transform::default()));
+            let mut c = commands.spawn((LevelPart, Piece, Mesh3d(mesh), Transform::default()));
             match p.paint {
                 Paint::Look(look) => {
                     let until = mats.add(StandardMaterial::default());

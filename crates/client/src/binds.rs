@@ -29,8 +29,8 @@ pub struct Controls<'a> {
     pub mouse: &'a ButtonInput<MouseButton>,
     /// The wheel moved this frame.
     pub wheel: bool,
-    /// The touch controls' buttons held and pressed this frame, by
-    /// `Action` bit (`touch.rs`): a bind every action has.
+    /// The touch controls' buttons and the pad's, held and pressed this
+    /// frame, by `Action` bit (`touch.rs`): a bind every action has.
     pub touch: (u32, u32),
 }
 
@@ -44,7 +44,7 @@ impl<'a> Controls<'a> {
         }
     }
 
-    /// And what a finger holds.
+    /// And what a finger or the pad holds.
     pub fn with_touch(self, t: &crate::touch::Touch) -> Self {
         Self {
             touch: (t.held(), t.just()),

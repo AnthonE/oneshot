@@ -151,6 +151,7 @@ pub const ROT_CUP: u16 = 1 << 5;
 pub const ROT_BIG_TEAM: u16 = 1 << 6;
 pub const ROT_CTF: u16 = 1 << 7;
 pub const ROT_SIEGE: u16 = 1 << 8;
+pub const ROT_TEAM_SLAYER: u16 = 1 << 9;
 
 /// A map this big (in m²) is for Big Team; smaller ones are arenas.
 pub const BIG_M2: f32 = 4000.0;

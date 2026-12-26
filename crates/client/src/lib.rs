@@ -29,6 +29,7 @@ pub mod elo;
 pub mod film;
 pub mod flags;
 pub mod front;
+pub mod hints;
 pub mod hud;
 pub mod items;
 pub mod level;
@@ -49,6 +50,8 @@ pub mod scores;
 pub mod settings;
 pub mod shot;
 pub mod sound;
+pub mod stages;
+pub mod sticks;
 pub mod tags;
 pub mod tally;
 pub mod touch;
@@ -56,6 +59,7 @@ pub mod ui;
 pub mod visor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod window_icon;
+pub mod words;
 
 use std::collections::BTreeMap;
 
@@ -96,6 +100,9 @@ pub struct Look {
     /// The link (`front::LinkGen`) and welcome, and whether our fighter was
     /// alive last frame: a spawn turns us the way it faces (`face_spawn`).
     lived: Option<((u32, u32), bool)>,
+    /// Our seat was a bot's a moment ago (`Session::awaited`): where its
+    /// fighter was last seen, and the tick then ([`face_spawn`]).
+    handed: Option<(sim::geom::V3, u32)>,
 }
 
 /// How fast a scope comes up and goes down: `1 − exp(−k·dt)` a frame
@@ -165,7 +172,7 @@ impl Look {
 }
 
 /// The link (by `front::LinkGen`) and welcome this level was built for.
-#[derive(Resource, Default)]
+#[derive(Resource, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Built(Option<(u32, u32)>);
 
 impl Built {
@@ -374,6 +381,11 @@ pub struct Opts {
     /// `touch` (`?touch=1`, or a page on a phone): the touch controls on
     /// from the start, not from the first finger (`touch.rs`).
     pub touch: bool,
+    /// For a picture of a match: `click` puts CLICK TO PLAY up where the
+    /// mouse is never free (`words::click`); `hints` tells the hints at
+    /// once, the autopilot playing, and learns nothing (`hints.rs`).
+    pub click: bool,
+    pub hints: bool,
 }
 
 impl Opts {
@@ -410,6 +422,8 @@ impl Opts {
             }),
             streamer: has("streamer"),
             touch: has("touch"),
+            click: has("click"),
+            hints: has("hints"),
             open: if has("settings") || has("graphics") {
                 Screen::Settings
             } else if has("menu") {
@@ -489,13 +503,13 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     // A command on something already gone is logged as an error, which fails
     // e2e, and doesn't crash a player's match.
     app.set_error_handler(bevy::ecs::error::error);
-    // Before `AssetPlugin`, which keeps a source already registered: Bevy's
-    // wasm reader panics on a download that breaks mid-body, this one
-    // retries it (`asset_fetch.rs`).
-    #[cfg(target_arch = "wasm32")]
+    // Before `AssetPlugin`, which keeps a source already registered: this one
+    // lets each file go in its turn (`asset_fetch.rs`), as the screens want
+    // them (`stages.rs`).
+    stages::plan();
     app.register_asset_source(bevy::asset::io::AssetSourceId::Default, asset_fetch::source("assets"))
-        // And hands its files over a frame's worth at a time.
-        .add_systems(First, asset_fetch::frame);
+        .add_systems(First, asset_fetch::frame.after(bevy::time::TimeSystems))
+        .add_plugins(stages::plugin);
     app.add_plugins(
         DefaultPlugins
             .set(bevy::log::LogPlugin {
@@ -538,7 +552,6 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     .init_resource::<Look>()
     .init_resource::<Built>()
     .init_resource::<Drawn>()
-    .init_resource::<look::textures::Textures>()
     .init_resource::<hud::HudState>()
     .init_resource::<items::Items>()
     .init_resource::<flags::Flags>()
@@ -550,6 +563,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     .init_resource::<Early>()
     .init_resource::<Now>()
     .init_resource::<Seen>()
+    .init_resource::<words::Seat>()
     .add_systems(First, stamp)
     .init_resource::<look::trees::TreeCards>()
     .init_resource::<look::viewmodel::ViewMuzzles>()
@@ -576,6 +590,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     // F9's clip of the last half minute, and `--record` (`clip.rs`).
     .add_plugins(clip::plugin)
     .add_plugins(MaterialPlugin::<look::ground::GroundMaterial>::default())
+    .add_plugins(look::textures::plugin)
     // The boxes' weathering (`look/weathering.rs`).
     .add_plugins(look::weathering::plugin)
     // A truck's wear (`look/truck.rs`).
@@ -645,8 +660,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
             look::guns::load,
             look::viewmodel::kit,
             look::counter::setup,
-            look::icons::setup.after(look::guns::load),
-            look::thumbs::setup.after(look::guns::load),
+            look::thumbs::setup,
             arms_setup
                 .after(setup)
                 .after(look::guns::load)
@@ -714,7 +728,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
         Update,
         (
             grab,
-            (touch::read, pump, see).chain(),
+            (touch::read, sticks::read.run_if(pad::ours), pump, see).chain(),
             happened,
             rebuild,
             look::textures::prepare,
@@ -825,7 +839,17 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
             .before(bevy::transform::TransformSystems::Propagate),
     )
     // Our own hands in view, onto the guns as `draw_view` posed them.
-    .add_systems(Update, (look::icons::develop, look::thumbs::develop))
+    .add_systems(
+        Update,
+        (
+            (
+                look::icons::setup,
+                look::icons::develop.run_if(resource_exists::<look::icons::GunIcons>),
+            )
+                .chain(),
+            (look::thumbs::sit, look::thumbs::develop).chain(),
+        ),
+    )
     .add_systems(
         PostUpdate,
         look::hands::pose.before(bevy::transform::TransformSystems::Propagate),
@@ -860,6 +884,8 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
                 scope::setup.after(hud::setup),
                 visor::setup.after(hud::setup),
                 cards::setup.after(hud::setup),
+                words::setup.after(hud::setup),
+                hints::setup.after(hud::setup),
             ),
         )
         .add_systems(
@@ -875,6 +901,13 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
             )
                 .after(hud::draw)
                 .run_if(in_match),
+        )
+        // Not gated: they go with the match they are about.
+        .add_systems(
+            Update,
+            (words::seat, (words::banner, words::click, hints::draw))
+                .chain()
+                .after(hud::draw),
         );
     }
     if opts.fxdemo {
@@ -955,6 +988,9 @@ fn grab(
     }
 }
 
+/// How far over the stick is for JUMP to roll a flier, of 127: a third.
+const ROLL_LEAN: i32 = 42;
+
 /// The controls into an input, and the session's frame. Only with the
 /// mouse taken, as the page does; a press that came and went inside one
 /// frame still counts (`just_pressed` without `pressed`).
@@ -975,18 +1011,17 @@ fn pump(
     face_spawn(&mut look, link.0.session(), gen.map_or(0, |g| g.0));
     // The mouse is ours only while held: on the web, the page's lock is the
     // truth (a lock asked for and not yet granted, or let go behind our
-    // back, turns nothing and fires nothing). A finger needs no lock: the
-    // touch controls are live on the match's screen (`touch.rs`).
+    // back, turns nothing and fires nothing). A finger or a pad needs no
+    // lock: either is live on the match's screen (`touch.rs`, `sticks.rs`).
     let locked =
         cursor.single().is_ok_and(|c| c.grab_mode != CursorGrabMode::None) && pointer::pointer_locked().unwrap_or(true);
-    let grabbed = touch.live || locked;
+    let grabbed = touch.live || touch.pad.live || locked;
     // Watching a match: we look where the player we follow looks (their
     // snapshots' aim, as a film does), and a click or Space follows the
     // next one. Nothing we press is sent.
     if link.0.session().watch && link.0.live() {
-        let next =
-            (grabbed && (mouse.just_pressed(MouseButton::Left) || keys.just_pressed(KeyCode::Space))) || touch.tapped;
-        if next {
+        let key = mouse.just_pressed(MouseButton::Left) || keys.just_pressed(KeyCode::Space);
+        if (grabbed && key) || touch.tapped || touch.pad.next() {
             link.0.session_mut().follow_next();
         }
         let (f, _) = link.0.session().core.own();
@@ -1088,11 +1123,13 @@ fn pump(
         // reports a finger's moves as the mouse's too.
         let mouse = if locked { motion.delta } else { Vec2::ZERO };
         let turn = mouse * sens + touch.turn * finger;
+        // The pad's is a turn already, at its own speed (`sticks.rs`).
+        let pad = touch.pad.turn;
         // Kept to a turn: an f32 summed without end loses the low bits a
         // slow hand moves it by.
-        look.yaw = (look.yaw + turn.x).rem_euclid(core::f32::consts::TAU);
+        look.yaw = (look.yaw + turn.x + pad.x).rem_euclid(core::f32::consts::TAU);
         let max = PITCH_MAX as f32 / 65536.0 * core::f32::consts::TAU;
-        look.pitch = (look.pitch - turn.y * up).clamp(-max, max);
+        look.pitch = (look.pitch - turn.y * up + pad.y).clamp(-max, max);
     }
     if grabbed && binds.just_pressed(binds::Action::NetGraph, &c) {
         st.net = !st.net;
@@ -1126,9 +1163,17 @@ fn pump(
         axis(binds::Action::Right, binds::Action::Left),
         axis(binds::Action::Forward, binds::Action::Back),
     );
-    // The stick where no key moves us: a push part way is a walk.
-    if touch.live && (mx, mz) == (0, 0) {
-        (mx, mz) = ((touch.stick.x * 127.0) as i32, (touch.stick.y * 127.0) as i32);
+    // The stick where no key moves us, the finger's or the pad's (whichever
+    // isn't playing is nothing): a push part way is a walk.
+    if (mx, mz) == (0, 0) {
+        let stick = touch.stick + touch.pad.walk;
+        (mx, mz) = ((stick.x * 127.0) as i32, (stick.y * 127.0) as i32);
+        // JUMP rolls a flier to the side its stick is over to, by a hair or
+        // all the way (`vehicle::fly`), and no thumb pushes dead ahead: only
+        // one well over means it.
+        if bomber && mx != 0 && mx.abs() < ROLL_LEAN {
+            buttons &= !JUMP;
+        }
     }
     if auto.on {
         (buttons, mx, mz) = autopilot(&mut auto, &mut look, &link.0.session().core, link.0.now_ms());
@@ -1146,6 +1191,8 @@ fn pump(
 /// How near a spawn point we must be, just alive, to be turned the way it
 /// faces, metres: a welcome to a match already under way finds us anywhere.
 const SPAWN_NEAR_M: f32 = 2.0;
+/// Further than any frame carries a fighter on foot: another place.
+const LEAP_M: f32 = 3.0;
 
 /// Our fighter just come alive (a respawn, or a new welcome): the mouse
 /// starts from the way the spawn faces. The sim takes our aim from our
@@ -1158,12 +1205,6 @@ fn face_spawn(look: &mut Look, s: &client_net::session::Session, gen: u32) {
     }
     let key = (gen, s.welcomes);
     let (f, at) = s.core.own();
-    let was = look.lived.filter(|(k, _)| *k == key).is_some_and(|(_, a)| a);
-    look.lived = Some((key, f.alive));
-    if was || !f.alive {
-        return;
-    }
-    let turn = core::f32::consts::TAU / 65536.0;
     let near = s
         .core
         .map
@@ -1172,6 +1213,26 @@ fn face_spawn(look: &mut Look, s: &client_net::session::Session, gen: u32) {
         .map(|sp| ((sp.pos.x - at.x).hypot(sp.pos.z - at.z), sp))
         .filter(|(d, _)| *d < SPAWN_NEAR_M)
         .min_by(|a, b| a.0.total_cmp(&b.0));
+    let mut was = look.lived.filter(|(k, _)| *k == key).is_some_and(|(_, a)| a);
+    look.lived = Some((key, f.alive && !s.awaited));
+    // Handed our seat by the bot that played on in it, we go from its life to
+    // ours with no death between, and the word of it (the stream's) and the
+    // place (a snapshot's) come in either order: found at a spawn, a leap
+    // away from where it was, is the start of ours.
+    if s.awaited {
+        look.handed = Some((at, s.core.tick()));
+        return;
+    }
+    if let Some((from, t)) = look.handed {
+        let leapt = (at.x - from.x).hypot(at.z - from.z) > LEAP_M && near.is_some();
+        let late = s.core.tick().wrapping_sub(t) > sim::consts::TICK_HZ;
+        look.handed = (!leapt && !late).then_some((at, t));
+        was &= !leapt;
+    }
+    if was || !f.alive {
+        return;
+    }
+    let turn = core::f32::consts::TAU / 65536.0;
     let (yaw, pitch) = near.map_or((f.yaw, f.pitch), |(_, sp)| (sp.yaw, 0));
     look.yaw = yaw as f32 * turn;
     look.pitch = pitch as f32 * turn;
@@ -2170,7 +2231,7 @@ fn expose(
     party: Option<Res<party::PartyView>>,
     ear: Res<sound::Ear>,
     real: Res<Time<Real>>,
-    (look, touch): (Res<Look>, Res<touch::Touch>),
+    (look, touch, pad, again): (Res<Look>, Res<touch::Touch>, Res<pad::Pad>, Option<Res<front::Again>>),
     (mut frames, mut described, mut wrote): (Local<u32>, Local<Option<String>>, Local<f64>),
 ) {
     use wasm_bindgen::JsValue;
@@ -2225,9 +2286,12 @@ fn expose(
         js_sys::Array::of3(&p.x.into(), &p.y.into(), &p.z.into()).into(),
     );
     set(&o, "health", f.health.into());
-    // Where we look, radians, and whether a finger plays (`touch.rs`).
+    // Where we look, radians, whether a finger plays (`touch.rs`) or a pad
+    // (`sticks.rs`), and the rounds we have fired.
     set(&o, "yaw", look.yaw.into());
     set(&o, "touch", touch.on.into());
+    set(&o, "pad", touch.pad.on.into());
+    set(&o, "shots", f.shots.into());
     set(&o, "killcam", s.core.killcam(link.0.now_ms()).is_some().into());
     let name = match screen.get() {
         Screen::Title => "title",
@@ -2245,6 +2309,8 @@ fn expose(
         js_sys::Array::of4(&decoded.into(), &loading.into(), &sent.into(), &said.into()).into(),
     );
     set(&o, "in_match", matched.into());
+    // The next match on its way, as the report says it (`front::Again`).
+    set(&o, "next", again.map_or_else(String::new, |a| a.line.clone()).into());
     // Watching one (`MODE_WATCH`), in nobody's seat.
     set(&o, "watching", (matched && s.watch).into());
     // The party as this page sees it (ci/party.mjs).
@@ -2281,7 +2347,7 @@ fn expose(
     // No loading overlay up: the page's splash goes (`web/boot.js`), the
     // title takes clicks.
     set(&o, "loaded", (!cover.up).into());
-    set(&o, "progress", settle.now.fraction().into());
+    set(&o, "progress", settle.fraction().into());
     // What the stream last said, and whether it's over.
     set(&o, "status", st.status.as_str().into());
     set(&o, "cup", st.cup.as_str().into());
@@ -2323,6 +2389,11 @@ fn expose(
         set(&ui, t.0, js_sys::Array::of4(&r[0], &r[1], &r[2], &r[3]).into());
     }
     set(&o, "ui", ui.into());
+    // The control a pad is on (`pad.rs`), its centre, as `ui`'s are.
+    if let Some(at) = pad.focused() {
+        let at = at / k;
+        set(&o, "focus", js_sys::Array::of2(&at.x.into(), &at.y.into()).into());
+    }
     let _ = js_sys::Reflect::set(&w, &JsValue::from_str("__oneshot"), &o);
 }
 
@@ -2491,7 +2562,86 @@ mod web_start {
 
 #[cfg(test)]
 mod tests {
-    use super::Opts;
+    use client_net::session::Session;
+    use proto::{Msg, Name, Snapshot};
+    use sim::fighter::Fighter;
+    use sim::movement::Body;
+
+    use super::{face_spawn, Look, Opts};
+
+    /// Taking the seat of a bot that played on in it while we loaded, we
+    /// look the way our own spawn faces, not the way it was looking, whether
+    /// the word of it or the place of it comes first; and from there the
+    /// view is ours.
+    #[test]
+    fn a_seat_handed_over_faces_its_spawn() {
+        let turn = core::f32::consts::TAU / 65536.0;
+        let seat = |bot| Msg::Seat {
+            slot: 2,
+            team: 0,
+            bot,
+            name: Name::new("us"),
+            skin: 0,
+            emblem: 0,
+            headwear: 0,
+            footwear: 0,
+        };
+        for word_first in [true, false] {
+            let mut s = Session::new();
+            s.on_msg(Msg::Welcome {
+                slot: 2,
+                team: 0,
+                tick: 0,
+                tick_hz: 128,
+                map: 0,
+                rules: sim::world::Rules::ffa(),
+                salt_commit: [0; 32],
+            });
+            s.on_msg(seat(true));
+            let sp = s.core.map.spawns[3];
+            let mut look = Look::default();
+            let at = |s: &mut Session, look: &mut Look, tick: u32, pos, yaw| {
+                let own = Fighter {
+                    seated: true,
+                    alive: true,
+                    body: Body { pos, ..Body::default() },
+                    yaw,
+                    ..Fighter::default()
+                };
+                s.core.on_snapshot(
+                    tick as f64 * 1000.0 / 128.0,
+                    &Snapshot {
+                        tick,
+                        own,
+                        ..Snapshot::default()
+                    },
+                );
+                face_spawn(look, s, 1);
+            };
+            let away = sim::geom::V3::new(sp.pos.x + 9.0, sp.pos.y, sp.pos.z + 9.0);
+            at(&mut s, &mut look, 10, away, 12_345);
+            assert_eq!(look.yaw, 0.0, "the bot's way isn't ours");
+            if word_first {
+                s.on_msg(seat(false));
+                face_spawn(&mut look, &s, 1);
+                at(&mut s, &mut look, 14, sp.pos, sp.yaw);
+            } else {
+                at(&mut s, &mut look, 14, sp.pos, sp.yaw);
+                s.on_msg(seat(false));
+                face_spawn(&mut look, &s, 1);
+            }
+            assert!(
+                (look.yaw - sp.yaw as f32 * turn).abs() < 1e-3,
+                "{word_first}: {}",
+                look.yaw
+            );
+            look.yaw = 1.0;
+            for tick in [18, 22, 26] {
+                at(&mut s, &mut look, tick, sp.pos, sp.yaw);
+                assert_eq!(look.yaw, 1.0, "ours from here");
+            }
+        }
+    }
 
     /// The page's and the command line's words for a stream: `watch` (any
     /// public match), `watch=CODE` (a party's; a code that doesn't read is

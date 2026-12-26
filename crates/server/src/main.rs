@@ -118,6 +118,7 @@ fn main() {
                     &mut cfg.big_team,
                     &mut cfg.ctf,
                     &mut cfg.siege,
+                    &mut cfg.team_slayer,
                     &mut cfg.duel,
                     &mut cfg.cup,
                 ] {
@@ -200,6 +201,7 @@ fn main() {
             &mut cfg.big_team,
             &mut cfg.ctf,
             &mut cfg.siege,
+            &mut cfg.team_slayer,
         ] {
             r.time_limit_ms = ms;
         }

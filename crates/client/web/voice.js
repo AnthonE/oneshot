@@ -5,8 +5,9 @@
 // the party and nobody else; it never decodes one.
 //
 // Talking is the game's TALK bind held (`setTalk`: keys by their `code`,
-// Mouse1 to Mouse5), or open mic, past a level gate. A member can be muted
-// here, for this browser only. Nothing is recorded.
+// Mouse1 to Mouse5), a pad's D-pad up in a match, or open mic, past a level
+// gate. A member can be muted here, for this browser only. Nothing is
+// recorded.
 
 const RATE = 48000;
 const FRAME = 960; // 20 ms
@@ -20,6 +21,15 @@ const MUTES = 'oneshot.mutes';
 const MOUSE = { 0: 'Mouse1', 1: 'Mouse3', 2: 'Mouse2', 3: 'Mouse4', 4: 'Mouse5' };
 // A right modifier is its left one, as a bind is (binds.rs `normalize`).
 const fold = (code) => code.replace(/^(Shift|Control|Alt)Right$/, '$1Left');
+
+// A pad talks (crates/client/src/sticks.rs, `place`): only in a match, as on
+// a menu the D-pad moves the focus.
+const padTalks = () => {
+  if (window.__oneshot?.screen !== 'playing') return false;
+  try {
+    return [...navigator.getGamepads()].some((p) => p?.mapping === 'standard' && p.buttons[12]?.pressed);
+  } catch { return false; /* a page whose frame may not see pads */ }
+};
 
 const store = (k, v) => {
   try {
@@ -201,7 +211,7 @@ export class Voice {
     node.port.onmessage = (e) => {
       const pcm = e.data;
       const now = performance.now();
-      let want = this.mode === 'open' ? false : this.held;
+      let want = this.mode === 'open' ? false : this.held || padTalks();
       if (this.mode === 'open') {
         let s = 0;
         for (let i = 0; i < pcm.length; i++) s += pcm[i] * pcm[i];

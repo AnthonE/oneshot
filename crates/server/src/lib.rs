@@ -44,7 +44,7 @@ use std::time::{Duration, Instant};
 
 use proto::{
     frame_msg, InputMsg, Msg, Name, MODE_BIG_TEAM, MODE_CASUAL, MODE_CTF, MODE_CUP, MODE_DOUBLES, MODE_DUEL, MODE_FFA,
-    MODE_GUN_GAME, MODE_SIEGE,
+    MODE_GUN_GAME, MODE_SIEGE, MODE_TEAM_SLAYER,
 };
 use rayon::prelude::*;
 use room::Room;
@@ -192,7 +192,7 @@ async fn append_line(path: &std::path::Path, line: &serde_json::Value) {
 pub const PROFILES: &str = "profiles";
 
 /// A finished match stays up this long, for the end screen (`Config::linger`).
-pub const LINGER: Duration = Duration::from_secs(10);
+pub const LINGER: Duration = Duration::from_millis(proto::REPORT_MS as u64);
 
 /// How long a drain waits for the reports to go out once its rooms are
 /// done: past a report's whole retry budget. What is still unanswered then
@@ -218,6 +218,7 @@ pub struct Config {
     pub big_team: Rules,
     pub ctf: Rules,
     pub siege: Rules,
+    pub team_slayer: Rules,
     /// Ranked rooms' rules.
     pub duel: Rules,
     pub doubles: Rules,
@@ -330,6 +331,7 @@ impl Default for Config {
             big_team: Rules::big_team(),
             ctf: Rules::ctf(),
             siege: Rules::siege(),
+            team_slayer: Rules::team_slayer(),
             duel: Rules::duel(),
             doubles: Rules::doubles(),
             cup: Rules {
@@ -886,6 +888,7 @@ fn rotation_of(mode: u8) -> u16 {
         MODE_BIG_TEAM => ROT_BIG_TEAM,
         MODE_CTF => ROT_CTF,
         MODE_SIEGE => ROT_SIEGE,
+        MODE_TEAM_SLAYER => ROT_TEAM_SLAYER,
         _ => ROT_CASUAL,
     }
 }
@@ -1047,6 +1050,7 @@ impl Sim {
             MODE_BIG_TEAM => self.cfg.big_team,
             MODE_CTF => self.cfg.ctf,
             MODE_SIEGE => self.cfg.siege,
+            MODE_TEAM_SLAYER => self.cfg.team_slayer,
             MODE_GUN_GAME => self.cfg.gun_game,
             _ if ranked => self.cfg.duel,
             _ => self.cfg.rules,
@@ -1172,7 +1176,7 @@ impl Sim {
                             continue;
                         }
                         let mode = match mode {
-                            MODE_FFA | MODE_GUN_GAME | MODE_BIG_TEAM | MODE_CTF | MODE_SIEGE => mode,
+                            m if proto::party::shared(m) => mode,
                             _ => MODE_CASUAL,
                         };
                         // A mode closed for want of players is played where
@@ -1534,6 +1538,10 @@ impl Sim {
                         // cup waits on its result. So does a ranked match:
                         // its result is reported (a match left at 2–10 is
                         // still lost), never dropped.
+                        let over = r.over_at.is_some();
+                        if over && proto::party::shared(r.mode) {
+                            self.ctx.lobby.parties().off(session);
+                        }
                         if r.links.iter().all(|l| l.is_none())
                             && r.cup.is_none()
                             && !r.room.ranked
@@ -1541,7 +1549,10 @@ impl Sim {
                         {
                             // Nobody left to play or watch.
                             rooms[i] = None;
-                        } else {
+                        } else if !over {
+                            // Once it is decided nobody is seated in it again,
+                            // and whoever still reads its report is told of no
+                            // bot in the winner's place.
                             let out = r.room.leave(slot);
                             deliver(&sessions, r, out);
                         }
@@ -2071,6 +2082,7 @@ fn mode_name(mode: u8) -> &'static str {
         MODE_BIG_TEAM => "Big Team",
         MODE_CTF => "Capture the Flag",
         MODE_SIEGE => "Siege",
+        MODE_TEAM_SLAYER => "Team Slayer",
         _ => "Against the bot",
     }
 }
@@ -2128,7 +2140,7 @@ fn roster(sessions: &BTreeMap<u64, Sess>, rooms: &[Option<Live>]) -> online::Slo
 /// the end of the match, else as they leave it.
 fn played(r: &Live, s: usize, finished: bool) -> Option<stats::Played> {
     let player = r.players[s].clone()?;
-    if !matches!(r.room.seats[s], room::Seat::Person(..)) || !stats::is_player(&player) {
+    if !r.room.there(s) || !stats::is_player(&player) {
         return None;
     }
     let w = &r.room.world;
@@ -2183,6 +2195,7 @@ fn profile_json(st: &room::watch::Stats) -> serde_json::Value {
 fn watch_doc(r: &Live, salt_commit: &str) -> (serde_json::Value, bool) {
     let mut flagged = false;
     let seats: Vec<serde_json::Value> = (0..MAX_FIGHTERS)
+        .filter(|&s| r.room.there(s))
         .filter_map(|s| {
             let room::Seat::Person(_, name) = &r.room.seats[s] else {
                 return None;

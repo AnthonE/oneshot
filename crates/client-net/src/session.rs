@@ -69,6 +69,10 @@ pub struct Session {
     pub map_id: u8,
     /// Welcomes so far: a cup's entrant gets one a heat.
     pub welcomes: u32,
+    /// The seat we took in a match being played is still its bot's, which
+    /// plays on in it till our level is there (`room::Room::take_over`): the
+    /// fighter in our snapshots isn't us yet, nor is what it does.
+    pub awaited: bool,
     /// Datagrams the wire dropped.
     pub dropped: u32,
     /// Stream messages for the app, until it takes them.
@@ -103,6 +107,7 @@ impl Session {
             ready: false,
             map_id: 0,
             welcomes: 0,
+            awaited: false,
             dropped: 0,
             out: Vec::new(),
             watch: false,
@@ -253,6 +258,12 @@ impl Session {
                 self.core.watch = self.watch;
                 self.core.salt_commit = salt_commit;
                 self.ready = true;
+                self.awaited = false;
+            }
+            // Told after the welcome, and again as it is handed over.
+            Msg::Seat { slot, bot, .. } if slot == self.core.slot && !self.watch => {
+                self.awaited = bot;
+                self.out.push(m);
             }
             Msg::Reveal { salt } => {
                 self.core.on_reveal(salt);
