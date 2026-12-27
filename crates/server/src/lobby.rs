@@ -301,10 +301,12 @@ pub async fn session(
     let mut told = Vec::new();
     friends(&ctx, session, &who, false, &mut told).await;
     wardrobe(&ctx, session, &who).await;
-    let mut modes_told = None;
-    modes(&ctx, session, &mut modes_told);
+    // The night first: once the title hears which modes are open, it knows
+    // what is on (`front.rs`, `unheard`).
     let mut night_told = None;
     night(&ctx, session, &mut night_told);
+    let mut modes_told = None;
+    modes(&ctx, session, &mut modes_told);
 
     // Voice, straight from this reader to the party.
     let vctx = ctx.clone();
@@ -402,8 +404,8 @@ pub async fn session(
                 }
             }
             _ = drain_check.tick() => {
-                modes(&ctx, session, &mut modes_told);
                 night(&ctx, session, &mut night_told);
+                modes(&ctx, session, &mut modes_told);
                 // Going down: the page moves to the live slot, and takes
                 // the party's code there.
                 if ctx.draining.load(Ordering::Relaxed) {
