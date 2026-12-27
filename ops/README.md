@@ -177,9 +177,10 @@ renamed or removed; dropping it archives it on their profile.
 - **The bell:** `ops/night.sh --webhook` asks for a Discord webhook's address
   (the channel's settings, Integrations) and `--ring` tries it. From then on
   one message there says who is playing (counts, never names), edited as they
-  come and go, a new one every half hour at most; `--role <id>` is pinged an
-  hour ahead of a match night and as it starts, nothing else. The address is
-  a secret: whoever has it can post there. It is in `discord.json` alone,
+  come and go, a new one every half hour at most; `--role <id>` is pinged as a
+  match night's doors open, half an hour ahead, and as it starts, nothing
+  else. A night called off or moved says so where it was told of. The address
+  is a secret: whoever has it can post there. It is in `discord.json` alone,
   never in a log; `discord.said.json` beside it is what the bell has said.
 - **Health:** `curl -s https://game.elopros.com/oneshot/health.json`: joins,
   refusals by code (`proto::REFUSE_*`), late and skipped ticks, tick p50/p99/max,

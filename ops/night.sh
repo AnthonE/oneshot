@@ -13,6 +13,7 @@
 #       [--event <id>]                          its event in Discord: the title's DISCORD button opens it
 #   ops/night.sh --off                           # call it off
 #   ops/night.sh --webhook [--role <id>]         # where the bell rings: asks for the address, never shows it
+#   ops/night.sh --role <id>                     # whom it pings on a match night (none: nobody)
 #   ops/night.sh --ring                          # a word through it, to hear that it works
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -50,6 +51,12 @@ about() { case "$1" in
   ctf) echo "Four a side, two flags" ;;
   gun) echo "A new gun with every kill" ;;
 esac; }
+pings() { local r; r=$(field "$DISCORD" role); if [ -n "$r" ]; then echo "pings role $r on a match night"; else echo "pings nobody on a match night (--role <id>)"; fi; }
+# keep <webhook> <role>: the bell's file.
+keep() { put "$DISCORD" "$(URL="$1" ROLE="$2" python3 -c 'import json,os
+d = {"webhook": os.environ["URL"]}
+if os.environ["ROLE"]: d["role"] = os.environ["ROLE"]
+print(json.dumps(d))')"; }
 # hook <curl args…>: Discord's webhook, its address by stdin so that no
 # process list shows it. Prints the answer, then its status on a line.
 hook() { printf 'url = "%s"\n' "$(field "$DISCORD" webhook)$SUFFIX" |
@@ -66,7 +73,8 @@ while [ $# -gt 0 ]; do
     --hours) HOURS=${2:-}; shift ;;
     --clock) CLOCK=${2:-}; shift ;;
     --event) EVENT=${2:-}; shift ;;
-    --role) ROLE=${2:-}; shift ;;
+    --role) ROLE=${2:-}; shift; [[ "$ROLE" =~ ^[0-9]+$ ]] || die "--role is the role's id, digits (Discord: Developer Mode, right-click it, Copy Role ID)"
+      [ "$DO" = show ] && DO=role ;;
     -*) die "unknown flag: $1" ;;
     *) if [ -z "$WHEN" ]; then WHEN=$1; DO=set; elif [ -z "$ZONE" ]; then ZONE=$1; else die "too much: $1"; fi ;;
   esac
@@ -85,30 +93,30 @@ show)
     [ "$((left + mins * 60))" -le 0 ] && when="over"
     echo "$(name_of "$(field "$NIGHT" mode)") night: $(date -u -d "@$at" '+%a %-d %b %Y %H:%M') UTC, $mins min, $when"
   fi
-  if [ -n "$(field "$DISCORD" webhook)" ]; then echo "the bell rings in Discord$([ -n "$(field "$DISCORD" role)" ] && echo ", and pings a role on a match night")"
+  if [ -n "$(field "$DISCORD" webhook)" ]; then echo "the bell rings in Discord, and $(pings)"
   else echo "no bell: ops/night.sh --webhook"; fi
   ;;
 off)
   rm -f "$NIGHT" && echo "no match night: the titles stop counting within seconds"
   ;;
+role)
+  hook=$(field "$DISCORD" webhook)
+  [ -n "$hook" ] || die "no webhook yet: ops/night.sh --webhook --role $ROLE"
+  keep "$hook" "$ROLE"; echo "the bell $(pings)"
+  ;;
 webhook)
-  [[ "$ROLE" =~ ^[0-9]*$ ]] || die "--role is the role's id, digits (Discord: Developer Mode, right-click it, Copy Role ID)"
   echo "In Discord: the channel's settings, Integrations, Webhooks, New Webhook, Copy Webhook URL."
   read -rsp "Paste it here (it isn't shown): " url || die "nothing pasted"; echo
   url=${url%%\?*}; url=${url%/}
   [[ "$url" =~ ^https://(canary\.|ptb\.)?discord(app)?\.com/api/(v[0-9]+/)?webhooks/[0-9]+/[A-Za-z0-9_-]+$ ]] || die "that isn't a webhook's address"
-  doc=$(URL="$url" ROLE="$ROLE" python3 -c 'import json,os
-d = {"webhook": os.environ["URL"]}
-if os.environ["ROLE"]: d["role"] = os.environ["ROLE"]
-print(json.dumps(d))')
   old=$(cat "$DISCORD" 2>/dev/null)
-  put "$DISCORD" "$doc"
+  keep "$url" "${ROLE:-$(field "$DISCORD" role)}"
   SUFFIX=; out=$(hook); code=${out##*$'\n'}
   if [ "$code" != 200 ]; then
     if [ -n "$old" ]; then put "$DISCORD" "$old"; else rm -f "$DISCORD"; fi
     die "Discord doesn't know it (HTTP $code): nothing is changed"
   fi
-  echo "kept in $DISCORD: Discord is told of whoever plays from now on. Hear it: ops/night.sh --ring"
+  echo "kept in $DISCORD: Discord is told of whoever plays from now on, and the bell $(pings). Hear it: ops/night.sh --ring"
   ;;
 ring)
   [ -n "$(field "$DISCORD" webhook)" ] || die "no webhook yet: ops/night.sh --webhook"
@@ -142,6 +150,14 @@ except ValueError: print(0)' "$HOURS")
   echo "  $name opens to everyone at $(TZ="$ZONE" date -d "@$((at - doors))" '+%H:%M'), however few are on"
   if [ -n "$CLOCK" ]; then echo "  its matches run $CLOCK min"
   elif [ "$MODE" = siege ]; then echo "  its matches run Siege's own 25 min, about four in two hours (--clock 12 makes them shorter)"; fi
+  case "$MODE" in slayer|ctf) echo "  a party of more than four can't play it together" ;; esac
+  # The one being played isn't taken from under its people.
+  was=$(field "$NIGHT" at); BUSY=
+  if [ -n "$was" ] && [ "$was" != "$at" ] && [ "$now" -ge $((was - doors)) ]; then
+    end=$((was + $(field "$NIGHT" mins) * 60))
+    [ "$now" -lt "$end" ] && BUSY="a match night is on till $(TZ="$ZONE" date -d "@$end" '+%H:%M %Z'): set the next one after it, or call this one off first (--off)"
+  fi
+  [ -n "$BUSY" ] && echo "  !! $BUSY"
   link="$PLAY?mode=$(id_of "$MODE")"
   echo
   echo "== for Discord (everyone reads it in their own time):"
@@ -153,9 +169,12 @@ except ValueError: print(0)' "$HOURS")
   echo
   echo "== for everywhere else:"
   echo
-  echo "$name night on oneshot, $(TZ=America/New_York date -d "@$at" '+%A %-d %B'): ${ny#* } New York, ${uk#* } London. $(about "$MODE"). Free, in your browser: $link"
+  # A night there may be the next day here.
+  [ "${uk%% *}" = "${ny%% *}" ] && uk=${uk#* }
+  echo "$name night on oneshot, $(TZ=America/New_York date -d "@$at" '+%A %-d %B'): ${ny#* } New York, $uk London. $(about "$MODE"). Free, in your browser: $link"
   echo
   if [ "$GO" != 1 ]; then echo "dry run: nothing is set (--go sets it)"; exit 0; fi
+  [ -z "$BUSY" ] || die "$BUSY"
   put "$NIGHT" "$(AT=$at MINS=$mins MODE=$MODE CLOCK=$CLOCK EVENT=$EVENT python3 -c 'import json,os
 e = os.environ
 d = {"at": int(e["AT"]), "mins": int(e["MINS"]), "mode": e["MODE"]}
