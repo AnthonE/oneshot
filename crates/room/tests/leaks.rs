@@ -662,8 +662,9 @@ fn nothing_a_client_should_not_know_reaches_it_at_a_slower_snapshot_rate() {
 
 #[test]
 fn nothing_a_client_should_not_know_reaches_it_in_ctf() {
+    let mut drops = 0;
     for d in sim::maps::ALL.iter().filter(|d| d.flags.len() == 2) {
-        gate(
+        drops += gate(
             d.build(),
             Rules {
                 time_limit_ms: 120_000,
@@ -671,6 +672,8 @@ fn nothing_a_client_should_not_know_reaches_it_in_ctf() {
             },
         );
     }
+    // Over them all: eight on a map as big as Icefall may see none lie.
+    assert!(drops > 100, "only {drops} drops sent to check");
 }
 
 #[test]
@@ -698,13 +701,13 @@ fn nothing_a_client_should_not_know_reaches_it_in_gun_game() {
 }
 
 /// One match of `rules` on `map`, the person in the first seat, checked
-/// from start to end.
-fn gate(map: Map, rules: Rules) {
-    gate_at(map, rules, room::SNAP_EVERY);
+/// from start to end; the drops it was sent.
+fn gate(map: Map, rules: Rules) -> usize {
+    gate_at(map, rules, room::SNAP_EVERY)
 }
 
 /// [`gate`], the room's snapshots `every` ticks apart.
-fn gate_at(map: Map, rules: Rules, every: u32) {
+fn gate_at(map: Map, rules: Rules, every: u32) -> usize {
     let mut room = Room::new(map, rules, 77, SALT);
     room.set_snap_every(every);
     // Shares on the wire as they will be: sliding between past and present.
@@ -854,7 +857,7 @@ fn gate_at(map: Map, rules: Rules, every: u32) {
     assert!(g.hidden_seen > 100, "fog hid an enemy only {} times", g.hidden_seen);
     assert!(g.proj_seen > 100, "only {} projectiles sent to check", g.proj_seen);
     assert!(g.events_seen > 100, "only {} events sent to check", g.events_seen);
-    if !g.room.world.rules.gun_game {
+    if !g.room.world.rules.gun_game && !g.room.world.rules.ctf {
         assert!(g.drops_seen > 100, "only {} drops sent to check", g.drops_seen);
     }
     // A big map holds far ones between their updates; the gate checks them.
@@ -879,6 +882,7 @@ fn gate_at(map: Map, rules: Rules, every: u32) {
         g.room.world.fighters.iter().filter(|f| f.seated).count(),
         "carnage rows"
     );
+    g.drops_seen
 }
 
 /// Check 7: skins, emblems and gear are public by design

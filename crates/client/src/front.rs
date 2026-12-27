@@ -23,6 +23,7 @@ use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 
+use crate::binds::Action;
 use crate::door::{self, Ask, Door, News, SignIn};
 use crate::party::{self, Do, Friend, Mic, PartyAsks, PartyView, TalkLight};
 use crate::settings::{Player, NAME_MAX};
@@ -65,8 +66,19 @@ const CANCEL_AFTER_S: f32 = 0.6;
 /// A party leader's PLAY, again this soon after it asked the party to
 /// start, asks nothing (a double click starts one match, not two).
 const START_AGAIN_S: f32 = 5.0;
+/// A party's start held while the page first loaded (`page_cmds`) this long
+/// is let go if by then nobody of the party is in a match.
+const HELD_STALE_S: f32 = 10.0;
 /// The match over: this long on the HUD's banner, then the title.
 const END_HOLD_S: f32 = 3.5;
+/// The next match asked for and nothing heard back this long: the title.
+const AGAIN_GIVE_UP_S: f32 = 15.0;
+/// No press on the report asks for the next match before it has been up this
+/// long: a pad's A is JUMP too, and the last fight is still in the thumbs.
+const REPORT_S: f32 = 2.0;
+/// PLAY held on the title for its files ([`Front::held`]) goes without them
+/// once no byte of them has come for this long.
+const HELD_STUCK_S: f32 = 20.0;
 
 /// The link the title sits on: the backdrop, ready, that nothing reaches.
 pub fn backdrop() -> Box<dyn link::Link> {
@@ -81,6 +93,35 @@ pub struct InMatch(pub bool);
 /// Leave the match for the title, saying why (the Esc menu's Leave).
 #[derive(Resource, Default)]
 pub struct Leaving(pub Option<String>);
+
+/// The next match, by itself: ours decided, its report stays up the ten
+/// seconds the server keeps it, then we knock again for the same mode, as
+/// PLAY would, and stay on the report till the welcome puts us in the next.
+/// The title is never between and the mouse is never let go.
+#[derive(Resource, Default)]
+pub struct Again {
+    /// Since when ours is decided, as we saw it (real time, s).
+    over: Option<f32>,
+    /// Whoever plays did something in it, or pressed PLAY for it: one who
+    /// walked away is let go to the title, not put in match after match.
+    here: bool,
+    /// The next one is ours to ask for (a party's is its leader's).
+    on: bool,
+    /// When we asked for it (the game's time: a tab out of sight asks and
+    /// waits, it doesn't give up).
+    asked: Option<f32>,
+    /// It didn't let us in: the title says why, in red.
+    failed: bool,
+    /// What the HUD says of it, under the result.
+    pub line: String,
+}
+
+impl Again {
+    /// Ours is decided, so another's welcome may take its place.
+    pub fn over(&self) -> bool {
+        self.over.is_some()
+    }
+}
 
 /// Bumped on every link swap, so the level is built for the new link even
 /// when it has had as many welcomes as the last.
@@ -111,17 +152,23 @@ struct Mode {
 }
 
 /// What the play panel offers, in its order: Big Team, the pick it opens
-/// on (a match of bots to walk into with nobody online), Siege, and free
-/// for all. The rest of [`MODES`] are held off the list while the game is
-/// young (a link, `--mode`, a party's room and a friend's match still find
-/// them), the 1v1s among them: the bot duel and the rated one.
-const LISTED: [u8; 3] = [proto::MODE_BIG_TEAM, proto::MODE_SIEGE, proto::MODE_FFA];
+/// on (a match of bots to walk into with nobody online), Team Slayer on the
+/// arenas (the fight is seconds away), Siege, and free for all. The rest of
+/// [`MODES`] are held off the list while the game is young (a link,
+/// `--mode`, a party's room and a friend's match still find them), the 1v1s
+/// among them: the bot duel and the rated one.
+const LISTED: [u8; 4] = [
+    proto::MODE_BIG_TEAM,
+    proto::MODE_TEAM_SLAYER,
+    proto::MODE_SIEGE,
+    proto::MODE_FFA,
+];
 /// The mode the title opens on, and the one picked when the server shuts
 /// the one that was (the server plays a shut mode as this: its hub).
 const DEFAULT_MODE: u8 = proto::MODE_BIG_TEAM;
 
 /// Every mode the title can name (a friend's match, a party's, a link's).
-const MODES: [Mode; 10] = [
+const MODES: [Mode; 11] = [
     Mode {
         id: proto::MODE_CASUAL,
         name: "VS THE BOT",
@@ -149,10 +196,18 @@ const MODES: [Mode; 10] = [
     Mode {
         id: proto::MODE_BIG_TEAM,
         name: "BIG TEAM",
-        short: "8V8 · FLAGS · VEHICLES",
-        about: "Capture the Flag on terrain, with vehicles. First to 3 captures. Bots fill the empty seats.",
+        short: "8V8 · VEHICLES",
+        about: "Eight a side on terrain, with vehicles. First side to 50 kills. Bots fill the empty seats.",
         ranked: false,
         tag: "mode6",
+    },
+    Mode {
+        id: proto::MODE_TEAM_SLAYER,
+        name: "TEAM SLAYER",
+        short: "4V4 · ARENAS",
+        about: "Four a side on the arenas, battle rifles. First side to 50 kills. Bots fill the empty seats.",
+        ranked: false,
+        tag: "mode11",
     },
     Mode {
         id: proto::MODE_CTF,
@@ -214,6 +269,12 @@ pub(crate) fn mode_name(id: u8) -> &'static str {
     mode(id).name
 }
 
+/// Whether a mode is rated, or one nobody told us of: the pad's help with
+/// the aim (`sticks.rs`) and a newcomer's hints (`hints.rs`) stay out of it.
+pub(crate) fn rated(id: u8) -> bool {
+    MODES.iter().find(|m| m.id == id).is_none_or(|m| m.ranked)
+}
+
 /// What the panel beside the nav shows: what to play, the party, friends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Tab {
@@ -253,6 +314,14 @@ pub(crate) struct Front {
     join: Option<u8>,
     /// When PLAY last knocked (s).
     knocked_at: f32,
+    /// PLAY pressed while what any match draws is still coming, with others
+    /// online: it goes once that is in ([`held`]), so nobody stands behind a
+    /// loading screen in a match being played.
+    held: bool,
+    /// While something waits on the title for them: how much of what any
+    /// match draws was here at most, and since when no more has come
+    /// ([`stuck`]).
+    kit: (f32, f32),
     /// When a leader's PLAY last asked the party to start (s), till the
     /// server's Go comes.
     started_at: Option<f32>,
@@ -398,6 +467,8 @@ pub fn install(app: &mut App, door: Door, start: Start, open: Screen) {
                 _ => None,
             },
             knocked_at: 0.0,
+            held: false,
+            kit: (0.0, 0.0),
             started_at: None,
             scroll: 0.0,
             armory: 0,
@@ -409,6 +480,7 @@ pub fn install(app: &mut App, door: Door, start: Start, open: Screen) {
         .init_resource::<EmblemPics>()
         .init_resource::<InMatch>()
         .init_resource::<Leaving>()
+        .init_resource::<Again>()
         .init_resource::<LinkGen>()
         .add_systems(OnEnter(Screen::Title), enter)
         .add_systems(OnExit(Screen::Title), exit)
@@ -424,7 +496,14 @@ pub fn install(app: &mut App, door: Door, start: Start, open: Screen) {
                 .chain()
                 .run_if(in_state(Screen::Title)),
         )
-        .add_systems(Update, (page_cmds, join, poll, ended, hud_shown).chain())
+        .add_systems(
+            Update,
+            // After what the match said this frame: a party's next start may
+            // come with the last one's end.
+            (page_cmds, join, held, again, poll, ended, hud_shown)
+                .chain()
+                .after(crate::pump),
+        )
         .add_systems(Update, (fly.after(crate::view), backdrop_focus));
 }
 
@@ -792,13 +871,18 @@ fn play_foot(p: &mut ChildSpawnerCommands, front: &Front, party: &PartyView, kno
         },
     ));
     let m = mode(front.mode);
-    // In a party the leader's PLAY is everyone's.
+    // In a party the leader's PLAY is everyone's; one who isn't in the
+    // match the party is in walks into it.
     let size = party.size();
     let waiting = size > 1 && !party.leads();
-    let ready = !knocking && !waiting;
+    let going = party.going_on().filter(|_| waiting);
+    let ready = !knocking && (!waiting || going.is_some());
     let ink = ui::go_ink(ready);
     let (word, sub) = if knocking {
         ("CANCEL".to_string(), "STOP LOOKING FOR A MATCH".to_string())
+    } else if let Some(m) = going {
+        let who = m.name.as_str().to_uppercase();
+        ("JOIN".to_string(), format!("{who} IS {}", playing_words(m.playing)))
     } else if waiting {
         let who = party
             .leader()
@@ -1053,11 +1137,11 @@ struct GearPic(usize, u8, f32);
 
 fn gear_pics(
     mut cards: Query<(&GearPic, &mut ImageNode), Added<GearPic>>,
-    pics: Option<Res<crate::look::thumbs::GearPics>>,
+    pics: Option<ResMut<crate::look::thumbs::GearPics>>,
 ) {
-    let Some(pics) = pics else { return };
+    let Some(mut pics) = pics else { return };
     for (&GearPic(slot, g, lit), mut node) in &mut cards {
-        if let Some(h) = pics.get(slot, g) {
+        if let Some(h) = pics.ask(slot, g) {
             node.image = h;
             node.color = Color::WHITE.with_alpha(lit);
         }
@@ -1973,7 +2057,8 @@ fn party_panel(body: &mut ChildSpawnerCommands, party: &PartyView, streamer: boo
                     if party.open_mic {
                         "Open mic".to_string()
                     } else {
-                        format!("Hold {} to talk", party.talk_key)
+                        let when = if party.talk_in_match { " in a match" } else { "" };
+                        format!("Hold {} to talk{when}", party.talk_key)
                     },
                     12.0,
                     ui::DIM,
@@ -2395,7 +2480,7 @@ fn click(
         if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
             return Some(Hit::Go);
         }
-        if keys.just_pressed(KeyCode::Escape) && knocking.0.is_some() {
+        if keys.just_pressed(KeyCode::Escape) && (knocking.0.is_some() || front.held) {
             return Some(Hit::Go);
         }
         None
@@ -2415,9 +2500,12 @@ fn click(
         Hit::Quit => {
             exit.write(AppExit::Success);
         }
+        // Not while a knock is out: it was made for the mode picked then.
         Hit::Mode(m) => {
-            front.mode = m;
-            front.dirty = true;
+            if knocking.0.is_none() {
+                front.mode = m;
+                front.dirty = true;
+            }
         }
         Hit::Skin(i) => {
             player.skin = i;
@@ -2546,6 +2634,7 @@ fn click(
         }
         Hit::Watch(code) => {
             if knocking.0.is_none() {
+                front.held = false;
                 front.mode = proto::MODE_WATCH;
                 let ask = Ask {
                     name: player.sent_name(),
@@ -2586,62 +2675,114 @@ fn click(
             if in_match.0 {
                 return;
             }
-            if knocking.0.is_some() {
+            if knocking.0.is_some() || front.held {
                 // A double click on PLAY isn't a change of mind.
                 if now - front.knocked_at < CANCEL_AFTER_S {
                     return;
                 }
                 knocking.0 = None;
+                front.held = false;
                 front.status = "Cancelled".into();
                 front.bad = false;
             } else {
-                let m = mode(front.mode);
-                let signin = door.signin();
-                if m.ranked && !signin.ranked() {
-                    front.status = "Sign in to play ranked".into();
-                    front.bad = true;
-                } else if m.id != proto::MODE_WATCH && party.connected && (party.size() > 1 || party.alone) {
-                    // A party's game: its leader starts it, and the server
-                    // tells each of us to go (`party.rs`).
-                    if party.leads() {
-                        if front.started_at.is_some_and(|t| now - t < START_AGAIN_S) {
-                            return;
-                        }
-                        front.started_at = Some(now);
-                        let alone = if party.alone {
-                            pp::START_PRIVATE | party.custom.to_arg()
-                        } else {
-                            0
-                        };
-                        asks.0.push(Do::Act(pp::ACT_START, m.id as u32 | alone));
-                        front.status = "Starting for the party...".into();
-                        front.bad = false;
-                    } else {
-                        let who = party
-                            .leader()
-                            .map_or("The leader".into(), |l| l.name.as_str().to_string());
-                        front.status = format!("{who} picks the game");
-                        front.bad = false;
-                    }
-                } else {
-                    // Our party's code goes with us (friends watch by it); a
-                    // watcher's own is no match to watch, so none.
-                    let code = party.party.as_ref().map_or(0, |p| p.code);
-                    let ask = Ask {
-                        name: player.sent_name(),
-                        pass: party::match_pass(&party, &door),
-                        mode: m.id,
-                        look: player.look(),
-                        party: if m.id == proto::MODE_WATCH { 0 } else { code },
-                    };
-                    knocking.0 = Some(door.knock(ask));
-                    front.knocked_at = now;
-                    front.status.clear();
-                    front.bad = false;
-                }
+                play(
+                    Press::Play,
+                    &mut front,
+                    &party,
+                    &mut asks,
+                    &mut door,
+                    &mut knocking,
+                    &player,
+                    now,
+                );
             }
             front.dirty = true;
         }
+    }
+}
+
+/// What a [`play`] came of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Press {
+    /// PLAY on the title, where it may wait for what every match draws.
+    Play,
+    /// It has waited.
+    Waited,
+    /// The match after a match, from its report.
+    Next,
+}
+
+/// PLAY: a knock of our own, or in a party its leader's start.
+#[allow(clippy::too_many_arguments)]
+fn play(
+    press: Press,
+    front: &mut Front,
+    party: &PartyView,
+    asks: &mut PartyAsks,
+    door: &mut Door,
+    knocking: &mut Knocking,
+    player: &Player,
+    now: f32,
+) {
+    front.held = false;
+    // The party is in a match and we aren't: into it (`play_foot`).
+    let going = party.going_on().filter(|_| !party.leads()).map(|g| g.playing);
+    let m = mode(going.unwrap_or(front.mode));
+    let signin = door.signin();
+    if m.ranked && !signin.ranked() {
+        front.status = "Sign in to play ranked".into();
+        front.bad = true;
+    } else if going.is_none() && m.id != proto::MODE_WATCH && party.connected && (party.size() > 1 || party.alone) {
+        // A party's game: its leader starts it, and the server
+        // tells each of us to go (`party.rs`).
+        let most = pp::most(m.id);
+        let here = party.members().iter().filter(|m| !m.away).count();
+        if party.leads() && press != Press::Next && here > most {
+            front.status = format!("{} takes a party of {most} at most", m.name);
+            front.bad = true;
+        } else if party.leads() {
+            if front.started_at.is_some_and(|t| now - t < START_AGAIN_S) {
+                return;
+            }
+            front.started_at = Some(now);
+            let alone = if party.alone {
+                pp::START_PRIVATE | party.custom.to_arg()
+            } else {
+                0
+            };
+            let next = if press == Press::Next { pp::START_NEXT } else { 0 };
+            asks.0.push(Do::Act(pp::ACT_START, m.id as u32 | alone | next));
+            front.status = "Starting for the party...".into();
+            front.bad = false;
+        } else {
+            let who = party
+                .leader()
+                .map_or("The leader".into(), |l| l.name.as_str().to_string());
+            front.status = format!("{who} picks the game");
+            front.bad = false;
+        }
+    } else {
+        // Our party's code goes with us (friends watch by it); a
+        // watcher's own is no match to watch, so none.
+        let code = party.party.as_ref().map_or(0, |p| p.code);
+        let ask = Ask {
+            name: player.sent_name(),
+            pass: party::match_pass(party, door),
+            mode: m.id,
+            look: player.look(),
+            party: if m.id == proto::MODE_WATCH { 0 } else { code },
+        };
+        // JOIN's is the party's, not our last pick: the loading
+        // screen names it.
+        front.mode = m.id;
+        front.knocked_at = now;
+        front.bad = false;
+        if press == Press::Play && m.id != proto::MODE_WATCH && company(party) && !crate::stages::kit_in() {
+            front.held = true;
+            return;
+        }
+        front.status.clear();
+        knocking.0 = Some(door.knock(ask));
     }
 }
 
@@ -2766,7 +2907,7 @@ fn rebuild(
         &front,
         &player,
         &door,
-        knocking.0.is_some(),
+        knocking.0.is_some() || front.held,
         portrait.as_deref(),
         &party,
         &challenges,
@@ -2821,13 +2962,47 @@ fn page_cmds(
     mut front: ResMut<Front>,
     mut door: NonSendMut<Door>,
     mut knocking: NonSendMut<Knocking>,
-    in_match: Res<InMatch>,
-    time: Res<Time>,
+    (in_match, again, mut link): (Res<InMatch>, Res<Again>, NonSendMut<LinkRes>),
+    (time, real): (Res<Time>, Res<Time<Real>>),
+    (cover, gen, party): (Res<crate::loading::Cover>, Res<LinkGen>, Res<PartyView>),
+    // How many wait here, and since when the last has: in real time, as the
+    // game's own stands still while a page is loading or out of sight.
+    mut held: Local<(usize, f32)>,
 ) {
+    let now = real.elapsed_secs();
+    // While the page first loads, a match one may walk into any time waits
+    // for it: a friend still fetching the game would stand in the host's,
+    // seen and shot, the whole while. One already going on waits for what
+    // any match draws, too: the title comes up ahead of that.
+    let (n, late) = PAGE.with(|p| {
+        let p = p.borrow();
+        let late = matches!(p.last(), Some(PageCmd::Knock(a)) if pp::shared(a.mode));
+        (p.len(), late)
+    });
+    let first = cover.up && gen.0 == 0;
+    let game = time.elapsed_secs();
+    if !late && !front.held && front.kit.0 > 0.0 {
+        front.kit.0 = 0.0;
+    }
+    let waits = first || (party.going_on().is_some() && !crate::stages::kit_in() && !stuck(&mut front, game));
+    if late && waits {
+        if held.0 != n {
+            *held = (n, now);
+        }
+        say_loading(&mut front);
+        return;
+    }
     let cmds: Vec<PageCmd> = PAGE.with(|p| std::mem::take(&mut *p.borrow_mut()));
-    for c in cmds {
+    // Those that waited long go only if the party is still in there; one
+    // just asked goes, its leader may only not be listed as playing yet.
+    let (waited, since) = std::mem::take(&mut *held);
+    let stale = now - since > HELD_STALE_S && party.going_on().is_none();
+    // From the title, or from the report of a playlist's match decided: not a
+    // cup's, which goes on to its next heat, nor for one who walked away.
+    let free = !in_match.0 || (decided(&link) && pp::shared(front.mode) && again.here);
+    for (i, c) in cmds.into_iter().enumerate() {
         match c {
-            PageCmd::Knock(ask) if !in_match.0 => {
+            PageCmd::Knock(ask) if free && !(stale && i < waited) => {
                 front.mode = ask.mode;
                 front.status.clear();
                 front.bad = false;
@@ -2836,10 +3011,75 @@ fn page_cmds(
                 // the party's start asked for has come.
                 front.knocked_at = time.elapsed_secs();
                 front.started_at = None;
+                front.held = false;
                 knocking.0 = Some(door.knock(ask));
+                off_the_report(&in_match, &mut link);
             }
-            PageCmd::Knock(_) => {}
+            // Not gone to: nothing is loading for it either.
+            PageCmd::Knock(_) => {
+                front.status.clear();
+                front.dirty = true;
+            }
         }
+    }
+}
+
+/// Whether others may be online, whose match PLAY could walk into. Alone it
+/// makes a new one, which waits for us itself (`room::LOAD_ALONE_MS`); and
+/// where the game can't be reached, PLAY had better say so.
+fn company(party: &PartyView) -> bool {
+    !party.unreachable && party.modes.is_none_or(|(_, online)| online > 1)
+}
+
+/// Whether nothing more of what any match draws has come for
+/// [`HELD_STUCK_S`]: a file that keeps breaking is no reason to wait longer.
+fn stuck(front: &mut Front, now: f32) -> bool {
+    let here = crate::stages::kit_share().max(f32::MIN_POSITIVE);
+    if here > front.kit.0 {
+        front.kit = (here, now);
+    }
+    now - front.kit.1 > HELD_STUCK_S
+}
+
+/// PLAY that waits for what any match draws ([`Front::held`]): how far that
+/// is, then the knock.
+fn held(
+    mut front: ResMut<Front>,
+    (party, mut asks, player): (Res<PartyView>, ResMut<PartyAsks>, Res<Player>),
+    mut door: NonSendMut<Door>,
+    mut knocking: NonSendMut<Knocking>,
+    time: Res<Time>,
+) {
+    if !front.held {
+        return;
+    }
+    let now = time.elapsed_secs();
+    if crate::stages::kit_in() || !company(&party) || stuck(&mut front, now) {
+        play(
+            Press::Waited,
+            &mut front,
+            &party,
+            &mut asks,
+            &mut door,
+            &mut knocking,
+            &player,
+            now,
+        );
+        front.dirty = true;
+        return;
+    }
+    say_loading(&mut front);
+}
+
+/// A match waits on the title for its files: how far they are, in steps the
+/// title is built again at.
+fn say_loading(front: &mut Front) {
+    let far = (crate::stages::kit_share() * 20.0) as u32 * 5;
+    let line = format!("Loading the match \u{b7} {far}%");
+    if front.status != line {
+        front.status = line;
+        front.bad = false;
+        front.dirty = true;
     }
 }
 
@@ -2871,6 +3111,136 @@ fn join(
     front.dirty = true;
 }
 
+/// Knocking from a report: the match it is of lets us go now, not at the
+/// next one's welcome. An address holds only so many of us, and a server only
+/// so many players. What it drew stays up till then.
+fn off_the_report(in_match: &InMatch, link: &mut LinkRes) {
+    if in_match.0 && !link.0.closed() {
+        link.0.leave();
+    }
+}
+
+/// The link's match is decided: its report is up, or it has gone since.
+fn decided(link: &LinkRes) -> bool {
+    let s = link.0.session();
+    s.ready && s.core.phase() == sim::world::Phase::Over
+}
+
+/// Ours decided: the next one, by itself ([`Again`]).
+#[allow(clippy::too_many_arguments)]
+fn again(
+    mut link: NonSendMut<LinkRes>,
+    st: Res<hud::HudState>,
+    (in_match, screen): (Res<InMatch>, Res<State<Screen>>),
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    (touches, pads, touch): (Res<Touches>, Query<&Gamepad>, Res<crate::touch::Touch>),
+    (time, real): (Res<Time>, Res<Time<Real>>),
+    mut again: ResMut<Again>,
+    mut front: ResMut<Front>,
+    mut door: NonSendMut<Door>,
+    mut knocking: NonSendMut<Knocking>,
+    (mut party, mut asks, player): (ResMut<PartyView>, ResMut<PartyAsks>, Res<Player>),
+    mut leaving: ResMut<Leaving>,
+) {
+    if !in_match.0 {
+        if again.over() || again.here {
+            *again = Again::default();
+        }
+        return;
+    }
+    again.here = again.here
+        || keys.get_just_pressed().next().is_some()
+        || mouse.get_just_pressed().next().is_some()
+        || touches.any_just_pressed()
+        || pads.iter().any(|p| p.get_just_pressed().next().is_some());
+    if !decided(&link) {
+        // A cup's next heat, on the same line as the last.
+        if again.over() {
+            *again = Again {
+                here: again.here,
+                ..default()
+            };
+        }
+        return;
+    }
+    let (now, game) = (real.elapsed_secs(), time.elapsed_secs());
+    let since = *again.over.get_or_insert(now);
+    let playlist = pp::shared(front.mode) && !link.0.session().watch && again.here;
+    // A party's next is its leader's to start (`play`): the rest are told to
+    // go, and go from here (`page_cmds`).
+    let led = party.connected && party.size() > 1 && !party.leads();
+    again.on = playlist && !led;
+    // Fewer are online now, and this mode has shut behind us: the server
+    // plays it as its hub, and so do we, by name.
+    let open = party.mode_open(front.mode);
+    let line = if !playlist {
+        String::new()
+    } else if knocking.0.is_some() || again.asked.is_some() {
+        "Finding the next match".into()
+    } else if led {
+        let who = party.leader().map_or("The leader", |l| l.name.as_str());
+        format!("{who} starts the next match")
+    } else {
+        let left = proto::REPORT_MS as f32 / 1000.0 - (now - since);
+        let go = keys.just_pressed(KeyCode::Enter)
+            || keys.just_pressed(KeyCode::NumpadEnter)
+            || touch.pad.just() & crate::touch::bit(Action::Jump) != 0;
+        // Never from under a menu: it waits for whoever is reading one.
+        if *screen.get() == Screen::Playing && (left <= 0.0 || st.ended || (go && now - since >= REPORT_S)) {
+            again.asked = Some(game);
+            party.notice = None;
+            if !open {
+                front.mode = DEFAULT_MODE;
+            }
+            play(
+                Press::Next,
+                &mut front,
+                &party,
+                &mut asks,
+                &mut door,
+                &mut knocking,
+                &player,
+                game,
+            );
+            if knocking.0.is_some() {
+                off_the_report(&in_match, &mut link);
+            }
+        }
+        next_line(left, &touch, (!open).then(|| mode_name(DEFAULT_MODE)))
+    };
+    if again.line != line {
+        again.line = line;
+    }
+    // Asked, and the party was told no (it has outgrown the mode, say), or
+    // there is no word: not left on a report for good.
+    if again.on && again.asked.is_some() && knocking.0.is_none() {
+        if let Some(why) = party.notice.clone() {
+            (again.failed, leaving.0) = (true, Some(why));
+        }
+    }
+    if again.asked.is_some_and(|t| game - t > AGAIN_GIVE_UP_S) && again.on {
+        leaving.0 = Some("Match over".into());
+    }
+}
+
+/// The countdown to the next match, `left` seconds from now, the mode it is
+/// if that is another (`mode`), and the keys or the pad's buttons that don't
+/// wait for it (a phone has none).
+fn next_line(left: f32, touch: &crate::touch::Touch, mode: Option<&str>) -> String {
+    let n = left.max(0.0).ceil() as u32;
+    let what = mode.map_or_else(|| "Next match".into(), |m| format!("{m} next,"));
+    let pad = &touch.pad;
+    if pad.on {
+        let (go, menu) = (pad.name(Action::Jump), pad.menu());
+        format!("{what} in {n}  -  {go}: now  -  {menu}: menu")
+    } else if touch.on {
+        format!("{what} in {n}")
+    } else {
+        format!("{what} in {n}  -  Enter: now  -  Esc: menu")
+    }
+}
+
 /// What the knock heard: a line, the welcome (the match starts), or no.
 #[allow(clippy::too_many_arguments)]
 fn poll(
@@ -2886,6 +3256,7 @@ fn poll(
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
     mut look: ResMut<crate::Look>,
     mut ear: ResMut<crate::sound::Ear>,
+    (mut again, mut leaving): (ResMut<Again>, ResMut<Leaving>),
 ) {
     let Some(k) = knocking.0.as_mut() else {
         return;
@@ -2904,21 +3275,38 @@ fn poll(
                 // Never a progress line in red: the refusal, or that it closed.
                 front.status = if e.is_empty() {
                     "The server closed the connection".into()
+                } else if e.starts_with("connect:") {
+                    // The browser's own words (`client_net::web::open`) go
+                    // to the console: they name no cause a player can act on.
+                    warn!("oneshot: {e}");
+                    "Can't reach the game. This network may block it: try another one, or a phone's hotspot".into()
                 } else {
                     e
                 };
                 front.bad = true;
                 knocking.0 = None;
+                // Not into the match after ours: the title says why.
+                if in_match.0 && again.over() {
+                    again.failed = true;
+                    leaving.0 = Some(front.status.clone());
+                }
                 return;
             }
             // Already in a match (two knocks crossed): the extra one goes,
             // left properly, never put over the one playing.
-            News::In(mut l, _) if in_match.0 => {
+            News::In(mut l, _) if in_match.0 && !again.over() => {
                 l.leave();
                 knocking.0 = None;
                 return;
             }
             News::In(l, msgs) => {
+                // The match after ours: from its report straight into it,
+                // the screen and the mouse as they are.
+                let on = in_match.0;
+                if on && !link.0.closed() {
+                    link.0.leave();
+                }
+                *again = Again { here: !on, ..default() };
                 link.0 = l;
                 early.0 = msgs;
                 in_match.0 = true;
@@ -2929,6 +3317,9 @@ fn poll(
                 front.bad = false;
                 front.ended_at = None;
                 knocking.0 = None;
+                if on {
+                    return;
+                }
                 // The mouse, taken for the match. Not in a browser, which
                 // wants a click of its own for that (`grab`).
                 if front.open == Screen::Playing && cfg!(not(target_arch = "wasm32")) {
@@ -2955,6 +3346,7 @@ fn ended(
     mut front: ResMut<Front>,
     time: Res<Time>,
     mut next: ResMut<NextState<Screen>>,
+    (mut again, mut knocking): (ResMut<Again>, NonSendMut<Knocking>),
 ) {
     if !in_match.0 {
         leaving.0 = None;
@@ -2963,7 +3355,11 @@ fn ended(
     let now = time.elapsed_secs();
     let over = st.ended || link.0.closed();
     let why = if let Some(why) = leaving.0.take() {
+        knocking.0 = None;
         why
+    } else if over && again.over() && (again.on || knocking.0.is_some()) {
+        // On the report till the next match has us (`again`).
+        return;
     } else if over {
         let at = *front.ended_at.get_or_insert(now);
         if now - at < END_HOLD_S {
@@ -2990,7 +3386,7 @@ fn ended(
     *st = st.fresh();
     fx.marks.clear();
     front.status = why;
-    front.bad = false;
+    front.bad = std::mem::take(&mut again.failed);
     front.ended_at = None;
     front.dirty = true;
     next.set(Screen::Title);

@@ -15,6 +15,7 @@ use bevy::prelude::*;
 
 use crate::binds::Binds;
 use crate::config;
+use crate::hints::{HintSet, HINTS};
 use crate::look::quality::{
     self, for_target, max_cascades, max_shadow_map_px, preset, step_ladder, Aa, Ao, Clouds, Effects, Gfx, Glow,
     Quality, SHADOW_M_LADDER, SHADOW_PX_LADDER,
@@ -40,6 +41,12 @@ pub const SENS_FINE: f32 = 1.0;
 pub const SENS_STEP: f32 = 0.05;
 pub const SENS_COARSE: f32 = 5.0;
 pub const SENS_STEP_COARSE: f32 = 0.25;
+/// A pad's look speed on Halo's scale, 1 to 10 with 3 where it starts
+/// (`sticks.rs` says what a step turns).
+pub const PAD_SPEED_DEFAULT: f32 = 3.0;
+pub const PAD_SPEED_MIN: f32 = 1.0;
+pub const PAD_SPEED_MAX: f32 = 10.0;
+pub const PAD_SPEED_STEP: f32 = 0.5;
 /// The field of view, degrees across a 16:9 screen (`look::rig::FOV_DEG`).
 pub const FOV_MIN: f32 = 70.0;
 pub const FOV_MAX: f32 = 120.0;
@@ -61,6 +68,10 @@ pub struct Settings {
     pub sensitivity: f32,
     /// Mouse up looks down.
     pub invert: bool,
+    /// How fast a pad's stick turns the view, and whether up looks down on
+    /// it: its own, whatever the mouse's are (`sticks.rs`).
+    pub pad_speed: f32,
+    pub pad_invert: bool,
     /// The field of view, degrees across a 16:9 screen, unscoped (a scope
     /// divides it); drawn at its height on any screen (`rig::fov_tall`).
     pub fov: f32,
@@ -92,6 +103,9 @@ pub struct Settings {
     /// (the title's PARTY and SIGNED IN). `Opts::streamer` forces it for
     /// one run (`?streamer=1`, `--streamer`).
     pub streamer: bool,
+    /// The hints whose thing has been done here, never told again
+    /// (`hints.rs`): a line each in the file, so another build's are kept.
+    pub learnt: HintSet,
     /// This run draws a rung the player didn't pick (`--lite`,
     /// `?quality=`): their own, kept for the file until they touch a
     /// graphics row (`run_on`).
@@ -111,6 +125,8 @@ impl Default for Settings {
         Self {
             sensitivity: SENS_DEFAULT,
             invert: false,
+            pad_speed: PAD_SPEED_DEFAULT,
+            pad_invert: false,
             fov: crate::look::rig::FOV_DEG,
             master: 1.0,
             effects: 1.0,
@@ -127,6 +143,7 @@ impl Default for Settings {
             // row, or `--windowed` for one run.
             fullscreen: !cfg!(target_arch = "wasm32"),
             streamer: false,
+            learnt: HintSet::default(),
             held: None,
         }
     }
@@ -212,6 +229,9 @@ impl Player {
 pub enum Knob {
     Sensitivity,
     Invert,
+    /// A pad's look speed and its own invert.
+    PadSpeed,
+    PadInvert,
     Fov,
     Master,
     Effects,
@@ -401,6 +421,7 @@ impl Settings {
         let d = Self::default();
         Self {
             sensitivity: sens_snap(fin(self.sensitivity, d.sensitivity)),
+            pad_speed: step(fin(self.pad_speed, d.pad_speed), PAD_SPEED_STEP).clamp(PAD_SPEED_MIN, PAD_SPEED_MAX),
             fov: step(fin(self.fov, d.fov), FOV_STEP).clamp(FOV_MIN, FOV_MAX),
             master: step(fin(self.master, d.master), VOL_STEP).clamp(0.0, 1.0),
             effects: step(fin(self.effects, d.effects), VOL_STEP).clamp(0.0, 1.0),
@@ -427,6 +448,8 @@ impl Settings {
                 }
             }
             Knob::Invert => self.invert = !self.invert,
+            Knob::PadSpeed => self.pad_speed += d * PAD_SPEED_STEP,
+            Knob::PadInvert => self.pad_invert = !self.pad_invert,
             Knob::Fov => self.fov += d * FOV_STEP,
             Knob::Master => self.master += d * VOL_STEP,
             Knob::Effects => self.effects += d * VOL_STEP,
@@ -473,6 +496,8 @@ impl Settings {
         match knob {
             Knob::Sensitivity => format!("{:.2}", self.sensitivity),
             Knob::Invert => on_off(self.invert),
+            Knob::PadSpeed => format!("{:.1}", self.pad_speed),
+            Knob::PadInvert => on_off(self.pad_invert),
             Knob::Fov => format!("{:.0}°", self.fov),
             Knob::Master => format!("{:.0}%", self.master * 100.0),
             Knob::Effects => format!("{:.0}%", self.effects * 100.0),
@@ -504,6 +529,8 @@ impl Settings {
         let mut out = vec![
             ("sensitivity", format!("{:.2}", self.sensitivity)),
             ("invert", self.invert.to_string()),
+            ("pad_speed", format!("{:.1}", self.pad_speed)),
+            ("pad_invert", self.pad_invert.to_string()),
             ("fov", format!("{:.0}", self.fov)),
             ("master", format!("{:.1}", self.master)),
             ("effects", format!("{:.1}", self.effects)),
@@ -539,6 +566,8 @@ impl Settings {
         if !cfg!(target_arch = "wasm32") {
             out.push(("fullscreen", self.fullscreen.to_string()));
         }
+        let learnt = HINTS.into_iter().filter(|&h| self.learnt.has(h));
+        out.extend(learnt.map(|h| (h.token(), "done".into())));
         out.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
     }
 
@@ -554,6 +583,10 @@ impl Settings {
         let mut f = GfxFile::default();
         let mut other = Vec::new();
         for (k, v) in pairs {
+            if let Some(h) = HINTS.into_iter().find(|h| h.token() == k) {
+                s.learnt = s.learnt.with(h);
+                continue;
+            }
             let num = v.parse::<f32>().ok().filter(|n| n.is_finite());
             let whole = v.parse::<u64>().ok();
             let flag = match v.as_str() {
@@ -570,6 +603,8 @@ impl Settings {
                 "effects" => s.effects = num.unwrap_or(s.effects),
                 "voice" => s.voice = num.unwrap_or(s.voice),
                 "invert" => s.invert = v == "true",
+                "pad_speed" => s.pad_speed = num.unwrap_or(s.pad_speed),
+                "pad_invert" => s.pad_invert = flag.unwrap_or(s.pad_invert),
                 "streamer" => s.streamer = flag.unwrap_or(s.streamer),
                 "quality" => s.quality = Quality::from_name(v).unwrap_or(s.quality),
                 "quality_auto" => s.quality_auto = flag.unwrap_or(s.quality_auto),
@@ -852,6 +887,23 @@ mod tests {
         assert_eq!(at(&r), 260);
     }
 
+    /// A pad's rows are its own: kept, clamped, and no matter to the mouse's.
+    #[test]
+    fn the_pads_rows_are_kept_beside_the_mouses() {
+        let mut s = Settings::default();
+        s.adjust(Knob::PadSpeed, 1);
+        s.adjust(Knob::PadInvert, 0);
+        assert_eq!((s.pad_speed, s.pad_invert), (PAD_SPEED_DEFAULT + PAD_SPEED_STEP, true));
+        assert_eq!((s.sensitivity, s.invert), (SENS_DEFAULT, false));
+        let t = text(&s, &Binds::default(), &Player::default(), 1, &[], &[]);
+        let (back, ..) = read(Some(&t));
+        assert_eq!(back, s);
+        s.adjust(Knob::PadSpeed, -100);
+        assert_eq!(s.pad_speed, PAD_SPEED_MIN);
+        let (s, ..) = read(Some("pad_speed = 99\npad_invert = maybe\n"));
+        assert_eq!((s.pad_speed, s.pad_invert), (PAD_SPEED_MAX, false));
+    }
+
     /// A file from before the base moved turns a hand as fast as it did,
     /// and shows as wide a view, now named across.
     #[test]
@@ -914,6 +966,23 @@ fullscreen = true
         let (s2, b2, p2, ..) = read(Some(&t));
         assert_eq!((s2, b2, &p2), (s, b, &p));
         assert_eq!(p2.name, "Master Chief of ");
+    }
+
+    /// A hint's thing done is a line of its own, so one this build doesn't
+    /// know (a newer one's) is written back; nothing done writes nothing.
+    #[test]
+    fn what_was_learnt_is_kept() {
+        use crate::hints::Hint;
+        let write =
+            |s: &Settings, other: &[(String, String)]| text(s, &Binds::default(), &Player::default(), 1, other, &[]);
+        assert!(!write(&Settings::default(), &[]).contains("hint."));
+        let (mut s, _, _, _, other, _) = read(Some("hint.melee = done\nhint.boost = done\n"));
+        assert!(s.learnt.has(Hint::Melee) && !s.learnt.has(Hint::Grenade));
+        s.learnt = s.learnt.with(Hint::Grenade);
+        let t = write(&s, &other);
+        assert!(t.contains("hint.boost = done"), "{t}");
+        let (back, ..) = read(Some(&t));
+        assert_eq!(back.learnt, HintSet::default().with(Hint::Melee).with(Hint::Grenade));
     }
 
     /// What a hand-edited file says is read inside the steppers' bounds,

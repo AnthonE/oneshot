@@ -23,9 +23,10 @@
 //             terrain, dug well under it where the edge is (an island's
 //             `base` far down and an `outline` raising the island)
 //   modes     ["doubles", "ffa", ...]: the rotations it is played in (casual,
-//             duel, doubles, ffa, gun_game, cup, big_team, ctf); none: by its
-//             size (Big Team on a big map, the rest on an arena). `practice`
-//             keeps it out of all of them (a new map: a private match picks it)
+//             duel, doubles, ffa, gun_game, cup, big_team, ctf, siege,
+//             team_slayer); none: by its size (Big Team on a big map, the
+//             rest on an arena). `practice` keeps it out of all of them (a
+//             new map: a private match picks it)
 //   mirror    "x": everything marked "mirror" is placed again at -x, red
 //             swapped for blue; "xz": also at -z, and at -x -z; "turn":
 //             again at -x -z only, a half turn about the middle (a pinwheel)
@@ -186,7 +187,7 @@ export const WEAPONS = { ar: 'AR', br: 'BR', magnum: 'MAGNUM', sniper: 'SNIPER',
   overshield: 'OVERSHIELD', camo: 'CAMO', frags: 'FRAGS', stickies: 'STICKIES' };
 const TEAMS = { red: 0, blue: 1, any: 255 };
 /** sim::map::ROT_*: the rotations a map may name in `modes`. */
-export const ROTATIONS = { casual: 1, duel: 2, doubles: 4, ffa: 8, gun_game: 16, cup: 32, big_team: 64, ctf: 128, siege: 256 };
+export const ROTATIONS = { casual: 1, duel: 2, doubles: 4, ffa: 8, gun_game: 16, cup: 32, big_team: 64, ctf: 128, siege: 256, team_slayer: 512 };
 /** sim::consts::SIEGE_GENS: a side's generators. */
 const SIEGE_GENS = 3;
 // Caps the sim holds (crates/sim/src/consts.rs MAX_PADS) and sanity.

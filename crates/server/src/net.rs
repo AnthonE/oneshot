@@ -34,9 +34,9 @@ const HANDSHAKE: Duration = Duration::from_secs(60);
 pub const UDP_BUF_BYTES: usize = 8 * 1024 * 1024;
 /// Connections one address may hold (an IPv4 address, an IPv6 /64), and one
 /// prefix (a /24, a /48): a household plays, a flood from one place doesn't.
-/// Each player holds two (the lobby beside the match), so eight at one
-/// address fit.
-pub const PER_SOURCE: u16 = 16;
+/// Each player holds two (the lobby beside the match), and a third while
+/// one match's report gives way to the next, so eight at one address fit.
+pub const PER_SOURCE: u16 = 24;
 /// Connections a player holds: the lobby beside the match. `--capacity` is
 /// in players; the gate's flood thresholds are in connections.
 pub const CONNS_PER_PLAYER: usize = 2;
@@ -731,9 +731,10 @@ async fn session(
     let _playing = ctx.gate.play();
     // Who to count casual play for: the wallet, else the account itself.
     let player = who.as_ref().filter(|w| w.signed()).map(|w| w.id.clone());
-    // Who their party and friends see in a match while this session plays
+    // Who their party (a guest's too: a friend on their link comes to where
+    // they are) and friends see in a match while this session plays
     // (`party::Parties::set_playing`); a watcher plays nothing.
-    let shown = player.clone().filter(|_| mode != MODE_WATCH);
+    let shown = who.as_ref().map(|w| w.id.clone()).filter(|_| mode != MODE_WATCH);
     // Where it connects from, for the watch rule; the box itself (tests,
     // local bots) is nowhere.
     let ip = Some(conn.remote_address().ip().to_canonical()).filter(|ip| !ip.is_loopback());

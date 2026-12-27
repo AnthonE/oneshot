@@ -12,7 +12,9 @@
 //!
 //! When the leader starts, every member present is told [`Msg::Go`] and
 //! opens a match session carrying the code; the sim seats them together
-//! (`lib.rs`). Voice goes to the talker's party and nobody else.
+//! (`lib.rs`). So is one who comes in while a member plays a match anyone
+//! may walk into ([`pp::shared`]): a friend on the link lands beside them.
+//! Voice goes to the talker's party and nobody else.
 //!
 //! No network and no clock here: the net layer calls in with what
 //! happened and sends what each call hands back.
@@ -27,6 +29,9 @@ use crate::auth::Who;
 
 /// Ids a party remembers as kicked; past it the oldest grudges go.
 const MAX_KICKED: usize = 256;
+/// Players whose place in a party ran out it remembers; past it, it starts
+/// afresh.
+const MAX_LAPSED: usize = 256;
 
 /// How long a member who went away keeps their place.
 pub const GRACE: Duration = Duration::from_secs(90);
@@ -51,6 +56,9 @@ struct Seat {
     /// and that session.
     playing: u8,
     playing_by: Option<u64>,
+    /// The match session they were in as its match was decided, and are at
+    /// the report of: the party's next is theirs too ([`pp::START_NEXT`]).
+    stayed: Option<u64>,
     /// Shown to the party: an Elo Pros id, or none for a guest.
     player: PlayerId,
 }
@@ -63,11 +71,31 @@ struct PartyState {
     seats: Vec<Seat>,
     invited: BTreeSet<String>,
     kicked: BTreeSet<String>,
+    /// Whose place ran out ([`Parties::sweep`]). Back (a laptop woken, its
+    /// page asking for its party by itself), they are shown the party, not
+    /// sent into its match with nobody at the keys.
+    lapsed: BTreeSet<String>,
     /// What the leader last started, whether the party plays alone, (alone)
     /// its own settings, and when.
     started: Option<(u8, bool, pp::Custom, Instant)>,
+    /// How many of them were told to go to it, if not all who are here
+    /// ([`pp::START_NEXT`]).
+    told: Option<u8>,
     /// Where the next seat's tag is looked for from.
     next_tag: u8,
+}
+
+impl PartyState {
+    /// The match one who isn't in it may walk into: the mode a member
+    /// other than `id` plays now (the leader's before another's), and
+    /// whether the party plays it alone.
+    fn going_on(&self, id: &str) -> Option<(u8, bool)> {
+        let on = |s: &&Seat| s.id != id && pp::shared(s.playing);
+        let at = self.seats.iter().filter(on);
+        let mode = at.min_by_key(|s| s.id != self.leader)?.playing;
+        let private = self.started.is_some_and(|(m, alone, ..)| m == mode && alone);
+        Some((mode, private))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -122,18 +150,11 @@ pub struct Parties {
     sessions: BTreeMap<u64, Lobbyist>,
 }
 
-/// Whether a party of `n` fits `mode`: ranked Duel and the bot are one
-/// player's; Doubles two at most, signed in; the rest a side's worth.
+/// Whether a party of `n` fits `mode` ([`pp::most`]); a rated one played
+/// together takes everyone signed in.
 pub fn fits(mode: u8, n: usize, signed: usize) -> bool {
-    match mode {
-        proto::MODE_CASUAL | proto::MODE_DUEL => n == 1,
-        proto::MODE_DOUBLES => n <= 2 && signed == n,
-        proto::MODE_CUP => signed == n,
-        proto::MODE_FFA | proto::MODE_GUN_GAME => n <= 8,
-        proto::MODE_CTF => n <= 4,
-        proto::MODE_BIG_TEAM | proto::MODE_SIEGE => n <= MAX_PARTY,
-        _ => false,
-    }
+    let rated = matches!(mode, proto::MODE_DOUBLES | proto::MODE_CUP);
+    n <= pp::most(mode) && (!rated || signed == n)
 }
 
 fn random_code() -> u32 {
@@ -348,12 +369,17 @@ impl Parties {
     pub fn sweep(&mut self, now: Instant) -> Outbox {
         let mut changed = Vec::new();
         for (&code, p) in self.parties.iter_mut() {
-            let before = p.seats.len();
-            p.seats
-                .retain(|s| s.away_since.is_none_or(|t| now.duration_since(t) < GRACE));
-            if p.seats.len() != before {
-                changed.push(code);
+            let gone = |s: &Seat| s.away_since.is_some_and(|t| now.duration_since(t) >= GRACE);
+            let ids: Vec<String> = p.seats.iter().filter(|s| gone(s)).map(|s| s.id.clone()).collect();
+            if ids.is_empty() {
+                continue;
             }
+            p.seats.retain(|s| !gone(s));
+            if p.lapsed.len() >= MAX_LAPSED {
+                p.lapsed.clear();
+            }
+            p.lapsed.extend(ids);
+            changed.push(code);
         }
         let mut out = Outbox::new();
         for code in changed {
@@ -439,13 +465,19 @@ impl Parties {
                 away_since: None,
                 playing: PLAYING_NONE,
                 playing_by: None,
+                stayed: None,
                 player: player_of(&who),
             });
         }
+        let back = p.lapsed.remove(&who.id);
+        let on = p.going_on(&who.id).filter(|_| !back);
         if let Some(l) = self.sessions.get_mut(&session) {
             l.party = code;
         }
         out.extend(self.tell(code));
+        if let Some((mode, private)) = on {
+            out.push((session, Msg::Go { mode, private }));
+        }
         out
     }
 
@@ -468,7 +500,9 @@ impl Parties {
                 seats: Vec::new(),
                 invited: BTreeSet::new(),
                 kicked: BTreeSet::new(),
+                lapsed: BTreeSet::new(),
                 started: None,
+                told: None,
                 next_tag: 0,
             },
         );
@@ -550,7 +584,9 @@ impl Parties {
                 let (code, p) = self.leading(session)?;
                 let mode = (arg & 0xff) as u8;
                 let private = arg & pp::START_PRIVATE != 0;
-                let here: Vec<&Seat> = p.seats.iter().filter(|s| s.session.is_some()).collect();
+                let next = arg & pp::START_NEXT != 0;
+                let goes = |s: &&Seat| s.session.is_some() && (!next || s.id == p.leader || s.stayed.is_some());
+                let here: Vec<&Seat> = p.seats.iter().filter(goes).collect();
                 let signed = here
                     .iter()
                     .filter(|s| proto::party::is_player(s.player.as_str()))
@@ -570,13 +606,16 @@ impl Parties {
                     pp::Custom::default()
                 };
                 let now = Instant::now();
+                let told = here.len() as u8;
                 let p = self.parties.get_mut(&code).unwrap();
+                p.seats.iter_mut().for_each(|s| s.stayed = None);
                 if p.started.is_some_and(|(m, pr, c, at)| {
                     (m, pr, c) == (mode, private, custom) && now.duration_since(at) < START_AGAIN
                 }) {
                     return Ok(Outbox::new());
                 }
                 p.started = Some((mode, private, custom, now));
+                p.told = next.then_some(told);
                 Ok(out)
             }
             pp::ACT_KICK => {
@@ -636,12 +675,14 @@ impl Parties {
     /// `player`'s match session `by` opened, playing `mode`, or ended
     /// ([`PLAYING_NONE`]): what their party sees now and their friends at
     /// their next look. An end clears only what that session set, never a
-    /// newer match's.
+    /// newer match's; found by the session too, as a guest who signed in
+    /// meanwhile has another id now ([`Parties::sign_in`]).
     pub fn set_playing(&mut self, player: &str, mode: u8, by: u64) -> Outbox {
         let playing = mode.min(PLAYING_NONE);
         let mut changed = Vec::new();
         for (&code, p) in self.parties.iter_mut() {
-            for s in p.seats.iter_mut().filter(|s| s.id == player) {
+            let its = |s: &&mut Seat| s.id == player || s.playing_by == Some(by);
+            for s in p.seats.iter_mut().filter(its) {
                 let set = if playing == PLAYING_NONE {
                     if s.playing_by != Some(by) {
                         continue;
@@ -651,6 +692,9 @@ impl Parties {
                     Some(by)
                 };
                 s.playing_by = set;
+                if set.is_some() {
+                    s.stayed = None;
+                }
                 if s.playing != playing {
                     s.playing = playing;
                     changed.push(code);
@@ -659,6 +703,27 @@ impl Parties {
         }
         changed.dedup();
         changed.into_iter().flat_map(|c| self.tell(c)).collect()
+    }
+
+    /// Session `by`'s match is over, though its end screen keeps it open:
+    /// nobody is seated there any more, so nobody is sent.
+    pub fn over(&mut self, by: u64) -> Outbox {
+        for s in self.parties.values_mut().flat_map(|p| &mut p.seats) {
+            if s.playing_by == Some(by) {
+                s.stayed = Some(by);
+            }
+        }
+        self.set_playing("", PLAYING_NONE, by)
+    }
+
+    /// Session `by`'s player left its match's report by themselves: the
+    /// party's next isn't for them.
+    pub fn off(&mut self, by: u64) {
+        for s in self.parties.values_mut().flat_map(|p| &mut p.seats) {
+            if s.stayed == Some(by) {
+                s.stayed = None;
+            }
+        }
     }
 
     /// `session` asks `player` into its party: a friend of theirs (Elo
@@ -756,20 +821,31 @@ impl Parties {
     }
 
     /// For a match hello naming `code` from `id`: their party, if they
-    /// are in it and its leader started `mode`.
+    /// are in it and its leader started `mode`, or a member who pressed
+    /// PLAY alone is playing it (a host whose friends come after): one seat,
+    /// beside them.
     pub fn seating(&self, code: u32, id: &str, mode: u8) -> Option<Seating> {
         let p = self.parties.get(&code)?;
         if !p.seats.iter().any(|s| s.id == id) {
             return None;
         }
-        let (m, private, custom, at) = p.started?;
-        (m == mode).then_some(Seating {
+        if let Some((_, private, custom, at)) = p.started.filter(|s| s.0 == mode) {
+            return Some(Seating {
+                code,
+                // Those away are on their way (a page reloading into the match).
+                size: p.told.unwrap_or(p.seats.len() as u8).max(1),
+                private,
+                custom,
+                fresh: at.elapsed() < START_FRESH,
+            });
+        }
+        let on = p.seats.iter().any(|s| s.id != id && s.playing == mode);
+        (on && pp::shared(mode)).then_some(Seating {
             code,
-            // Those away are on their way (a page reloading into the match).
-            size: p.seats.len().max(1) as u8,
-            private,
-            custom,
-            fresh: at.elapsed() < START_FRESH,
+            size: 1,
+            private: false,
+            custom: pp::Custom::default(),
+            fresh: false,
         })
     }
 
@@ -960,6 +1036,65 @@ mod tests {
     }
 
     #[test]
+    fn one_who_comes_while_a_member_plays_is_told_to_go_there() {
+        let t = Instant::now();
+        let mut ps = Parties::default();
+        let go = |out: &Outbox, s: u64| {
+            out.iter().find_map(|(to, m)| match m {
+                Msg::Go { mode, private } if *to == s => Some((*mode, *private)),
+                _ => None,
+            })
+        };
+        let (host, two, three) = (Who::guest(), Who::guest(), Who::guest());
+        let (out, _) = ps.connect(1, host.clone(), Name::new("host"), 0, vec![], t);
+        let code = party_of(&out, 1).unwrap().code;
+        // Against the bot: nobody else's match.
+        ps.set_playing(&host.id, proto::MODE_CASUAL, 100);
+        let (out, _) = ps.connect(2, two.clone(), Name::new("two"), code, vec![], t);
+        assert_eq!(go(&out, 2), None);
+        assert_eq!(ps.seating(code, &two.id, proto::MODE_CASUAL), None);
+        // PLAY pressed alone, nothing started for the party: the next to
+        // come goes in too, one seat beside them, and no room is made for it.
+        ps.set_playing(&host.id, proto::MODE_BIG_TEAM, 101);
+        let (out, _) = ps.connect(3, three.clone(), Name::new("three"), code, vec![], t);
+        assert_eq!(go(&out, 3), Some((proto::MODE_BIG_TEAM, false)));
+        assert_eq!(go(&out, 2), None, "those already here pick JOIN");
+        let sit = Seating {
+            code,
+            size: 1,
+            private: false,
+            custom: pp::Custom::default(),
+            fresh: false,
+        };
+        assert_eq!(ps.seating(code, &two.id, proto::MODE_BIG_TEAM), Some(sit));
+        assert_eq!(ps.seating(code, &two.id, proto::MODE_FFA), None);
+        assert_eq!(
+            ps.seating(code, &host.id, proto::MODE_BIG_TEAM),
+            None,
+            "alone in it: nobody to sit beside"
+        );
+        // A page back in its place (a reload) isn't thrown into the match.
+        ps.disconnect(3, t);
+        let (out, _) = ps.connect(4, three.clone(), Name::new("three"), code, vec![], t);
+        assert_eq!(go(&out, 4), None);
+        // Nor one whose place ran out meanwhile (a laptop asleep, its page
+        // back by itself): JOIN is theirs to press.
+        ps.disconnect(4, t);
+        let later = t + GRACE + Duration::from_secs(1);
+        ps.sweep(later);
+        let (out, _) = ps.connect(6, three.clone(), Name::new("three"), code, vec![], later);
+        assert_eq!(party_of(&out, 6).unwrap().n, 3);
+        assert_eq!(go(&out, 6), None);
+        assert_eq!(ps.seating(code, &three.id, proto::MODE_BIG_TEAM), Some(sit));
+        // The party's own match, started alone: as private as it was.
+        ps.set_playing(&host.id, PLAYING_NONE, 101);
+        ps.act(1, pp::ACT_START, proto::MODE_FFA as u32 | pp::START_PRIVATE);
+        ps.set_playing(&host.id, proto::MODE_FFA, 102);
+        let (out, _) = ps.connect(5, Who::guest(), Name::new("four"), code, vec![], t);
+        assert_eq!(go(&out, 5), Some((proto::MODE_FFA, true)));
+    }
+
+    #[test]
     fn a_kick_keeps_them_out_and_a_second_tab_takes_over() {
         let t = Instant::now();
         let mut ps = Parties::default();
@@ -1009,6 +1144,58 @@ mod tests {
         assert_eq!(row(&ps), (pp::AT_MATCH, proto::MODE_CTF));
         ps.set_playing(&who(1).id, PLAYING_NONE, 101);
         assert_eq!(row(&ps), (pp::AT_HERE, PLAYING_NONE));
+    }
+
+    #[test]
+    fn a_match_that_is_over_calls_nobody_in() {
+        let t = Instant::now();
+        let mut ps = Parties::default();
+        let host = Who::guest();
+        let (out, _) = ps.connect(1, host.clone(), Name::new("host"), 0, vec![], t);
+        let code = party_of(&out, 1).unwrap().code;
+        ps.set_playing(&host.id, proto::MODE_BIG_TEAM, 100);
+        // Signed in meanwhile: another id, the same match.
+        ps.sign_in(1, who(1), t);
+        let out = ps.over(100);
+        assert_eq!(party_of(&out, 1).unwrap().members[0].playing, PLAYING_NONE);
+        let (out, _) = ps.connect(2, Who::guest(), Name::new("late"), code, vec![], t);
+        assert!(!out.iter().any(|(_, m)| matches!(m, Msg::Go { .. })), "{out:?}");
+    }
+
+    /// The match after a match, started from its report by itself: whoever
+    /// stayed for that goes, not one who left it, or left the match before,
+    /// nor one who was asked last time and never came. Pressed on the title,
+    /// it is everyone's.
+    #[test]
+    fn the_next_match_takes_whoever_stayed() {
+        let t = Instant::now();
+        let mut ps = Parties::default();
+        let (out, _) = ps.connect(1, who(1), Name::new("host"), 0, vec![], t);
+        let code = party_of(&out, 1).unwrap().code;
+        for n in 2..=4 {
+            ps.connect(n, who(n as u8), Name::new("friend"), code, vec![], t);
+        }
+        let start = |ps: &mut Parties, arg: u32| -> Vec<u64> {
+            let out = ps.act(1, pp::ACT_START, arg);
+            let gone = out.iter().filter(|(_, m)| matches!(m, Msg::Go { .. }));
+            gone.map(|(to, _)| *to).collect()
+        };
+        for n in 1..=4 {
+            ps.set_playing(&who(n as u8).id, proto::MODE_FFA, 100 + n);
+        }
+        ps.set_playing(&who(2).id, PLAYING_NONE, 102);
+        for by in [101, 103, 104] {
+            ps.over(by);
+        }
+        ps.off(103);
+        assert_eq!(start(&mut ps, proto::MODE_FFA as u32 | pp::START_NEXT), [1, 4]);
+        // And room is looked for beside others for the two of them.
+        assert_eq!(ps.seating(code, &who(1).id, proto::MODE_FFA).unwrap().size, 2);
+        ps.set_playing(&who(1).id, proto::MODE_FFA, 201);
+        ps.over(201);
+        assert_eq!(start(&mut ps, proto::MODE_GUN_GAME as u32 | pp::START_NEXT), [1]);
+        assert_eq!(start(&mut ps, proto::MODE_BIG_TEAM as u32), [1, 2, 3, 4]);
+        assert_eq!(ps.seating(code, &who(1).id, proto::MODE_BIG_TEAM).unwrap().size, 4);
     }
 
     #[test]

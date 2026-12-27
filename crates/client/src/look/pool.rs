@@ -113,7 +113,7 @@ impl MaterialExtension for PoolReflect {
     }
 }
 
-/// Gives what's waiting its material, once the photographs are in.
+/// Gives what's waiting its material, each once its photograph is in.
 pub fn dress(
     mut commands: Commands,
     tex: Res<super::textures::Textures>,
@@ -141,9 +141,6 @@ pub fn dress(
             },
         });
         commands.entity(e).remove::<WaterWanted>().insert(MeshMaterial3d(m));
-    }
-    if !tex.ready() {
-        return;
     }
     for (e, wanted) in &wet {
         let Some((albedo, normal)) = crate::level::set_of(wanted.0).and_then(|name| tex.set(name)) else {

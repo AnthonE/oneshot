@@ -84,6 +84,7 @@ pub fn mode(name: &str) -> Option<u8> {
         "big" | "big-team" => proto::MODE_BIG_TEAM,
         "ctf" => proto::MODE_CTF,
         "siege" => proto::MODE_SIEGE,
+        "team-slayer" => proto::MODE_TEAM_SLAYER,
         _ => return None,
     })
 }

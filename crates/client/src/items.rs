@@ -9,7 +9,7 @@
 use bevy::prelude::*;
 use client_net::core::NetCore;
 use sim::arms::{arm, NONE};
-use sim::consts::{DROP_REACH, ENTER_R, MAX_DROPS, PAD_REACH};
+use sim::consts::{DROP_REACH, ENTER_R, FLAG_REACH, FLAG_RISE, MAX_DROPS, PAD_REACH};
 use sim::fighter::Fighter;
 use sim::geom::V3;
 use sim::vehicle::DRIVER;
@@ -108,7 +108,7 @@ pub fn draw(
     plasma: Option<Res<crate::look::fx::plasma::Kit>>,
     powerup: Option<Res<crate::look::powerup::Kit>>,
     gen: Option<Res<crate::front::LinkGen>>,
-    level: Res<crate::Built>,
+    (level, in_match): (Res<crate::Built>, Option<Res<crate::front::InMatch>>),
 ) {
     let s = link.0.session();
     if !s.ready || !level.is(gen.as_deref(), s.welcomes) {
@@ -121,6 +121,7 @@ pub fn draw(
     if key != items.built {
         // The level's parts go with the level (`level::build`).
         items.built = key;
+        let titled = in_match.is_some_and(|m| !m.0);
         items.drops = [None; MAX_DROPS];
         items.spare.clear();
         for (i, p) in core.map.pads.iter().enumerate() {
@@ -143,7 +144,10 @@ pub fn draw(
                     Visibility::Hidden,
                 ))
                 .id();
-            if p.arm == sim::arms::FRAGS {
+            if titled && !orb && p.arm != sim::arms::STICKIES {
+                // The guns come in behind the title (`stages.rs`): none is
+                // laid on its backdrop, a few pixels each, to pop in.
+            } else if p.arm == sim::arms::FRAGS {
                 for side in [-1.0, 1.0] {
                     let at = Transform::from_xyz(side * PAD_FRAG_APART_M * 0.5, 0.0, 0.0);
                     frag(&mut commands, &models, at, root);
@@ -309,10 +313,7 @@ pub fn offer(core: &NetCore, vehicles: &[client_net::core::DrawnVehicle]) -> Opt
     if core.rules.gun_game {
         return None;
     }
-    let near = |p: V3, r: f32| {
-        let d = p - at;
-        (d.x.abs() < r && d.z.abs() < r && d.y.abs() < 1.5).then(|| d.flat().len())
-    };
+    let near = |p: V3, r: f32| near(p, at, r);
     let pads = core
         .map
         .pads
@@ -328,6 +329,41 @@ pub fn offer(core: &NetCore, vehicles: &[client_net::core::DrawnVehicle]) -> Opt
         .filter_map(|d| near(d.pos, DROP_REACH).map(|r| (r, d.arm, false)));
     let (_, id, pad) = pads.chain(drops).min_by(|a, b| a.0.total_cmp(&b.0))?;
     take(f, id, pad)
+}
+
+/// How far a gun at `p` is from us at `at`, where it is within reach `r`.
+fn near(p: V3, at: V3, r: f32) -> Option<f32> {
+    let d = p - at;
+    (d.x.abs() < r && d.z.abs() < r && d.y.abs() < 1.5).then(|| d.flat().len())
+}
+
+/// The enemy's flag at our feet, on the floor or at its base, for USE to
+/// take.
+pub fn flag_here(core: &NetCore) -> bool {
+    let (f, at) = core.own();
+    !f.flag
+        && f.alive
+        && f.riding().is_none()
+        && core
+            .latest()
+            .flags()
+            .get((core.team as usize & 1) ^ 1)
+            .is_some_and(|fl| {
+                let d = fl.pos - at;
+                fl.state != sim::world::FLAG_HELD && d.flat().len() < FLAG_REACH && d.y.abs() < FLAG_RISE
+            })
+}
+
+/// Whether USE would do anything for us here: out of a ride, the enemy's
+/// flag, an [`offer`], or a gun on the floor of a kind we carry, which no
+/// prompt offers and which may be the fuller of the two (`World::pickup`).
+pub fn usable(core: &NetCore, vehicles: &[client_net::core::DrawnVehicle]) -> bool {
+    let f = core.own().0;
+    let dropped = || {
+        let mut drops = core.latest().drops().iter().filter(|d| d.arm != NONE);
+        !core.rules.gun_game && drops.any(|d| near(d.pos, f.body.pos, DROP_REACH).is_some())
+    };
+    f.alive && (f.riding().is_some() || flag_here(core) || offer(core, vehicles).is_some() || dropped())
 }
 
 /// How taking `id` would land, in pickup's words. A gun of a kind carried,

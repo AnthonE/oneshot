@@ -194,17 +194,17 @@ fn sampler() -> ImageSamplerDescriptor {
     }
 }
 
-/// Both sheets of `name` (`fx/<name>_a.png`, `fx/<name>_b.png`), linear:
-/// they hold light and coverage, not colour.
-pub fn load(assets: &AssetServer, name: &str) -> (Handle<Image>, Handle<Image>) {
-    let linear = |s: &mut ImageLoaderSettings| {
-        s.is_srgb = false;
-        s.sampler = ImageSampler::Descriptor(sampler());
-    };
-    (
-        assets.load_with_settings(format!("fx/{name}_a.png"), linear),
-        assets.load_with_settings(format!("fx/{name}_b.png"), linear),
-    )
+/// The two sheets of each of the effects' flipbooks.
+pub const FILES: [[&str; 2]; 2] = [["fx/cloud_a.png", "fx/cloud_b.png"], ["fx/boom_a.png", "fx/boom_b.png"]];
+
+/// A flipbook's two sheets, linear: they hold light and coverage, not colour.
+pub fn load(assets: &AssetServer, files: [&'static str; 2]) -> [Handle<Image>; 2] {
+    files.map(|f| {
+        assets.load_with_settings(f, |s: &mut ImageLoaderSettings| {
+            s.is_srgb = false;
+            s.sampler = ImageSampler::Descriptor(sampler());
+        })
+    })
 }
 
 /// A sheet's material, at `shadowed`.

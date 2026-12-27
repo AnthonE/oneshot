@@ -40,8 +40,8 @@ const FEED_ROWS: usize = FEED_LINES + 2;
 const FEED_PARTS: usize = 3;
 /// The USE prompt: how far down the screen, a share, and its key's cap.
 const PROMPT_TOP_PCT: f32 = 58.0;
-const KEY_BG: Color = Color::srgba(0.02, 0.05, 0.1, 0.45);
-const KEY_EDGE: Color = Color::srgba(0.74, 0.88, 1.0, 0.55);
+pub const KEY_BG: Color = Color::srgba(0.02, 0.05, 0.1, 0.45);
+pub const KEY_EDGE: Color = Color::srgba(0.74, 0.88, 1.0, 0.55);
 const HIT_S: f32 = 0.22;
 /// A kill holds the marker red this long, popped in this much bigger and
 /// settling to this over the first share of it: a kill is not a hit.
@@ -120,6 +120,9 @@ const SHIELD_W: f32 = 460.0;
 const SHIELD_H: f32 = 24.0;
 const SHIELD_TOP_PX: f32 = 16.0;
 const SCORE_W: f32 = 150.0;
+/// The word that says whose a score is: its type, and the room it has.
+const WHOSE_PX: f32 = 12.0;
+const WHOSE_W: f32 = 50.0;
 /// A gun's picture in its box, px wide, and its height for its width.
 const ICON_W: f32 = 112.0;
 const ICON_ASPECT: f32 = crate::look::icons::ICON_H as f32 / crate::look::icons::ICON_W as f32;
@@ -203,6 +206,9 @@ pub fn broke(part: u8, shield_as_drawn: Option<u8>) -> bool {
     (part == 1 || part == 2) && shield_as_drawn.is_some_and(|s| s > 0)
 }
 
+/// No seat's slot.
+const NOBODY: u8 = u8::MAX;
+
 /// Names by slot (from `Msg::Seat`), the feed, and the markers' clocks.
 #[derive(Resource, Default)]
 pub struct HudState {
@@ -269,6 +275,9 @@ pub struct HudState {
     pub cup: String,
     /// The server said goodbye: the match (or the cup) is over.
     pub ended: bool,
+    /// Our seat is still its bot's (`Session::awaited`), in the stream's
+    /// order: the kills, deaths and medals told of it aren't ours.
+    awaited: bool,
     /// The net graph is up.
     pub net: bool,
 }
@@ -322,6 +331,11 @@ impl HudState {
 
     pub fn look(&self, slot: u8) -> proto::Look {
         self.looks.get(&slot).copied().unwrap_or_default()
+    }
+
+    /// Seconds since a round of somebody else's last landed on us.
+    pub fn hurt_ago(&self, now: f32) -> f32 {
+        now - self.hurt_at
     }
 
     /// Every seat's name, by slot (bots' too).
@@ -421,13 +435,16 @@ pub struct RideText;
 #[derive(Component)]
 pub struct ScoreCorner;
 /// Bottom right: the clock, the map (and gun game's rung), and the two
-/// score rows: their number, swatch, bar and fill, and our marker.
+/// score rows: whose each is, its number, swatch, bar and fill, and our
+/// marker.
 #[derive(Component)]
 pub struct ClockText;
 #[derive(Component)]
 pub struct ModeText;
 #[derive(Component)]
 pub struct ScoreRow(pub u8);
+#[derive(Component)]
+pub struct ScoreWhose(pub u8);
 #[derive(Component)]
 pub struct ScoreNum(pub u8);
 #[derive(Component)]
@@ -443,6 +460,10 @@ pub struct FeedText;
 pub struct FeedPart(pub usize);
 #[derive(Component)]
 pub struct CenterText;
+/// The middle's lines on the end report (`medals::carnage`), which lies over
+/// the middle: who won, and the next match.
+#[derive(Component)]
+pub struct ReportText;
 #[derive(Component)]
 pub struct NetText;
 /// What USE would take here (`items::offer`): the row, the key on its
@@ -613,8 +634,8 @@ fn gun_panel(c: &mut ChildSpawnerCommands, hand: u8, right: bool) {
     });
 }
 
-/// A score row: the number, a swatch of the side, a bar to the limit, and
-/// our marker.
+/// A score row: whose it is, the number, a swatch of the side, a bar to the
+/// limit, and our marker.
 fn score_row(c: &mut ChildSpawnerCommands, i: u8) {
     c.spawn((
         ScoreRow(i),
@@ -626,6 +647,14 @@ fn score_row(c: &mut ChildSpawnerCommands, i: u8) {
         },
     ))
     .with_children(|c| {
+        c.spawn((
+            Node {
+                min_width: Val::Px(WHOSE_W),
+                justify_content: JustifyContent::FlexEnd,
+                ..default()
+            },
+            children![(ScoreWhose(i), tinted(crate::ui::bold(WHOSE_PX), INK))],
+        ));
         c.spawn((
             Node {
                 min_width: Val::Px(34.0),
@@ -1163,11 +1192,29 @@ fn feed_line(st: &HudState, me: u8, slot: u8, medal: u8, victim: u8) -> Option<S
 }
 
 /// A side's name, as the flags are called.
-fn side_name(t: u8) -> &'static str {
+pub(crate) fn side_name(t: u8) -> &'static str {
     if t & 1 == 0 {
         "RED"
     } else {
         "BLUE"
+    }
+}
+
+/// And its colour, as its score is drawn.
+pub(crate) fn side_color(t: u8) -> Color {
+    if t & 1 == 0 {
+        RED_SIDE
+    } else {
+        BLUE_SIDE
+    }
+}
+
+/// Whose a side's score, flag or generators are.
+fn whose(ours: bool) -> &'static str {
+    if ours {
+        "OURS"
+    } else {
+        "THEIRS"
     }
 }
 
@@ -1184,13 +1231,16 @@ fn flag_line(st: &HudState, part: u8, who: u8, flag: u8) -> String {
 }
 
 /// Capture the Flag: where each flag is, one line, over the feed, onto
-/// `out`.
-fn flags_line(out: &mut String, st: &HudState, s: &proto::Snapshot) {
-    for (t, f) in s.flags().iter().enumerate() {
-        if t > 0 {
+/// `out`, the reader's side's (`team`) first.
+fn flags_line(out: &mut String, st: &HudState, s: &proto::Snapshot, team: u8) {
+    for t in [team & 1, 1 - (team & 1)] {
+        let Some(f) = s.flags().get(t as usize) else {
+            continue;
+        };
+        if !out.is_empty() {
             out.push_str("    ");
         }
-        let _ = write!(out, "{} FLAG ", side_name(t as u8));
+        let _ = write!(out, "{} {} FLAG ", whose(t == team & 1), side_name(t));
         let _ = match f.state {
             sim::world::FLAG_HELD => write!(out, "TAKEN by {}", st.shown(f.carrier)),
             sim::world::FLAG_DOWN => write!(out, "DROPPED, home in {}s", f.down_s),
@@ -1224,7 +1274,7 @@ fn node_line(st: &HudState, part: u8, who: u8, n: u8) -> String {
 /// (`ours`: the reader's side).
 fn nodes_line(out: &mut String, s: &proto::Snapshot, t: usize, ours: bool) {
     let per = sim::consts::SIEGE_GENS + 1;
-    let _ = write!(out, "{} {}  ", if ours { "OURS" } else { "THEIRS" }, side_name(t as u8));
+    let _ = write!(out, "{} {}  ", whose(ours), side_name(t as u8));
     for k in 0..per {
         let n = t * per + k;
         let x = s.nodes()[n];
@@ -1336,8 +1386,11 @@ pub fn on_events(
                 headwear,
                 footwear,
                 team,
-                ..
+                bot,
             } => {
+                if *slot == me {
+                    st.awaited = *bot && !s.watch;
+                }
                 // Someone else in a seat already told: their K/D starts at
                 // nothing, not the last one's (the server's medals and
                 // carnage start again too).
@@ -1362,6 +1415,7 @@ pub fn on_events(
                 cause,
                 head,
             } => {
+                let me = if st.awaited { NOBODY } else { me };
                 let how = crate::tally::how(*cause);
                 let at_head = if *head { " \u{b7} HEAD" } else { "" };
                 // Name, how, name: the parts `feed` draws (a tab ends one).
@@ -1404,7 +1458,10 @@ pub fn on_events(
                     st.spree_ended.insert(*victim, r);
                 }
             }
-            &Msg::Medal { slot, medal, victim } => on_medal(st, me, slot, medal, victim, now),
+            &Msg::Medal { slot, medal, victim } => {
+                let me = if st.awaited { NOBODY } else { me };
+                on_medal(st, me, slot, medal, victim, now);
+            }
             &Msg::Carnage { slot, .. } => {
                 st.carnage.insert(slot, *m);
             }
@@ -1464,11 +1521,12 @@ pub fn draw(
     time: Res<Time>,
     st: Res<HudState>,
     mut arc: Query<(&mut Node, &mut UiTransform, &mut BackgroundColor), With<HurtArc>>,
-    mut texts: Query<(&mut Text, Option<&CenterText>, Option<&NetText>)>,
+    mut texts: Query<(&mut Text, Option<&CenterText>, Option<&NetText>, Option<&ReportText>)>,
     mut reticle: Query<&mut Visibility, With<Reticle>>,
     mut hitmark: Query<(&mut Visibility, &mut UiTransform), (With<HitMark>, Without<Reticle>, Without<HurtArc>)>,
     mut strokes: Query<&mut BackgroundColor, (With<HitStroke>, Without<HurtArc>)>,
     mut lines: Local<DrawLines>,
+    again: Option<Res<crate::front::Again>>,
 ) {
     let s = link.0.session();
     let now = time.elapsed_secs();
@@ -1486,7 +1544,7 @@ pub fn draw(
             None if st.status.is_empty() => center.push_str("connecting..."),
             None => center.push_str(&st.status),
         }
-        for (mut t, ce, _) in texts.iter_mut() {
+        for (mut t, ce, ..) in texts.iter_mut() {
             if ce.is_some() && t.0 != *center {
                 t.0.clone_from(center);
             }
@@ -1515,7 +1573,7 @@ pub fn draw(
                 } else {
                     write!(center, "Your side lost")
                 }
-            } else if w == core.slot {
+            } else if w == core.slot && !s.awaited {
                 write!(center, "You win")
             } else {
                 write!(center, "{} wins", st.shown(w))
@@ -1529,9 +1587,11 @@ pub fn draw(
                 center.push('\n');
                 center.push_str(&st.cup);
             }
-            if let Some(g) = gone {
+            // The next match, or that this one is over for us.
+            let next = again.as_ref().map(|a| a.line.as_str()).filter(|l| !l.is_empty());
+            if let Some(l) = next.or(gone) {
                 center.push('\n');
-                center.push_str(g);
+                center.push_str(l);
             }
         }
         _ if gone.is_some() => center.push_str(gone.unwrap_or_default()),
@@ -1547,16 +1607,19 @@ pub fn draw(
             n.snapshots, n.confirmations, n.corrections, n.depth, n.rate, n.delay_ticks, s.dropped
         );
     }
-    for (mut t, ce, ne) in texts.iter_mut() {
-        let v = if ce.is_some() {
-            &*center
+    let report = core.phase() == Phase::Over && !st.carnage.is_empty();
+    for (mut t, ce, ne, re) in texts.iter_mut() {
+        let v = if ce.is_some() && report {
+            ""
+        } else if ce.is_some() || re.is_some() {
+            center.as_str()
         } else if ne.is_some() {
-            &*net
+            net.as_str()
         } else {
             continue;
         };
         if t.0 != *v {
-            t.0.clone_from(v);
+            v.clone_into(&mut t.0);
         }
     }
     let arm = sim::arms::arm(f.gun().arm);
@@ -1642,6 +1705,7 @@ pub fn feed(
     link: NonSend<crate::LinkRes>,
     time: Res<Time>,
     st: Res<HudState>,
+    touch: Res<crate::touch::Touch>,
     mut parts: Query<(&mut TextSpan, &mut TextColor, &FeedPart)>,
     (mut rows, mut v): (Local<Vec<(String, f32)>>, Local<String>),
 ) {
@@ -1663,15 +1727,17 @@ pub fn feed(
         }
     };
     if s.watch && core.slot < sim::consts::MAX_FIGHTERS as u8 {
+        // A pad's A, as `pump` reads it (`sticks::Held::next`).
+        let next = touch.pad.key(crate::binds::Action::Jump).unwrap_or("CLICK");
         put(
             &mut |o| {
-                let _ = write!(o, "WATCHING {}\tCLICK for the next player", st.shown(core.slot));
+                let _ = write!(o, "WATCHING {}\t{next} for the next player", st.shown(core.slot));
             },
             1.0,
         );
     }
     if snap.n_flags > 0 {
-        put(&mut |o| flags_line(o, &st, snap), 1.0);
+        put(&mut |o| flags_line(o, &st, snap, core.team), 1.0);
     }
     if snap.n_nodes as usize == sim::consts::SIEGE_NODES {
         let ours = core.team as usize & 1;
@@ -1926,21 +1992,7 @@ pub fn gear(
     }
     let out = crate::touch::key(&binds, &touch, crate::binds::Action::Use);
     let swap = crate::touch::key(&binds, &touch, crate::binds::Action::Swap);
-    // The enemy's flag at our feet, on the floor or at its base.
-    let at = s.core.own().1;
-    let flag_here = !f.flag
-        && f.alive
-        && f.riding().is_none()
-        && s.core
-            .latest()
-            .flags()
-            .get((s.core.team as usize & 1) ^ 1)
-            .is_some_and(|fl| {
-                let d = fl.pos - at;
-                fl.state != sim::world::FLAG_HELD
-                    && d.flat().len() < sim::consts::FLAG_REACH
-                    && d.y.abs() < sim::consts::FLAG_RISE
-            });
+    let flag_here = crate::items::flag_here(&s.core);
     let text = GearText {
         gren: [f.grenades, f.stickies],
         hands: hands.map(|h| h.map(|g| (g.count, g.name, g.note))),
@@ -2105,18 +2157,25 @@ pub struct CornerText {
     clock: Option<u32>,
     map: u8,
     rung: Option<(i32, i32)>,
-    rows: [Option<i32>; 2],
+    /// Each row's score, and whose it is.
+    rows: [Option<(i32, &'static str)>; 2],
 }
 
 /// Bottom right: the clock while the match runs, the map (and in gun game
 /// the rung and the gun next), and two score rows. On sides: ours and
-/// theirs, the leader on top. Alone: the leader on top, and us under it
-/// (or whoever's second, when the leader is us).
+/// theirs, said so, the leader on top. Alone: the leader on top, and us
+/// under it (or whoever's second, when the leader is us).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn corner(
     link: NonSend<crate::LinkRes>,
     st: Res<HudState>,
-    mut texts: Query<(&mut Text, Option<&ClockText>, Option<&ModeText>, Option<&ScoreNum>)>,
+    mut texts: Query<(
+        &mut Text,
+        Option<&ClockText>,
+        Option<&ModeText>,
+        Option<&ScoreNum>,
+        Option<&ScoreWhose>,
+    )>,
     mut rows: Query<(&ScoreRow, &mut Node), Without<ScoreFill>>,
     mut swatches: Query<(&ScoreSwatch, &mut ImageNode), Without<ScoreFill>>,
     mut fills: Query<(&ScoreFill, &mut Node, &mut ImageNode), (Without<ScoreRow>, Without<ScoreSwatch>)>,
@@ -2146,9 +2205,8 @@ pub fn corner(
     };
     if core.rules.teams {
         let us = core.team & 1;
-        let side = |t: u8| if t == 0 { RED_SIDE } else { BLUE_SIDE };
-        show((score(us), side(us), true));
-        show((score(1 - us), side(1 - us), false));
+        show((score(us), side_color(us), true));
+        show((score(1 - us), side_color(1 - us), false));
     } else {
         // The leader, and us under it, or whoever's second when the leader
         // is us (or we have no score yet): ranked as the board ranks.
@@ -2167,6 +2225,11 @@ pub fn corner(
             }
         }
     }
+    let word = |ours: bool| match (core.rules.teams, ours) {
+        (true, _) => whose(ours),
+        (false, true) => "YOU",
+        (false, false) => "",
+    };
     // The leader on top.
     let shown = &mut rows_at[..n_shown];
     shown.sort_by_key(|&(v, _, me)| (-v, !me));
@@ -2175,7 +2238,7 @@ pub fn corner(
         clock: (playing && timed).then(|| clock.max(0.0) as u32),
         map: s.map_id,
         rung: core.rules.gun_game.then(|| (score(core.slot), limit)),
-        rows: [0, 1].map(|k| shown.get(k).map(|r| r.0)),
+        rows: [0, 1].map(|k| shown.get(k).map(|r| (r.0, word(r.2)))),
     };
     if *said != Some(text) {
         *said = Some(text);
@@ -2190,7 +2253,7 @@ pub fn corner(
             };
             mode = format!("Rung {} of {limit}  -  {next}\n{mode}", mine.min(limit - 1) + 1);
         }
-        for (mut t, ck, md, num) in texts.iter_mut() {
+        for (mut t, ck, md, num, who) in texts.iter_mut() {
             let v = if ck.is_some() {
                 if playing && snap.clock == 0 && snap.n_flags > 0 {
                     "SUDDEN DEATH".to_string()
@@ -2203,6 +2266,8 @@ pub fn corner(
                 mode.clone()
             } else if let Some(n) = num {
                 shown.get(n.0 as usize).map_or_else(String::new, |r| r.0.to_string())
+            } else if let Some(w) = who {
+                text.rows[w.0 as usize & 1].map_or("", |r| r.1).to_string()
             } else {
                 continue;
             };
@@ -2534,6 +2599,24 @@ mod tests {
         assert_eq!(st.feed.len(), lines, "our own rungs aren't fed");
         on_medal(&mut st, 0, 0, md::ASSIST, 1, 1.0);
         assert_eq!((st.assists, st.earned[&md::ASSIST]), (1, 1));
+    }
+
+    /// The flags' line says whose each is, ours first, on either side.
+    #[test]
+    fn the_flags_are_ours_and_theirs() {
+        let mut s = proto::Snapshot {
+            n_flags: 2,
+            ..Default::default()
+        };
+        s.flags[1].state = sim::world::FLAG_DOWN;
+        s.flags[1].down_s = 5;
+        let line = |team| {
+            let mut out = String::new();
+            flags_line(&mut out, &HudState::default(), &s, team);
+            out
+        };
+        assert_eq!(line(0), "OURS RED FLAG HOME    THEIRS BLUE FLAG DROPPED, home in 5s");
+        assert_eq!(line(1), "OURS BLUE FLAG DROPPED, home in 5s    THEIRS RED FLAG HOME");
     }
 
     #[test]

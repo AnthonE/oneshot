@@ -4,7 +4,7 @@
 //! (docs/DESIGN.md §2, §4, §11, §14; docs/SCALING.md).
 //!
 //! A casual player gets a room of their own against a bot. A ranked player
-//! (an Elo Pros pass with a wallet) waits in the queue until a match forms,
+//! (an Elo Pros pass) waits in the queue until a match forms,
 //! then plays in a room of people only; when it ends its result goes to the
 //! Elo Pros ladder and its replay to disk. Whoever signed in, ranked or not,
 //! has what they did sent to the game's stats, achievements and boards on
@@ -33,6 +33,7 @@ pub mod party;
 pub mod playlist;
 pub mod queue;
 pub mod stats;
+pub mod visits;
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -43,7 +44,7 @@ use std::time::{Duration, Instant};
 
 use proto::{
     frame_msg, InputMsg, Msg, Name, MODE_BIG_TEAM, MODE_CASUAL, MODE_CTF, MODE_CUP, MODE_DOUBLES, MODE_DUEL, MODE_FFA,
-    MODE_GUN_GAME, MODE_SIEGE,
+    MODE_GUN_GAME, MODE_SIEGE, MODE_TEAM_SLAYER,
 };
 use rayon::prelude::*;
 use room::Room;
@@ -191,7 +192,7 @@ async fn append_line(path: &std::path::Path, line: &serde_json::Value) {
 pub const PROFILES: &str = "profiles";
 
 /// A finished match stays up this long, for the end screen (`Config::linger`).
-pub const LINGER: Duration = Duration::from_secs(10);
+pub const LINGER: Duration = Duration::from_millis(proto::REPORT_MS as u64);
 
 /// How long a drain waits for the reports to go out once its rooms are
 /// done: past a report's whole retry budget. What is still unanswered then
@@ -217,6 +218,7 @@ pub struct Config {
     pub big_team: Rules,
     pub ctf: Rules,
     pub siege: Rules,
+    pub team_slayer: Rules,
     /// Ranked rooms' rules.
     pub duel: Rules,
     pub doubles: Rules,
@@ -259,6 +261,8 @@ pub struct Config {
     /// Where players' bug and crash reports are kept (`bugs.rs`). None:
     /// `/bugs` isn't taken.
     pub bugs: Option<PathBuf>,
+    /// Where how far visitors get is counted (`visits.rs`). None: nowhere.
+    pub visits: Option<PathBuf>,
     /// Where players reach the game (`host:port`), told to the page in
     /// `server.json`. None: the host the page was asked on, at the bound
     /// port.
@@ -324,9 +328,10 @@ impl Default for Config {
             rules: Rules::duel(),
             ffa: Rules::ffa(),
             gun_game: Rules::gun_game(),
-            big_team: Rules::big_ctf(),
+            big_team: Rules::big_team(),
             ctf: Rules::ctf(),
             siege: Rules::siege(),
+            team_slayer: Rules::team_slayer(),
             duel: Rules::duel(),
             doubles: Rules::doubles(),
             cup: Rules {
@@ -351,6 +356,7 @@ impl Default for Config {
             elo_key: None,
             replays: None,
             bugs: None,
+            visits: None,
             public_addr: None,
             allow_origins: Vec::new(),
             capacity: 256,
@@ -420,6 +426,8 @@ pub struct Ctx {
     pub health: health::Health,
     /// Players' reports, if they're taken (`--bugs`).
     pub bugs: Option<bugs::Intake>,
+    /// How far visitors get, if it is counted (`--visits`).
+    pub visits: Option<visits::Visits>,
     pub started: Instant,
     /// The threads rooms step on.
     pub sim_threads: usize,
@@ -573,6 +581,7 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
         }
         None => None,
     };
+    let slot = cfg.http.map_or(String::new(), |a| a.port().to_string());
     let ctx = Arc::new(Ctx {
         slug: cfg.slug.clone(),
         domains: cfg.domains.clone(),
@@ -596,11 +605,12 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
         live_file: cfg.live_file.clone(),
         counts: Arc::new(outlet::Counts::default()),
         health: health::Health::default(),
-        // Each slot its own file, by the HTTP port it answers on.
-        bugs: cfg.bugs.clone().map(|d| {
-            let tag = cfg.http.map_or(String::new(), |a| a.port().to_string());
-            bugs::Intake::new(d, &tag)
-        }),
+        // Each slot its own files, by the HTTP port it answers on.
+        bugs: cfg.bugs.clone().map(|d| bugs::Intake::new(d, &slot)),
+        visits: cfg
+            .visits
+            .clone()
+            .map(|d| visits::Visits::new(d, &slot, auth::now_unix())),
         started: Instant::now(),
         allow_origins: cfg.allow_origins.clone(),
         lobby: Arc::default(),
@@ -878,6 +888,7 @@ fn rotation_of(mode: u8) -> u16 {
         MODE_BIG_TEAM => ROT_BIG_TEAM,
         MODE_CTF => ROT_CTF,
         MODE_SIEGE => ROT_SIEGE,
+        MODE_TEAM_SLAYER => ROT_TEAM_SLAYER,
         _ => ROT_CASUAL,
     }
 }
@@ -1039,6 +1050,7 @@ impl Sim {
             MODE_BIG_TEAM => self.cfg.big_team,
             MODE_CTF => self.cfg.ctf,
             MODE_SIEGE => self.cfg.siege,
+            MODE_TEAM_SLAYER => self.cfg.team_slayer,
             MODE_GUN_GAME => self.cfg.gun_game,
             _ if ranked => self.cfg.duel,
             _ => self.cfg.rules,
@@ -1164,7 +1176,7 @@ impl Sim {
                             continue;
                         }
                         let mode = match mode {
-                            MODE_FFA | MODE_GUN_GAME | MODE_BIG_TEAM | MODE_CTF | MODE_SIEGE => mode,
+                            m if proto::party::shared(m) => mode,
                             _ => MODE_CASUAL,
                         };
                         // A mode closed for want of players is played where
@@ -1194,29 +1206,47 @@ impl Sim {
                         };
                         // A party's room: where a member sits now, seated as
                         // the party, on that member's side, while it has a
-                        // seat; as private as the start says.
-                        let with_party = party.and_then(|p| {
+                        // seat; as private as the start says. Else where one
+                        // of it plays who went in alone (a host whose friend
+                        // came after), if the rest have seats there too; not
+                        // on a start just made for the party by itself.
+                        let beside = |p: party::Seating, seated: bool, n: usize| {
                             rooms.iter().enumerate().find_map(|(i, r)| {
                                 let r = r.as_ref()?;
-                                if !live_room(r) || r.private != p.private {
+                                if !live_room(r) || r.private != (p.private && seated) {
                                     return None;
                                 }
                                 let s = (0..MAX_FIGHTERS)
-                                    .find(|&s| r.links[s].is_some() && r.codes[s] == (p.code, true))?;
+                                    .find(|&s| r.links[s].is_some() && r.codes[s] == (p.code, seated))?;
                                 let team = r.room.world.rules.teams.then(|| r.room.world.fighters[s].team);
-                                (free(r, team, p.code) > 0).then_some((i, team))
+                                let seat = |t| (free(r, t, p.code) >= n).then_some((i, t));
+                                // That side full, one more takes the other:
+                                // the same match before another.
+                                seat(team).or_else(|| seat(None).filter(|_| n == 1))
                             })
+                        };
+                        let with_party = party.and_then(|p| match beside(p, true, 1) {
+                            None if !p.fresh => beside(p, false, 1),
+                            None if !p.private => beside(p, false, (p.size as usize - 1).max(1)),
+                            at => at,
                         });
                         // A start long gone (a later PLAY alone with the
                         // party's code) seats them only back with the party.
                         let party = party.filter(|p| p.fresh || with_party.is_some());
                         let pcode = party.map_or(0, |p| p.code);
-                        // Big Team's side with room for the whole party.
+                        // The side with the fewest people on it, bots aside,
+                        // that has room for the whole party: strangers are
+                        // spread over both, so two of them fight each other.
                         let side_for = |r: &Live, n: usize| -> Option<Option<u8>> {
                             if !r.room.world.rules.teams {
                                 return (free(r, None, pcode) >= n).then_some(None);
                             }
-                            [0u8, 1].into_iter().find(|&t| free(r, Some(t), pcode) >= n).map(Some)
+                            let room = |t: &u8| free(r, Some(*t), pcode);
+                            [0u8, 1]
+                                .into_iter()
+                                .filter(|t| room(t) >= n)
+                                .min_by_key(|t| std::cmp::Reverse(room(t)))
+                                .map(Some)
                         };
                         let need = party.map_or(1, |p| p.size as usize);
                         let private = party.is_some_and(|p| p.private);
@@ -1508,6 +1538,10 @@ impl Sim {
                         // cup waits on its result. So does a ranked match:
                         // its result is reported (a match left at 2–10 is
                         // still lost), never dropped.
+                        let over = r.over_at.is_some();
+                        if over && proto::party::shared(r.mode) {
+                            self.ctx.lobby.parties().off(session);
+                        }
                         if r.links.iter().all(|l| l.is_none())
                             && r.cup.is_none()
                             && !r.room.ranked
@@ -1515,7 +1549,10 @@ impl Sim {
                         {
                             // Nobody left to play or watch.
                             rooms[i] = None;
-                        } else {
+                        } else if !over {
+                            // Once it is decided nobody is seated in it again,
+                            // and whoever still reads its report is told of no
+                            // bot in the winner's place.
                             let out = r.room.leave(slot);
                             deliver(&sessions, r, out);
                         }
@@ -1819,6 +1856,12 @@ impl Sim {
         spectate(sessions, r);
         if r.room.world.phase == Phase::Over && r.over_at.is_none() {
             r.over_at = Some(now);
+            if proto::party::shared(r.mode) {
+                let mut ps = self.ctx.lobby.parties();
+                let out = r.links.iter().flatten().flat_map(|&s| ps.over(s)).collect();
+                drop(ps);
+                self.ctx.lobby.send(out);
+            }
             self.finish(r);
         }
     }
@@ -2039,6 +2082,7 @@ fn mode_name(mode: u8) -> &'static str {
         MODE_BIG_TEAM => "Big Team",
         MODE_CTF => "Capture the Flag",
         MODE_SIEGE => "Siege",
+        MODE_TEAM_SLAYER => "Team Slayer",
         _ => "Against the bot",
     }
 }
@@ -2096,7 +2140,7 @@ fn roster(sessions: &BTreeMap<u64, Sess>, rooms: &[Option<Live>]) -> online::Slo
 /// the end of the match, else as they leave it.
 fn played(r: &Live, s: usize, finished: bool) -> Option<stats::Played> {
     let player = r.players[s].clone()?;
-    if !matches!(r.room.seats[s], room::Seat::Person(..)) || !stats::is_player(&player) {
+    if !r.room.there(s) || !stats::is_player(&player) {
         return None;
     }
     let w = &r.room.world;
@@ -2151,6 +2195,7 @@ fn profile_json(st: &room::watch::Stats) -> serde_json::Value {
 fn watch_doc(r: &Live, salt_commit: &str) -> (serde_json::Value, bool) {
     let mut flagged = false;
     let seats: Vec<serde_json::Value> = (0..MAX_FIGHTERS)
+        .filter(|&s| r.room.there(s))
         .filter_map(|s| {
             let room::Seat::Person(_, name) = &r.room.seats[s] else {
                 return None;

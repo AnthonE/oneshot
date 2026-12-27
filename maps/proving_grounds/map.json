@@ -2,6 +2,7 @@
  "id": 0,
  "name": "Proving Grounds",
  "about": "A blast-test range under snow at blue hour, 48 m square, mirrored between red (-x) and blue (+x): a scorched target in the middle with the rocket, an observation bunker on each side reached by steps, gauges and low walls for cover, the sniper and the shotgun at the ends of the middle lane. The test arena: its boxes are what the golden's bots fight on.",
+ "modes": ["casual", "duel", "doubles", "ffa", "gun_game", "cup"],
  "bounds": [
   -24,
   24,

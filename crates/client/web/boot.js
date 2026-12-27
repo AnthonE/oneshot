@@ -52,11 +52,12 @@ const gfxOpts = [
    display.rs). Esc is the game's menu key and a browser also ends a
    page's fullscreen on it: while fullscreen, Keyboard Lock (Chromium)
    hands Esc to the game, and holding it still leaves, as the browser
-   says. Elsewhere the row follows the browser out. */
+   says. W too, so that with Ctrl held (bound to crouch) it walks ahead
+   and doesn't close the tab. Elsewhere the row follows the browser out. */
 document.addEventListener('fullscreenchange', () => {
   const kb = navigator.keyboard;
   if (!kb || !kb.lock) return;
-  if (document.fullscreenElement) kb.lock(['Escape']).catch(() => {});
+  if (document.fullscreenElement) kb.lock(['Escape', 'KeyW']).catch(() => {});
   else kb.unlock();
 });
 /* A phone's first tap takes the whole screen, on its side: the browser's
@@ -335,7 +336,10 @@ function gpuFallBack(why, msg) {
 window.__oneshotGpuError = (msg, kind) => {
   if (window.__oneshotGfx !== 'webgpu') return;
   if (kind === 'lost') { gpuFallBack('the graphics device was lost under WebGPU', msg); return; }
-  if (!boot.classList.contains('gone')) { gpuFallBack('WebGPU refused the frame', msg); return; }
+  // Before the game has drawn, or behind a loading screen: a match's own
+  // pipelines are first made under its.
+  const covered = !boot.classList.contains('gone') || window.__oneshot?.loaded === false;
+  if (covered) { gpuFallBack('WebGPU refused the frame', msg); return; }
   try { localStorage.setItem(GPU_FAILED, key()); } catch { /* private window */ }
   if (document.getElementById('gpubar')) return;
   const bar = document.createElement('div');
@@ -346,6 +350,7 @@ window.__oneshotGpuError = (msg, kind) => {
   const a = document.createElement('a');
   a.href = u.toString();
   a.textContent = 'RELOAD WITH WEBGL2';
+  a.addEventListener('click', () => { switching = true; });
   bar.append('THE GRAPHICS CARD REFUSED PART OF THE FRAME UNDER WEBGPU (ESC TO CLICK)', a);
   bar.title = String(msg).slice(0, 400);
   document.body.append(bar);
@@ -472,6 +477,78 @@ addEventListener('unhandledrejection', (e) => { if (trap(e.reason)) stopped(Stri
    still picture with no word said and none sent. The WebGPU module's
    own is `__oneshotGpuError` above. */
 document.getElementById('game').addEventListener('webglcontextlost', () => stopped(LOST, 'gpu', LOST_WORDS));
+
+/* Closing the tab in a match asks first: a slip (Ctrl+W, with Ctrl bound
+   to crouch) would cost the match. Not once it is over (its report is up;
+   a cup's stays up till its next heat, which closing would cost), nor one
+   only watched, nor when the page goes by itself (a crash's RELOAD, over
+   to WebGL2). */
+addEventListener('beforeunload', (e) => {
+  const o = window.__oneshot;
+  if (!o?.in_match || o.watching || o.ended || (o.carnage && !o.cup) || crashed || switching) return;
+  e.preventDefault();
+  e.returnValue = true;
+});
+
+/* ── how far a visit gets ────────────────────────────────────────────
+   A note to the server at each step of a visit, once each, so the step
+   that loses people shows (crates/server/src/visits.rs counts them by the
+   day): the page open, the game running, its title up, the server
+   reached, in a match, a kill, a match seen to its end, another begun; on
+   the way out, how long it stayed. It says the step, the seconds since the
+   page opened, which module draws (once picked), whether a finger plays
+   and whether the browser has WebTransport: nothing of who. Not a
+   picture's run, the autopilot's, or our own stream's match cam
+   (ops/stream: `?watch=1` in streamer mode). */
+if (!params.has('pose') && !flag('autoplay') && !(params.has('watch') && flag('streamer'))) {
+  // Over to WebGL2 by itself (`gpuFallBack`) it is still the one visit:
+  // what it had sent, and its seconds, go on in the page that comes.
+  const GOES_ON = 'oneshot.visit';
+  let sent = new Set();
+  let had = 0;
+  try {
+    const was = JSON.parse(sessionStorage.getItem(GOES_ON));
+    sessionStorage.removeItem(GOES_ON);
+    if (was) [sent, had] = [new Set(was.sent), was.s];
+  } catch { /* storage blocked */ }
+  const secs = () => Math.round(had + performance.now() / 1000);
+  let at = null;
+  const step = (name) => {
+    if (sent.has(name)) return;
+    sent.add(name);
+    const note = JSON.stringify({
+      step: name, s: secs(), gfx: window.__oneshotGfx || '', touch: fingers, wt: 'WebTransport' in window,
+    });
+    const send = () => { try { navigator.sendBeacon(`${at}visit`, note); } catch { /* not counted */ } };
+    if (at !== null) send();
+    else origin.then((o) => { at = o; send(); }).catch(() => { /* the page says so */ });
+  };
+  step('open');
+  // The match we are in, by its salt's commitment: the next one follows a
+  // report with no title between.
+  let within = null;
+  setInterval(() => {
+    const o = window.__oneshot;
+    if (!o) return;
+    step('game');
+    // In order, whichever came first: the server answers while the title
+    // still loads, and a friend's link goes through the title in a blink.
+    const now = !!(o.in_match && o.connected);
+    const up = now || (o.loaded && o.screen === 'title');
+    if (up) step('title');
+    if (now || (up && o.party?.connected)) step('server');
+    // Whoever watches is in nobody's seat.
+    if (!now || o.watching) return;
+    if (within !== o.match) step(sent.has('match') ? 'again' : 'match');
+    within = o.match;
+    if (o.kills > 0) step('kill');
+    if (o.carnage) step('end');
+  }, 500);
+  addEventListener('pagehide', () => {
+    if (!switching) { step('left'); return; }
+    try { sessionStorage.setItem(GOES_ON, JSON.stringify({ sent: [...sent], s: secs() })); } catch { /* counted twice */ }
+  });
+}
 
 /* ── the last breath ─────────────────────────────────────────────────
    A browser that is killed, a tab out of memory and a machine that
@@ -701,8 +778,31 @@ function clipButtons(styles) {
 }
 $c('clip-close').addEventListener('click', () => { clipReset(); clipUi.tape = null; $c('clip').hidden = true; });
 
+/* Whether this browser can play at all, told before the download and not
+   after it: the game speaks WebTransport (Safari's from 26.4, on an iPhone
+   whatever the browser) and draws with WebGPU or WebGL2. The words for
+   whoever can't, or null. */
+async function cantPlay() {
+  if (!('WebTransport' in window)) {
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    return ios
+      ? 'The game needs iOS 26.4 or later: Settings, General, Software Update'
+      : 'This browser can\'t reach the game. Chrome, Edge, Firefox and Safari 26.4 or later can';
+  }
+  const gl = document.createElement('canvas').getContext('webgl2');
+  gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  if (gl || (await gpuProbe).ok) return null;
+  return 'This browser can\'t draw the game (no WebGL2). Turn on its hardware acceleration, or try another browser';
+}
+
 let base = '';
 try {
+  const cant = params.has('pose') ? null : await cantPlay();
+  if (cant) {
+    say(cant, true);
+    await new Promise(() => {}); // nothing more for the page to do
+  }
   buildInfo = await built;
   mods = buildInfo?.modules ?? null;
   let { gfx, why } = await pickModule();
@@ -967,6 +1067,8 @@ function voiceBridge(glue) {
   const voice = new Voice((seq, end, bytes) => glue.voice_up(seq, end, bytes), () => {}, pageV);
   window.__oneshotVoice = {
     hear: (tag, seq, flags, bytes, key) => voice.hear(tag, seq, flags, bytes, key),
+    // A pad's press, which is no event of the page's (mix.js).
+    wake: () => wake(),
     toggle: async () => {
       toggled = true;
       // The mic on its way back as the page wakes: the UI showed it off,

@@ -113,6 +113,7 @@ const fn week(id: &'static str, name: &'static str, desc: &'static str, stat: &'
     }
 }
 
+/// Each can be met in a mode the title lists.
 pub const CHALLENGES: &[Challenge] = &[
     day("kills_25", "Twenty-five down", "Get 25 kills today", "kills", 25),
     day("matches_3", "Three in", "Finish 3 matches today", "matches", 3),
@@ -134,22 +135,28 @@ pub const CHALLENGES: &[Challenge] = &[
         10,
     ),
     day(
-        "capture_1",
-        "Bring it home",
-        "Capture a flag in Capture the Flag",
-        "captures",
+        "big_team_1",
+        "Hold the field",
+        "Win a Big Team match today",
+        "big_team_wins",
         1,
     ),
     day("melee_5", "Up close", "Get 5 Beat Downs today", "medal.beat_down", 5),
     week("kills_200", "Two hundred", "Get 200 kills this week", "kills", 200),
     week("wins_10", "Ten wins", "Win 10 matches this week", "wins", 10),
     week("matches_20", "Regular", "Finish 20 matches this week", "matches", 20),
-    week("captures_5", "Flag runner", "Capture 5 flags this week", "captures", 5),
     week(
-        "returns_5",
-        "Home guard",
-        "Return your own flag 5 times this week",
-        "flag_returns",
+        "splatter_5",
+        "Road rage",
+        "Run down 5 enemies this week",
+        "medal.splatter",
+        5,
+    ),
+    week(
+        "big_team_5",
+        "Field day",
+        "Win 5 Big Team matches this week",
+        "big_team_wins",
         5,
     ),
     week("triple_1", "Three at once", "Get a Triple Kill", "best_multi", 3),

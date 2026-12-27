@@ -570,12 +570,12 @@
         "stat": "medal.headshot"
       },
       {
-        "desc": "Capture a flag in Capture the Flag",
+        "desc": "Win a Big Team match today",
         "every": "day",
         "goal": 1,
-        "id": "capture_1",
-        "name": "Bring it home",
-        "stat": "captures"
+        "id": "big_team_1",
+        "name": "Hold the field",
+        "stat": "big_team_wins"
       },
       {
         "desc": "Get 5 Beat Downs today",
@@ -610,20 +610,20 @@
         "stat": "matches"
       },
       {
-        "desc": "Capture 5 flags this week",
+        "desc": "Run down 5 enemies this week",
         "every": "week",
         "goal": 5,
-        "id": "captures_5",
-        "name": "Flag runner",
-        "stat": "captures"
+        "id": "splatter_5",
+        "name": "Road rage",
+        "stat": "medal.splatter"
       },
       {
-        "desc": "Return your own flag 5 times this week",
+        "desc": "Win 5 Big Team matches this week",
         "every": "week",
         "goal": 5,
-        "id": "returns_5",
-        "name": "Home guard",
-        "stat": "flag_returns"
+        "id": "big_team_5",
+        "name": "Field day",
+        "stat": "big_team_wins"
       },
       {
         "desc": "Get a Triple Kill",

@@ -160,6 +160,10 @@ pub struct Bot {
     /// none yet), and ticks it has had its Rally job.
     out: u8,
     rallied: u16,
+    /// On a job, the gun it has stepped aside for ([`Bot::aside`]), and
+    /// ticks it has been at it (past [`ASIDE_MS`], ticks it lets guns be).
+    take: Option<V3>,
+    take_for: u16,
 }
 
 /// No tick yet.
@@ -280,6 +284,16 @@ const DRIVER_OUT_MS: u32 = 1000;
 /// or below it may be: on its own level, as it walks there straight.
 const LOOT_M: f32 = 20.0;
 const LOOT_RISE: f32 = 0.6;
+/// On a job, a gun it wants is taken on the way if it makes its way this
+/// much longer at most, and the flag or the ring it goes for is farther
+/// than this yet; walked at this long and not had, it is let be a while.
+const ASIDE_M: f32 = 10.0;
+const ASIDE_OFF_M: f32 = 15.0;
+const ASIDE_MS: u32 = 5000;
+/// On a job, a new gun it would fire only nearer than this (a shotgun, a
+/// sword) is let lie: it would cross the open with it, or stand at its
+/// post, and answer nobody farther off.
+const JOB_REACH_M: f32 = 20.0;
 /// A bot on its way somewhere that matters lets enemies farther than this
 /// be, unless they shoot it or it is this near where it is going.
 const OBJECTIVE_IGNORE_M: f32 = 30.0;
@@ -315,6 +329,9 @@ const EDGE_LOOK: [f32; 4] = [0.5, 1.0, 1.5, 2.0];
 const EDGE_JUMP: [f32; 4] = [1.5, 3.0, 4.5, 6.0];
 /// In the air, along the way it is going: where it would come down.
 const EDGE_AIR: [f32; 4] = [0.5, 1.5, 2.5, 3.5];
+/// In the air, drifting faster than this (m/s) toward the edge, it pulls
+/// back (a tick of the stick is half of it).
+const EDGE_CREEP: f32 = 0.12;
 /// A ledge this far down or more is a jump of its own: walked off at a
 /// run, the fall carries a body on past [`EDGE_LOOK`] before the air
 /// turns it, so the void is looked for beyond it as far as a jump's.
@@ -933,6 +950,8 @@ impl Bot {
             rally_for: u32::MAX,
             out: 255,
             rallied: 0,
+            take: None,
+            take_for: 0,
         }
     }
 
@@ -976,8 +995,10 @@ impl Bot {
     /// A gun (or a power-up) it wants, near, on its level and a straight
     /// walk away: on a pad that holds it, or on the floor. Wanted: ranked
     /// over the best it carries that has rounds, or rounds for one of its
-    /// own running low.
-    fn loot(w: &World, slot: usize) -> Option<V3> {
+    /// own running low; on a job (`busy`), no new gun that kills only near.
+    /// The one it is on its way to (`kept`) stays on its level over a hop
+    /// or a dip in the ground.
+    fn loot(w: &World, slot: usize, busy: bool, kept: Option<V3>) -> Option<V3> {
         if w.rules.gun_game {
             return None;
         }
@@ -997,7 +1018,7 @@ impl Bot {
             let a = arm(id);
             match me.guns.iter().find(|g| g.arm == id) {
                 Some(g) => !a.hot() && (g.mag as u32 + g.reserve as u32) < a.mag as u32,
-                None => a.rank > top,
+                None => a.rank > top && !(busy && reach(a) < JOB_REACH_M),
             }
         };
         let mut best = None;
@@ -1005,7 +1026,7 @@ impl Bot {
         let mut consider = |at: V3, id: u8| {
             let d = (at - me.body.pos).flat().len();
             if d < near
-                && fmath::fabs(at.y - me.body.pos.y) < LOOT_RISE
+                && (same(kept, at) || fmath::fabs(at.y - me.body.pos.y) < LOOT_RISE)
                 && wants(id)
                 && w.map.clear(waist, at + V3::new(0.0, WAIST, 0.0))
             {
@@ -1024,6 +1045,35 @@ impl Bot {
             }
         }
         best
+    }
+
+    /// On a job, a gun it wants ([`Bot::loot`]) that is hardly out of the
+    /// way to `goal`: going for the enemy's flag or a push and still far
+    /// from it, holding home with its flag in place, or waiting at the
+    /// gate. Never a carrier, a hunter, an escort or a keeper in its ring,
+    /// nor a gun by a vehicle, where USE would get it in. `kept`: the one
+    /// it is on its way to, let go only for twice the detour (its way
+    /// bends).
+    fn aside(w: &World, slot: usize, job: Job, goal: V3, kept: Option<V3>) -> Option<V3> {
+        let me = &w.fighters[slot];
+        let by = |a: V3, b: V3| (a - b).flat().len();
+        let left = by(me.body.pos, goal);
+        let spare = match job {
+            Job::Attack | Job::Push(_) => left > ASIDE_OFF_M,
+            Job::Guard(_) => w.flags[me.team as usize & 1].state == FLAG_HOME,
+            Job::Rally(_) => true,
+            _ => false,
+        };
+        if !spare {
+            return None;
+        }
+        let at = Self::loot(w, slot, true, kept)?;
+        let near_hull = |v: &crate::vehicle::Vehicle| v.active && by(v.pos, at) < ENTER_R + 1.0;
+        if w.vehicles.iter().any(near_hull) {
+            return None;
+        }
+        let most = if same(kept, at) { 2.0 * ASIDE_M } else { ASIDE_M };
+        (by(me.body.pos, at) + by(at, goal) - left <= most).then_some(at)
     }
 
     /// Siege: side `side`'s gate for the push on `t` ([`rally_point`]),
@@ -1405,7 +1455,7 @@ impl Bot {
             _ => {
                 // Its own way: a gun it wants, else roaming.
                 if look {
-                    if let Some(at) = Self::loot(w, slot) {
+                    if let Some(at) = Self::loot(w, slot, false, None) {
                         return point(at, 0.0, false);
                     }
                 }
@@ -1513,13 +1563,7 @@ impl Bot {
         let rough = 1.0 - self.skill;
         let react = (TICK_HZ as f32 * (0.6 - 0.35 * self.skill)) as u16;
         let on = fmath::fabs(dy) < 0.006 + 0.01 * rough && self.seen > react;
-        // A spread of pellets is fired where it kills, not to tickle.
-        let reach = if a.pellets > 1 {
-            a.falloff * SPREAD_REACH
-        } else {
-            a.range
-        };
-        if on && near < reach {
+        if on && near < reach(a) {
             // A semi-automatic needs the trigger let go between pulls.
             if a.auto || me.last_buttons & FIRE == 0 {
                 inp.buttons |= FIRE;
@@ -1560,6 +1604,8 @@ impl Bot {
             self.jams = 0;
             self.out = 255;
             self.rallied = 0;
+            self.take = None;
+            self.take_for = 0;
             return inp;
         }
         // Its side's plan, on the side's tick.
@@ -1689,10 +1735,38 @@ impl Bot {
         }
         let jump = self.unit() < 0.004;
 
-        let goal = self.goal_of(w, slot, look);
+        let mut goal = self.goal_of(w, slot, look);
+        self.far = (goal.at - me.body.pos).flat().len() > NEAR_GOAL_M;
+        // Nobody in sight, and a gun it wants hardly out of its way: that
+        // first.
+        if look {
+            let tired = self.take_for as u32 > ticks(ASIDE_MS);
+            self.take = if fighting || tired {
+                None
+            } else {
+                Self::aside(w, slot, self.job, goal.at, self.take)
+            };
+            self.take_for = if self.take.is_some() || (tired && (self.take_for as u32) < 3 * ticks(ASIDE_MS)) {
+                self.take_for + DECIDE_EVERY as u16
+            } else {
+                0
+            };
+        }
+        if let Some(at) = self.take.filter(|_| !fighting) {
+            goal = Goal {
+                at,
+                spot: None,
+                arrive: 0.0,
+                urgent: true,
+            };
+            // Only as it has just looked: the gun it let go for it lies in
+            // reach too, and a second press takes that one back.
+            if look && (at - me.body.pos).flat().len() < PAD_REACH * 0.7 {
+                Self::tap_use(&mut inp, me.last_buttons);
+            }
+        }
         let to_goal = (goal.at - me.body.pos).flat();
         let there = to_goal.len() <= goal.arrive.max(0.3) && fmath::fabs(goal.at.y - me.body.pos.y) < 1.5;
-        self.far = to_goal.len() > NEAR_GOAL_M;
 
         if look || self.steer == V3::ZERO {
             self.steer = self.path(w, me.body.pos, &goal);
@@ -2214,12 +2288,28 @@ impl Bot {
     }
 }
 
+/// How near a bot fires gun `a`: a spread of pellets where it kills, not to
+/// tickle.
+fn reach(a: &crate::arms::Arm) -> f32 {
+    if a.pellets > 1 {
+        a.falloff * SPREAD_REACH
+    } else {
+        a.range
+    }
+}
+
+/// Whether the gun at `at` is the one at `kept`.
+fn same(kept: Option<V3>, at: V3) -> bool {
+    kept.is_some_and(|k| (k - at).len() < 0.3)
+}
+
 /// On a map with a void, on foot: never walk or jump over the edge. The way
 /// the stick points is looked along [`EDGE_LOOK`]; over the void it turns
 /// to the nearest way that holds ([`EDGE_TURNS`]), or lets go. No jump
 /// with the edge within [`EDGE_JUMP`] the way the stick points or the way
 /// the body is going; on foot or in the air headed over it ([`EDGE_LOOK`],
-/// [`EDGE_AIR`]), the stick pulls back.
+/// [`EDGE_AIR`]), the stick pulls back, and in the air it never pushes
+/// that way.
 fn mind_the_edge(w: &World, slot: usize, inp: &mut Input) {
     let me = &w.fighters[slot];
     if w.map.void == f32::NEG_INFINITY || !me.active() || me.riding().is_some() {
@@ -2249,8 +2339,12 @@ fn mind_the_edge(w: &World, slot: usize, inp: &mut Input) {
     let speed = v.len();
     let going_over = |look: &[f32]| speed > 0.5 && over(v.x / speed, v.z / speed, look);
     if !me.body.grounded {
-        if going_over(&EDGE_AIR) {
+        // However slowly: a long fall beside a rim is a drift over it.
+        if speed > EDGE_CREEP && over(v.x / speed, v.z / speed, &EDGE_AIR) {
             set(inp, -v.x / speed, -v.z / speed, 1.0);
+        } else if len >= 0.01 && over(wx / len, wz / len, &EDGE_AIR) {
+            inp.mz = 0;
+            inp.mx = 0;
         }
         return;
     }

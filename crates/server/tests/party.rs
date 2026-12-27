@@ -99,7 +99,10 @@ async fn play(
     loop {
         match tokio::time::timeout(WAIT, read_frame(&mut recv)).await {
             Ok(Some(Msg::Welcome { salt_commit, team, .. })) => {
+                // Both halves of its stream stay open, as a page's do: let
+                // go, the session ends and its seat goes back to a bot.
                 std::mem::forget(send);
+                std::mem::forget(recv);
                 return (salt_commit, team, conn, ep);
             }
             Ok(Some(_)) => {}
@@ -266,4 +269,86 @@ async fn a_party_talks_lands_together_and_survives_a_reload() {
     let p = party(&b2, 2).await;
     assert_eq!(p.code, pa.code);
     assert!(p.members().iter().all(|m| !m.away));
+}
+
+/// Two guests who never sign in: the host presses PLAY to pass the time,
+/// and the friend who opens their link after that is told to go, and lands
+/// in that match on the host's side. Strangers are spread over both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_friend_on_the_link_lands_beside_a_host_already_playing() {
+    let h = server::run(server::Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        http: None,
+        ..server::Config::default()
+    })
+    .await
+    .unwrap();
+    let mode = proto::MODE_BIG_TEAM;
+    let a = lobby(&h, "alpha", "", 0).await;
+    let ta = ticket(&a).await;
+    let code = party(&a, 1).await.code;
+    let (room, side, _ca, _ea) = play(&h, &ta, mode, code).await;
+    until(&a, |m| match m {
+        Msg::Party(p) if p.members()[0].playing == mode => Some(()),
+        _ => None,
+    })
+    .await;
+
+    // Strangers, one after another: the emptier side each time.
+    let mut sides = [0; 2];
+    sides[side as usize] += 1;
+    let mut kept = Vec::new();
+    for _ in 0..3 {
+        let (at, team, conn, ep) = play(&h, "", mode, 0).await;
+        assert_eq!(at, room, "one public room");
+        sides[team as usize] += 1;
+        kept.push((conn, ep));
+    }
+    assert_eq!(sides, [2, 2], "two strangers fight each other");
+
+    let b = lobby(&h, "bravo", "", code).await;
+    let tb = ticket(&b).await;
+    let go = until(&b, |m| matches!(m, Msg::Go { .. }).then_some(*m)).await;
+    assert_eq!(go, Msg::Go { mode, private: false });
+    let (at, team, cb, _eb) = play(&h, &tb, mode, code).await;
+    assert_eq!((at, team), (room, side), "in the host's match, on their side");
+
+    // Out of it and back in, as the title's JOIN asks.
+    cb.close(0u32.into(), b"");
+    let (at, team, ..) = play(&h, &tb, mode, code).await;
+    assert_eq!((at, team), (room, side), "and back again");
+}
+
+/// One more than their side holds (one a side here) takes the other side of
+/// the party's match, never a room of their own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_too_many_for_the_side_is_still_in_the_party_s_match() {
+    let h = server::run(server::Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        http: None,
+        big_team: sim::world::Rules {
+            seats: 2,
+            ..sim::world::Rules::big_team()
+        },
+        ..server::Config::default()
+    })
+    .await
+    .unwrap();
+    let mode = proto::MODE_BIG_TEAM;
+    let a = lobby(&h, "alpha", "", 0).await;
+    let ta = ticket(&a).await;
+    let code = party(&a, 1).await.code;
+    let b = lobby(&h, "bravo", "", code).await;
+    let tb = ticket(&b).await;
+    party(&a, 2).await;
+    a.send(&Msg::PartyAct {
+        act: pp::ACT_START,
+        arg: mode as u32 | pp::START_PRIVATE,
+    })
+    .await
+    .unwrap();
+    until(&b, |m| matches!(m, Msg::Go { .. }).then_some(())).await;
+    let (room, side, _ca, _ea) = play(&h, &ta, mode, code).await;
+    let (at, team, ..) = play(&h, &tb, mode, code).await;
+    assert_eq!((at, team), (room, 1 - side));
 }

@@ -11,6 +11,10 @@
 //! shell showing, every gun, the rocket, the frag) once its scene is in, a
 //! fraction of a pixel across in front of the camera, for a few frames.
 //!
+//! All of it under a loading screen: the models come in behind the title
+//! (`stages.rs`), where a build would catch at the hand, so what came since
+//! the last one is drawn under the next match's, which waits ([`Unwarmed`]).
+//!
 //! Specialisation happens when a draw is queued, not when a fragment runs,
 //! so a warm draw only has to survive frustum culling.
 
@@ -20,6 +24,8 @@ use bevy::prelude::*;
 use bevy::scene::SceneInstanceReady;
 
 use super::guns::Models;
+use crate::loading::Cover;
+use crate::stages::Wants;
 use crate::Eye;
 
 /// Frames a warm draw stays once it can draw: long enough for what it
@@ -33,9 +39,9 @@ const WARM_SIZE_M: f32 = 0.000_02;
 
 /// The skin the warm gun wears: any but the standard look.
 const WARM_SKIN: u8 = 1;
-/// Gear painted by no maps, whose pipelines the warm body's don't build: wire
-/// glasses' tinted lenses, and a lit visor.
-const WARM_GEAR: [&str; 2] = ["aviators", "visor"];
+/// Gear painted by no maps, whose pipelines no gun builds: wire glasses'
+/// tinted lenses, and a lit visor. A few kilobytes, fetched for this alone.
+pub const WARM_GEAR: [&str; 2] = ["aviators", "visor"];
 /// Where the warm fighter stands: far under every map.
 const UNDER_M: f32 = -500.0;
 
@@ -56,21 +62,29 @@ pub struct WarmBody;
 #[derive(Resource)]
 pub struct WarmMesh(Handle<Mesh>);
 
+/// How much of what the match draws is still to be drawn warm.
+#[derive(Resource, Default)]
+pub struct Unwarmed(pub usize);
+
 pub fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     commands.insert_resource(WarmMesh(meshes.add(Triangle3d::default())));
+    commands.init_resource::<Unwarmed>();
 }
 
 fn at() -> Transform {
     Transform::from_xyz(0.0, 0.0, -WARM_AHEAD_M).with_scale(Vec3::splat(WARM_SIZE_M))
 }
 
-/// A warm draw of every material the frame it's made.
+/// A warm draw of every material the frame it's made; of those that came
+/// behind the title, under the next loading screen.
 pub fn warm(
     mut commands: Commands,
     mut events: MessageReader<AssetEvent<StandardMaterial>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mesh: Option<Res<WarmMesh>>,
     eye: Query<Entity, With<Eye>>,
+    (wants, cover): (Res<Wants>, Res<Cover>),
+    mut made: Local<Vec<Handle<StandardMaterial>>>,
 ) {
     let (Some(mesh), Ok(eye)) = (mesh, eye.single()) else {
         events.clear();
@@ -81,9 +95,12 @@ pub fn warm(
             continue;
         };
         // Nothing holds it any more: nothing will draw it.
-        let Some(handle) = materials.get_strong_handle(*id) else {
-            continue;
-        };
+        made.extend(materials.get_strong_handle(*id));
+    }
+    if !wants.matched && !cover.up {
+        return;
+    }
+    for handle in made.drain(..) {
         commands.entity(eye).with_child((
             Warming(WARM_FRAMES),
             SceneDone,
@@ -154,12 +171,14 @@ pub fn warm_level(
     }
 }
 
-/// Once, when every model is in: a fighter, every gun, the rocket, the
-/// frag and the truck's minigun, drawn warm.
+/// Under a match's loading screen, each once: every vehicle its map parks,
+/// drawn warm as it comes in, and when every model any match draws is in, a
+/// fighter, every gun, the rocket, the frag and our hand.
 #[allow(clippy::too_many_arguments)]
 pub fn warm_models(
     mut commands: Commands,
-    mut done: Local<bool>,
+    mut done: Local<Vec<&'static str>>,
+    (wants, mut left): (Res<Wants>, ResMut<Unwarmed>),
     models: Option<Res<Models>>,
     assets: Res<AssetServer>,
     eye: Query<Entity, With<Eye>>,
@@ -167,39 +186,81 @@ pub fn warm_models(
     powerup: Option<Res<super::powerup::Kit>>,
     (craft, mut meshes): (Option<Res<super::craft::Kit>>, ResMut<Assets<Mesh>>),
 ) {
-    if *done {
-        return;
-    }
-    let (Some(models), Ok(eye)) = (models, eye.single()) else {
+    left.0 = 0;
+    let (Some(models), Ok(eye), true) = (models, eye.single(), wants.match_covered) else {
         return;
     };
+    let settled = |h: &Handle<Scene>| matches!(assets.load_state(h), LoadState::Loaded | LoadState::Failed(_));
+    let ready = |ev: On<SceneInstanceReady>, mut commands: Commands| {
+        commands.entity(ev.entity).insert(SceneDone);
+    };
+    for (name, scene) in [
+        ("truck", &models.truck),
+        ("turret", &models.turret),
+        ("turret-barrels", &models.turret_barrels),
+        ("skimmer", &models.skimmer),
+        ("flier", &models.flier),
+    ] {
+        if done.contains(&name) || !wants.files.contains(&super::guns::file(name)) {
+            continue;
+        }
+        if !settled(scene) {
+            left.0 += 1;
+            continue;
+        }
+        done.push(name);
+        if !assets.is_loaded(scene) {
+            continue;
+        }
+        if name.starts_with("turret") {
+            commands
+                .spawn((Warming(WARM_FRAMES), SceneRoot(scene.clone()), at(), ChildOf(eye)))
+                .observe(ready);
+            continue;
+        }
+        // Smaller still for its size: a truck's steel and trim wear, and a
+        // one-seater's shell is its own (`truck.rs`, `craft.rs`), materials
+        // made when its scene is in, which says when this may count down.
+        let small = Transform::from_xyz(0.0, 0.0, -WARM_AHEAD_M).with_scale(Vec3::splat(WARM_SIZE_M / 6.0));
+        let hull = commands
+            .spawn((Warming(WARM_FRAMES), small, Visibility::default(), ChildOf(eye)))
+            .id();
+        match (name, &craft) {
+            ("truck", _) => {
+                super::truck::spawn(&mut commands, &models, hull);
+            }
+            (_, Some(kit)) => {
+                let kind = if name == "flier" {
+                    sim::vehicle::FLIER
+                } else {
+                    sim::vehicle::SKIMMER
+                };
+                super::craft::spawn(&mut commands, &mut meshes, kit, &models, hull, kind);
+            }
+            _ => commands.entity(hull).despawn(),
+        }
+    }
+    if done.contains(&super::guns::BODY) {
+        return;
+    }
     let mut scenes: Vec<Handle<Scene>> = models.guns.iter().flatten().cloned().collect();
-    scenes.extend([
-        models.rocket.clone(),
-        models.frag.clone(),
-        models.turret.clone(),
-        models.turret_barrels.clone(),
-    ]);
+    scenes.extend([models.rocket.clone(), models.frag.clone()]);
     scenes.extend(
         WARM_GEAR
             .iter()
             .filter_map(|n| proto::HEADWEAR.iter().position(|g| g == n))
             .filter_map(|g| models.head_scene(g as u8)),
     );
-    let settled = |h: &Handle<Scene>| matches!(assets.load_state(h), LoadState::Loaded | LoadState::Failed(_));
     let body = matches!(
         assets.load_state(&models.body),
         LoadState::Loaded | LoadState::Failed(_)
     );
-    if !body
-        || !scenes.iter().all(settled)
-        || ![&models.truck, &models.skimmer, &models.flier, &models.hand]
-            .into_iter()
-            .all(settled)
-    {
+    if !body || !scenes.iter().chain([&models.hand]).all(settled) {
+        left.0 += 1;
         return;
     }
-    *done = true;
+    done.push(super::guns::BODY);
+    scenes.retain(|s| assets.is_loaded(s));
     // A plasma ball: its pipeline is built before the first one is thrown.
     if let Some(kit) = plasma {
         for material in kit.all() {
@@ -226,51 +287,30 @@ pub fn warm_models(
             ));
         }
     }
-    // A truck, smaller still for its size: its steel and trim are materials
-    // of its own that wear (`truck.rs`), made when its scene is in, which
-    // says when this may count down.
-    let small = Transform::from_xyz(0.0, 0.0, -WARM_AHEAD_M).with_scale(Vec3::splat(WARM_SIZE_M / 6.0));
-    let truck = commands
-        .spawn((Warming(WARM_FRAMES), small, Visibility::default(), ChildOf(eye)))
-        .id();
-    super::truck::spawn(&mut commands, &models, truck);
-    // The one-seaters: their shells are materials of their own (`craft.rs`),
-    // made when their scenes are in, as the truck's.
-    if let Some(kit) = craft {
-        for kind in [sim::vehicle::SKIMMER, sim::vehicle::FLIER] {
-            let hull = commands
-                .spawn((Warming(WARM_FRAMES), small, Visibility::default(), ChildOf(eye)))
-                .id();
-            super::craft::spawn(&mut commands, &mut meshes, &kit, &models, hull, kind);
-        }
-    }
-    let done = |ev: On<SceneInstanceReady>, mut commands: Commands| {
-        commands.entity(ev.entity).insert(SceneDone);
-    };
     for scene in &scenes {
         commands
             .spawn((Warming(WARM_FRAMES), SceneRoot(scene.clone()), at(), ChildOf(eye)))
-            .observe(done);
+            .observe(ready);
     }
     // One gun in a coat: every coat is the one pipeline.
     if let Some(scene) = models.guns.get(sim::arms::AR as usize).cloned().flatten() {
         let coated = commands
             .spawn((Warming(WARM_FRAMES), SceneRoot(scene), at(), ChildOf(eye)))
-            .observe(done)
+            .observe(ready)
             .id();
         super::gun_skin::wear(&mut commands, coated, WARM_SKIN, sim::arms::AR);
     }
     // A hand in view: its bark is a pipeline of its own (`bark.rs`).
     let hand = commands
         .spawn((Warming(WARM_FRAMES), SceneRoot(models.hand.clone()), at(), ChildOf(eye)))
-        .observe(done)
+        .observe(ready)
         .id();
     super::bark::wear(&mut commands, hand);
     // A sword's blade lit: the shader is its own.
     if let Some(scene) = models.guns.get(sim::arms::SWORD as usize).cloned().flatten() {
         let lit = commands
             .spawn((Warming(WARM_FRAMES), SceneRoot(scene), at(), ChildOf(eye)))
-            .observe(done)
+            .observe(ready)
             .id();
         super::blade::light(&mut commands, lit, sim::arms::SWORD);
     }
@@ -279,13 +319,11 @@ pub fn warm_models(
     // neither it nor its shadow (cast down, away from the floor) can be
     // seen. In front of the eye, however small, its shell (pushed out along
     // the normals by a fixed distance, `shield.wgsl`) would be a disc.
-    // In an emblem, so the paint's first mask is baked here too, and the
-    // gear, so its maps are in before anyone wears it.
+    // In an emblem, so the paint's first mask is baked here too. Gear in
+    // its maps draws as a gun does.
     let look = proto::Look {
-        skin: 0,
         emblem: proto::emblem(1, 1, 0, 4),
-        headwear: 1,
-        footwear: 1,
+        ..default()
     };
     let body = super::bodies::spawn(&mut commands, 0, look);
     commands

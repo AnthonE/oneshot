@@ -90,6 +90,11 @@ pub struct PartyView {
     pub open_mic: bool,
     /// What the TALK bind is called (`binds::Action::Talk`).
     pub talk_key: &'static str,
+    /// Its line was asked for and didn't open: the network may block the
+    /// game, and nothing here is news of who is online.
+    pub unreachable: bool,
+    /// It talks in a match alone (a pad's).
+    pub talk_in_match: bool,
     /// PLAY puts the party alone in a room of its own, bots in the rest.
     pub alone: bool,
     /// That room's own map, score and clock (the leader's to pick).
@@ -133,6 +138,14 @@ impl PartyView {
     pub fn leader(&self) -> Option<&Member> {
         let p = self.party.as_ref()?;
         p.members().iter().find(|m| m.tag == p.leader)
+    }
+
+    /// Of the others, one whose match we could walk into now
+    /// ([`pp::shared`]), the leader before another: PLAY is JOIN then.
+    pub fn going_on(&self) -> Option<&Member> {
+        let p = self.party.as_ref()?;
+        let on = |m: &&Member| m.tag != p.me && pp::shared(m.playing);
+        p.members().iter().filter(on).min_by_key(|m| m.tag != p.leader)
     }
 
     /// Whether member `tag` is talking at `now`.
@@ -398,7 +411,6 @@ fn pump(
     player: Res<Player>,
     mut view: ResMut<PartyView>,
     mut asks: ResMut<PartyAsks>,
-    in_match: Res<InMatch>,
     settle: Res<crate::loading::Settle>,
     time: Res<Time<Real>>,
     (mut polled, mut mic_frames, mut keys): (Local<f32>, Local<Vec<proto::voice::VoiceFrame>>, Local<VoiceKeys>),
@@ -414,6 +426,7 @@ fn pump(
         warn!("oneshot: the party's line didn't answer; asking again");
         lobby.knock = None;
         lobby.tries += 1;
+        view.unreachable = true;
         if lobby.retry_at.is_finite() {
             lobby.retry_at = now;
         }
@@ -453,10 +466,11 @@ fn pump(
                     if !lobby.hello_pass.is_empty() {
                         lobby.sent_pass = std::mem::take(&mut lobby.hello_pass);
                     }
-                    view.connected = true;
+                    (view.connected, view.unreachable) = (true, false);
                     view.touch();
                 }
                 Err(e) => {
+                    view.unreachable = true;
                     warn!("oneshot: the party's line didn't open: {e}");
                     lobby.retry_at = now + RETRY_S[lobby.tries.min(RETRY_S.len() - 1)];
                     lobby.tries += 1;
@@ -545,18 +559,17 @@ fn pump(
                 view.touch();
             }
             // How the party plays (alone or not) the server already knows.
+            // Whether we can go is `front::page_cmds`' to say.
             Msg::Go { mode, .. } => {
-                if !in_match.0 {
-                    let party = view.party.as_ref().map_or(0, |p| p.code);
-                    let ask = Ask {
-                        name: name.to_string(),
-                        pass: match_pass(&view, &door),
-                        mode,
-                        look: player.look(),
-                        party,
-                    };
-                    crate::front::PAGE.with(|q| q.borrow_mut().push(crate::front::PageCmd::Knock(ask)));
-                }
+                let party = view.party.as_ref().map_or(0, |p| p.code);
+                let ask = Ask {
+                    name: name.to_string(),
+                    pass: match_pass(&view, &door),
+                    mode,
+                    look: player.look(),
+                    party,
+                };
+                crate::front::PAGE.with(|q| q.borrow_mut().push(crate::front::PageCmd::Knock(ask)));
             }
             Msg::Friends { n, reachable } => {
                 view.friends_n = n as usize;
@@ -652,12 +665,15 @@ fn pump(
 fn voice_prefs(
     binds: Res<crate::binds::Binds>,
     settings: Res<crate::settings::Settings>,
+    touch: Res<crate::touch::Touch>,
     mut view: ResMut<PartyView>,
     mut told: Local<bool>,
 ) {
     let talk = crate::binds::Action::Talk;
-    if view.talk_key != binds.key(talk) {
-        view.talk_key = binds.key(talk);
+    // On a pad it is a match's button: here it moves the focus.
+    let key = (crate::touch::key(&binds, &touch, talk), touch.pad.on);
+    if (view.talk_key, view.talk_in_match) != key {
+        (view.talk_key, view.talk_in_match) = key;
         view.touch();
     }
     if *told && !binds.is_changed() && !settings.is_changed() {
