@@ -2055,6 +2055,10 @@ pub struct Night {
     pub event: u64,
 }
 
+/// How long before a match night its doors open, seconds: its mode is open
+/// to all, and the title picks it.
+pub const NIGHT_DOORS_S: u32 = 30 * 60;
+
 /// What a lobby's wallet owns ([`Msg::Wardrobe`]): a bit an item, by the id
 /// the wire carries ([`SKINS`], [`HEADWEAR`], [`FOOTWEAR`]); the standard
 /// look and no gear are everyone's, so their bits are always set.

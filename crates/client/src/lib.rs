@@ -37,6 +37,7 @@ pub mod link;
 pub mod loading;
 pub mod look;
 pub mod medals;
+pub mod night;
 pub mod nodes;
 pub mod options;
 pub mod pad;
@@ -440,8 +441,10 @@ pub fn game(door: door::Door, opts: Opts) -> App {
     let (link, first): (Box<dyn Link>, Screen) = match opts.front {
         // Nothing behind it: the match's level is the first built.
         front::Start::Join(_) | front::Start::Off => (Box::new(link::Still::idle()), Screen::Title),
-        front::Start::Title if opts.open == Screen::Settings => (front::backdrop(), Screen::Settings),
-        front::Start::Title => (front::backdrop(), Screen::Title),
+        front::Start::Title | front::Start::Pick(_) if opts.open == Screen::Settings => {
+            (front::backdrop(), Screen::Settings)
+        }
+        front::Start::Title | front::Start::Pick(_) => (front::backdrop(), Screen::Title),
     };
     let mut app = app_on(link, opts, first);
     front::install(&mut app, door, opts.front, opts.open);
@@ -2466,6 +2469,9 @@ mod web_start {
         } else if o.watch.is_some() {
             // `?watch=`: watching, with no click.
             super::front::Start::Join(proto::MODE_WATCH)
+        } else if proto::party::shared(mode) {
+            // `?mode=`: a link to it, picked on the title.
+            super::front::Start::Pick(mode)
         } else {
             super::front::Start::Title
         };

@@ -22,7 +22,7 @@ use std::time::Duration;
 use crate::Ctx;
 
 /// How long before it its mode opens, seconds.
-pub const DOORS_S: u64 = 30 * 60;
+pub const DOORS_S: u64 = proto::NIGHT_DOORS_S as u64;
 /// How long one may run, in minutes, and how long it does unless told.
 const MINS: std::ops::RangeInclusive<u64> = 15..=720;
 const MINS_UNSAID: u64 = 120;

@@ -77,6 +77,9 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 # ring wtransport already builds, and the system's roots.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
+# A match night in the player's own time (night.rs): what the system says
+# the time is here. A browser says it itself.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The window's icon (window_icon.rs): the winit Bevy already builds.
 winit = { version = "0.30", default-features = false }
 

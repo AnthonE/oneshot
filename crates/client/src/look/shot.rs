@@ -502,6 +502,12 @@ fn capture(
     );
 }
 
+/// `text` as a download, for another of the title's files (`night.rs`).
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn download_text(name: &str, mime: &str, text: &str) -> Result<(), String> {
+    web::download_text(name, mime, text)
+}
+
 /// The browser's half: a file is a download.
 #[cfg(target_arch = "wasm32")]
 mod web {
@@ -561,6 +567,14 @@ mod web {
             }
         });
         canvas.to_blob_with_type(done.unchecked_ref(), "image/png").map_err(js)
+    }
+
+    pub fn download_text(name: &str, mime: &str, text: &str) -> Result<(), String> {
+        let of = web_sys::BlobPropertyBag::new();
+        of.set_type(mime);
+        let parts = js_sys::Array::of1(&JsValue::from_str(text));
+        let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &of).map_err(js)?;
+        download(name, &blob)
     }
 
     fn download(name: &str, blob: &web_sys::Blob) -> Result<(), String> {

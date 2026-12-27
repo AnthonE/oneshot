@@ -220,10 +220,10 @@ fn modes(ctx: &Ctx, session: u64, last: &mut Option<Msg>) {
 
 /// Tells `session` of the next match night (`night`), unless that is the one
 /// it was last told of. How far off it is moves by itself.
-fn night(ctx: &Ctx, session: u64, last: &mut Option<crate::night::Night>) {
+fn night(ctx: &Ctx, session: u64, last: &mut Option<Option<crate::night::Night>>) {
     let n = ctx.night();
-    if *last != n {
-        *last = n;
+    if *last != Some(n) {
+        *last = Some(n);
         let m = n.map_or_else(proto::Night::default, |n| n.msg(crate::auth::now_unix()));
         ctx.lobby.send(vec![(session, Msg::Night(m))]);
     }
