@@ -122,12 +122,15 @@ pub struct ClientNet {
     /// before, so an ack of one (a first `ack_tick: 0`) is refused rather
     /// than taken as a view that old.
     pub joined: u32,
-    /// Its level is all there (`Msg::Loaded`): the countdown no longer
-    /// waits for it ([`Room::wait_loads`]).
+    /// Its level is all there (`Msg::Loaded`), since this tick: the
+    /// countdown no longer waits for it ([`Room::wait_loads`]).
     pub loaded: bool,
-    /// The bot whose seat it took in a match being played. It plays on till
-    /// their level is there ([`Room::take_over`]): nobody stands behind a
-    /// loading screen to be shot, and their side isn't one short meanwhile.
+    loaded_at: u32,
+    /// The bot that plays in its seat of a match being played till its
+    /// level is there ([`Room::take_over`]): the one whose seat it took, or
+    /// one of its own, the match having begun without it ([`Room::cover`]).
+    /// Nobody stands behind a loading screen to be shot, and their side
+    /// isn't one short meanwhile.
     stand_in: Option<Bot>,
     pub playout: u8,
     /// The view of the frame last run (a repeat's: the newest).
@@ -238,6 +241,7 @@ impl Default for ClientNet {
             acked: None,
             joined: 0,
             loaded: false,
+            loaded_at: 0,
             stand_in: None,
             playout: PLAYOUT_MIN as u8,
             ran: View::default(),
@@ -420,12 +424,14 @@ pub enum Seat {
     Person(Box<ClientNet>, Name),
 }
 
-/// The longest the countdown waits for someone seated in it to load
-/// ([`Room::wait_loads`]): a page that never says so (a shader that never
-/// compiles) doesn't hold everyone else for ever.
+/// The longest whoever has loaded waits in the countdown for the others
+/// seated in it ([`Room::wait_loads`]): people coming one after another, or a
+/// page that never says it has (a shader that never compiles), don't hold
+/// them for ever.
 pub const LOAD_WAIT_MS: u32 = 30_000;
 /// And while nobody seated in it has loaded yet: a newcomer on a slow line
-/// is who the match is for, and bots don't mind waiting.
+/// is who the match is for, and bots don't mind waiting. A bot plays in the
+/// seat of whoever is still loading in a match begun no longer than that.
 pub const LOAD_ALONE_MS: u32 = 90_000;
 
 /// Stream messages to send: to one seat, or to everyone.
@@ -738,13 +744,16 @@ impl Room {
         (s & 1) as u8
     }
 
-    fn seat_bot(&mut self, s: usize) {
-        let skill = if self.world.rules.siege {
+    fn bot_skill(&self) -> f32 {
+        if self.world.rules.siege {
             sim::consts::SIEGE_BOT_SKILL
         } else {
             sim::consts::BOT_SKILL
-        };
-        self.seats[s] = Seat::Bot(Bot::new(self.seed, s, skill));
+        }
+    }
+
+    fn seat_bot(&mut self, s: usize) {
+        self.seats[s] = Seat::Bot(Bot::new(self.seed, s, self.bot_skill()));
         self.looks[s] = proto::Look::default();
         let t = self.team_of(s);
         self.world_seat(s, t);
@@ -775,7 +784,7 @@ impl Room {
         matches!(self.seats[s], Seat::Person(..)) && !self.awaited(s)
     }
 
-    /// Whether whoever has seat `s` is still loading, its bot playing on.
+    /// Whether whoever has seat `s` is still loading, a bot playing in it.
     fn awaited(&self, s: usize) -> bool {
         matches!(&self.seats[s], Seat::Person(c, _) if c.stand_in.is_some())
     }
@@ -846,9 +855,28 @@ impl Room {
         out
     }
 
+    /// The match has begun without those still loading: a bot plays in the
+    /// seat of each till they are there ([`Room::take_over`]), rather than
+    /// nobody. Not in a ranked match, which has no bots.
+    fn cover(&mut self, out: &mut Outbox) {
+        if !self.wait_loads || self.ranked {
+            return;
+        }
+        let skill = self.bot_skill();
+        for s in 0..self.size {
+            let Seat::Person(c, _) = &mut self.seats[s] else {
+                continue;
+            };
+            if !c.loaded && c.stand_in.is_none() {
+                c.stand_in = Some(Bot::new(self.seed, s, skill));
+                out.push((None, self.seat_msg(s)));
+            }
+        }
+    }
+
     /// Whoever's level is there by now takes their seat from the bot that
     /// played on in it, at a spawn of their own and with nothing to their
-    /// name; so does a page that never says, after [`LOAD_WAIT_MS`].
+    /// name; so does a page that never says, after [`LOAD_ALONE_MS`].
     fn take_over(&mut self, out: &mut Outbox) {
         if self.world.phase != Phase::Playing {
             return;
@@ -858,7 +886,7 @@ impl Room {
             let Seat::Person(c, _) = &mut self.seats[s] else {
                 continue;
             };
-            let ready = c.loaded || tick.wrapping_sub(c.joined) >= ticks(LOAD_WAIT_MS);
+            let ready = c.loaded || tick.wrapping_sub(c.joined) >= ticks(LOAD_ALONE_MS);
             if !ready || c.stand_in.take().is_none() {
                 continue;
             }
@@ -942,14 +970,16 @@ impl Room {
     /// Seat `s` has its level there: the countdown stops waiting for it, or
     /// it takes its place in the match being played.
     pub fn loaded(&mut self, s: u8) {
-        if let Some(c) = self.client(s) {
-            c.loaded = true;
+        let tick = self.world.tick;
+        if let Some(c) = self.client(s).filter(|c| !c.loaded) {
+            (c.loaded, c.loaded_at) = (true, tick);
         }
     }
 
     /// Someone seated in the countdown is still loading, and within
-    /// [`LOAD_WAIT_MS`] of their seat ([`LOAD_ALONE_MS`] while nobody is
-    /// there to be kept waiting).
+    /// [`LOAD_ALONE_MS`] of their seat; [`LOAD_WAIT_MS`] once somebody is
+    /// there to be kept waiting, who waits no longer than that in all,
+    /// however many come after them.
     fn loading(&self) -> bool {
         if !self.wait_loads || self.world.phase != Phase::Countdown {
             return false;
@@ -960,12 +990,16 @@ impl Room {
                 _ => None,
             })
         };
-        let most = ticks(if people().any(|c| c.loaded) {
-            LOAD_WAIT_MS
-        } else {
-            LOAD_ALONE_MS
-        });
         let tick = self.world.tick;
+        let waited = people()
+            .filter(|c| c.loaded)
+            .map(|c| tick.wrapping_sub(c.loaded_at))
+            .max();
+        let most = match waited {
+            Some(t) if t >= ticks(LOAD_WAIT_MS) => return false,
+            Some(_) => ticks(LOAD_WAIT_MS),
+            None => ticks(LOAD_ALONE_MS),
+        };
         people().any(|c| !c.loaded && tick.wrapping_sub(c.joined) < most)
     }
 
@@ -1094,6 +1128,9 @@ impl Room {
                     winner: self.world.winner,
                 },
             ));
+            if self.phase == Phase::Playing {
+                self.cover(out);
+            }
             if self.phase == Phase::Over {
                 // The carnage report: everyone's, now nothing in it can
                 // help anyone.

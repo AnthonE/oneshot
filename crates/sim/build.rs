@@ -26,11 +26,15 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn main() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let src = root.join("src");
+    // Asked as it runs: `env!` is where this script was compiled, and two
+    // checkouts sharing a target directory share that.
+    let root = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let src = Path::new(&root).join("src");
     println!("cargo:rerun-if-changed=src");
     let mut all = Vec::new();
     files(&src, &mut all);
+    // A stamp of nothing would have every page refused as another version.
+    assert!(!all.is_empty(), "no sources under {}", src.display());
     let rel = |p: &Path| {
         p.strip_prefix(&src)
             .unwrap_or(p)

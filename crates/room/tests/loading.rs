@@ -1,6 +1,6 @@
 //! The countdown waits for whoever is seated in it to load its level, at
 //! most `LOAD_WAIT_MS` once somebody has (`LOAD_ALONE_MS` till then), and
-//! the replay holds it the same.
+//! the replay holds it the same. A bot plays for whoever it didn't wait for.
 
 use proto::{Msg, Name};
 use room::{replay, Room, LOAD_ALONE_MS, LOAD_WAIT_MS};
@@ -52,6 +52,46 @@ fn a_page_that_never_loads_holds_it_only_so_long() {
     r.loaded(other);
     run(&mut r, ticks(LOAD_WAIT_MS) + ticks(COUNTDOWN_MS) + 1);
     assert_eq!(r.world.phase, Phase::Playing);
+}
+
+/// People coming one after another keep the first of them waiting only so
+/// long; a bot plays for whoever is still loading as the match begins, and
+/// hands the seat over once they are there.
+#[test]
+fn arrivals_one_after_another_hold_it_only_so_long() {
+    let mut r = Room::new(Map::proving_grounds(), Rules::ffa(), 9, (1, 2));
+    r.wait_loads = true;
+    let (load, apart) = (ticks(8_000), ticks(5_000));
+    let mut came: Vec<(u8, u32)> = Vec::new();
+    let mut last = Vec::new();
+    while r.world.phase == Phase::Countdown {
+        let t = r.world.tick;
+        if t.is_multiple_of(apart) && came.len() < 8 {
+            let (s, _) = r.join(Name::new("one more"), proto::Look::default()).unwrap();
+            came.push((s, t));
+        }
+        for &(s, _) in came.iter().filter(|(_, at)| at + load == t) {
+            r.loaded(s);
+        }
+        last = r.step(0.0).1;
+        assert!(t < load + ticks(LOAD_WAIT_MS) + ticks(COUNTDOWN_MS) + 2, "still held");
+    }
+    let late: Vec<u8> = came
+        .iter()
+        .filter(|(_, at)| at + load > r.world.tick)
+        .map(|c| c.0)
+        .collect();
+    assert!(!late.is_empty(), "the last to come are still loading: {came:?}");
+    for &s in &late {
+        assert_eq!(told(&last, s), Some(("BOT".into(), true)));
+        assert!(!r.there(s as usize));
+    }
+    let slot = late[0];
+    r.loaded(slot);
+    let (_, out) = r.step(0.0);
+    assert_eq!(told(&out, slot), Some(("one more".into(), false)));
+    assert!(r.there(slot as usize));
+    replay::verify(&r.replay()).expect("replays");
 }
 
 /// A free for all being played, its first player there, and one who has just
@@ -112,7 +152,7 @@ fn a_bot_plays_on_till_the_newcomer_is_there() {
 #[test]
 fn a_page_that_never_says_takes_its_place_after_a_while() {
     let (mut r, slot, _) = joined_late();
-    run(&mut r, ticks(LOAD_WAIT_MS) - 1);
+    run(&mut r, ticks(LOAD_ALONE_MS) - 1);
     assert!(!r.there(slot as usize));
     run(&mut r, 2);
     assert!(r.there(slot as usize));

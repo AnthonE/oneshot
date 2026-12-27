@@ -25,7 +25,7 @@ use sim::movement::Body;
 use sim::vehicle::Vehicle;
 use sim::world::Rules;
 
-pub const PROTO_VER: u16 = 39;
+pub const PROTO_VER: u16 = 40;
 /// What every lobby ticket starts with (the server makes them, `auth.rs`;
 /// the client reads one's own fields back to know whose it is).
 pub const TICKET_PREFIX: &str = "os1.";
@@ -2035,7 +2035,29 @@ pub enum Msg {
         open: u16,
         online: u16,
     },
+    /// Server → a lobby, on joining and when it changes: the next match
+    /// night (`server::night`).
+    Night(Night),
 }
+
+/// A match night ([`Msg::Night`]): the hour this game's people come to play
+/// together. Its start is told by how far off it is, so a page whose clock is
+/// wrong still counts down to the right moment.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Night {
+    /// Seconds until it starts; negative, since it did.
+    pub in_s: i32,
+    /// How long it runs, in minutes. 0: no night is set.
+    pub mins: u16,
+    /// What is played: open to all from a while before it until it ends.
+    pub mode: u8,
+    /// Its event in the game's Discord. 0: it has none.
+    pub event: u64,
+}
+
+/// How long before a match night its doors open, seconds: its mode is open
+/// to all, and the title picks it.
+pub const NIGHT_DOORS_S: u32 = 30 * 60;
 
 /// What a lobby's wallet owns ([`Msg::Wardrobe`]): a bit an item, by the id
 /// the wire carries ([`SKINS`], [`HEADWEAR`], [`FOOTWEAR`]); the standard
@@ -2457,6 +2479,14 @@ pub fn encode_msg(m: &Msg, out: &mut [u8]) -> R<usize> {
             w.write(*open as u32, 16)?;
             w.write(*online as u32, 16)?;
         }
+        Msg::Night(n) => {
+            w.write(27, 8)?;
+            w.write(n.in_s as u32, 32)?;
+            w.write(n.mins as u32, 16)?;
+            w.write(n.mode as u32, 8)?;
+            w.write((n.event >> 32) as u32, 32)?;
+            w.write(n.event as u32, 32)?;
+        }
         Msg::Wardrobe(d) => {
             w.write(24, 8)?;
             w.write_bit(d.wallet)?;
@@ -2718,6 +2748,12 @@ pub fn decode_msg(buf: &[u8]) -> R<Msg> {
             open: r.read(16)? as u16,
             online: r.read(16)? as u16,
         },
+        27 => Msg::Night(Night {
+            in_s: r.read(32)? as i32,
+            mins: r.read(16)? as u16,
+            mode: r.read(8)? as u8,
+            event: (r.read(32)? as u64) << 32 | r.read(32)? as u64,
+        }),
         24 => Msg::Wardrobe(Wardrobe {
             wallet: r.read_bit()?,
             known: r.read_bit()?,

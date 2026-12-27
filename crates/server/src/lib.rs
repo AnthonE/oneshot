@@ -19,6 +19,7 @@
 //! files go to a tokio task for the same reason.
 
 pub mod auth;
+pub mod bell;
 pub mod bugs;
 pub mod cup;
 pub mod elo;
@@ -27,6 +28,7 @@ pub mod health;
 pub mod http;
 pub mod lobby;
 pub mod net;
+pub mod night;
 pub mod online;
 pub mod outlet;
 pub mod party;
@@ -263,6 +265,11 @@ pub struct Config {
     pub bugs: Option<PathBuf>,
     /// Where how far visitors get is counted (`visits.rs`). None: nowhere.
     pub visits: Option<PathBuf>,
+    /// The file that sets the next match night (`night.rs`), and the one
+    /// that names the Discord webhook told of it and of who plays
+    /// (`bell.rs`). Either may come and go while the server runs.
+    pub night: Option<PathBuf>,
+    pub discord: Option<PathBuf>,
     /// Where players reach the game (`host:port`), told to the page in
     /// `server.json`. None: the host the page was asked on, at the bound
     /// port.
@@ -357,6 +364,8 @@ impl Default for Config {
             replays: None,
             bugs: None,
             visits: None,
+            night: None,
+            discord: None,
             public_addr: None,
             allow_origins: Vec::new(),
             capacity: 256,
@@ -405,6 +414,10 @@ pub struct Ctx {
     /// by (`playlist`; the sim writes them every second).
     pub open_modes: AtomicU16,
     pub online: AtomicUsize,
+    /// The matches a stranger can walk into with people in them (the sim
+    /// writes them every second), and the match night set, if one is.
+    playing: std::sync::Mutex<Vec<bell::Playing>>,
+    night: std::sync::Mutex<Option<night::Night>>,
     /// What `server.json` says.
     pub public_addr: Option<String>,
     pub live_file: Option<PathBuf>,
@@ -445,6 +458,33 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    pub fn playing(&self) -> Vec<bell::Playing> {
+        self.playing.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The match night set, till it is over.
+    pub fn night(&self) -> Option<night::Night> {
+        let n = *self.night.lock().unwrap_or_else(|e| e.into_inner());
+        n.filter(|n| auth::now_unix() < n.ends())
+    }
+
+    pub fn set_night(&self, n: Option<night::Night>) {
+        *self.night.lock().unwrap_or_else(|e| e.into_inner()) = n;
+    }
+
+    /// Whether new players are sent to this slot: what speaks for both
+    /// (`bell`) speaks from that one alone.
+    pub async fn is_live(&self) -> bool {
+        if self.draining.load(Ordering::Relaxed) {
+            return false;
+        }
+        let (Some(f), Some(us)) = (&self.live_file, &self.public_addr) else {
+            return true;
+        };
+        let live = tokio::fs::read_to_string(f).await.ok();
+        live.and_then(|s| http::live_addr(&s)).is_none_or(|l| l == *us)
+    }
+
     /// What is true now, for `/health.json` and the journal.
     pub fn now(&self) -> health::Now {
         health::Now {
@@ -601,6 +641,8 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
             playlist::open(0, 0)
         }),
         online: AtomicUsize::new(0),
+        playing: std::sync::Mutex::default(),
+        night: std::sync::Mutex::default(),
         public_addr: cfg.public_addr.clone(),
         live_file: cfg.live_file.clone(),
         counts: Arc::new(outlet::Counts::default()),
@@ -644,6 +686,15 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
         .map_err(|e| e.to_string())?;
     tokio::spawn(jobs(ctx.clone(), jobs_rx));
     tokio::spawn(journal(ctx.clone()));
+    if let Some(f) = &cfg.night {
+        // Once before anything reads it: a night not read yet isn't one
+        // called off.
+        let read = night::look(&ctx, f, None).await;
+        tokio::spawn(night::keep(ctx.clone(), f.clone(), read));
+    }
+    if let Some(f) = &cfg.discord {
+        tokio::spawn(bell::ring(ctx.clone(), f.clone()));
+    }
     if ctx.elo_queue {
         tokio::spawn(eloqueue::poller(ctx.clone()));
     }
@@ -976,6 +1027,126 @@ impl Recent {
     }
 }
 
+/// Those a match has just ended for. Each asks for the next by themselves,
+/// and they go to it together: not into the first match with a seat, which
+/// may hold all of them but one.
+struct Ended {
+    /// The match, by its id, and its mode, which stays open till they have
+    /// asked.
+    id: String,
+    mode: u8,
+    who: Vec<Who>,
+    until: Instant,
+    /// The match they go to, by its id, in each mode one of them asked for.
+    next: Vec<(u8, String)>,
+}
+
+/// One of an [`Ended`]'s people.
+struct Who {
+    /// Who they are ([`Recent::key`]).
+    key: String,
+    /// The party they were seated in it with. 0: none.
+    party: u32,
+    coming: Coming,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Coming {
+    /// Reading the report.
+    Here,
+    /// Off it since: about to ask, if they are at all.
+    Left(Instant),
+    Asked,
+}
+
+/// How long after its end a match's people are taken as coming from it, and
+/// how long after leaving its report one is taken as about to ask.
+const ENDED_FOR: Duration = Duration::from_secs(60);
+const ASKS_WITHIN: Duration = Duration::from_secs(5);
+
+impl Ended {
+    fn of(r: &Live, now: Instant) -> Ended {
+        let who = |s: usize| {
+            let (code, seated) = r.codes[s];
+            Some(Who {
+                key: r.links[s].and(Recent::key(r.players[s].as_ref(), code))?,
+                party: if seated { code } else { 0 },
+                coming: Coming::Here,
+            })
+        };
+        Ended {
+            id: r.id.clone(),
+            mode: r.mode,
+            who: (0..MAX_FIGHTERS).filter_map(who).collect(),
+            until: now + ENDED_FOR,
+            next: Vec::new(),
+        }
+    }
+
+    /// `key`'s place in it moves on: off the report, or asked.
+    fn moves(&mut self, key: &str, to: Coming) {
+        let still = |c: &Coming| match to {
+            Coming::Left(_) => *c == Coming::Here,
+            _ => *c != Coming::Asked,
+        };
+        if let Some(w) = self.who.iter_mut().find(|w| w.key == key && still(&w.coming)) {
+            w.coming = to;
+        }
+    }
+
+    /// The report is closed: whoever was still reading it asks now or never.
+    fn closed(&mut self, now: Instant) {
+        for w in self.who.iter_mut().filter(|w| w.coming == Coming::Here) {
+            w.coming = Coming::Left(now);
+        }
+    }
+
+    /// How many are still to ask, as far as can be told.
+    fn coming(&self, now: Instant) -> usize {
+        self.who.iter().filter(|w| w.is_coming(now)).count()
+    }
+
+    /// The parties of which all are still to ask, and how many each is: one
+    /// that has lost somebody may not come at all (its leader starts it).
+    fn parties(&self, now: Instant) -> Vec<(u32, u8)> {
+        let mut out: Vec<(u32, u8)> = Vec::new();
+        for w in self.who.iter().filter(|w| w.party != 0) {
+            match out.iter_mut().find(|p| p.0 == w.party) {
+                Some(p) => p.1 += 1,
+                None => out.push((w.party, 1)),
+            }
+        }
+        let whole = |code: u32| self.who.iter().filter(|w| w.party == code).all(|w| w.is_coming(now));
+        out.retain(|&(code, n)| n > 1 && whole(code));
+        out
+    }
+}
+
+impl Who {
+    fn is_coming(&self, now: Instant) -> bool {
+        match self.coming {
+            Coming::Here => true,
+            Coming::Left(t) => now.duration_since(t) < ASKS_WITHIN,
+            Coming::Asked => false,
+        }
+    }
+}
+
+/// Seats open on `team` (None: anywhere) of `r` to a hello of party `code`
+/// (0: none): less those kept for other parties, wherever they are kept.
+fn free(r: &Live, team: Option<u8>, code: u32) -> usize {
+    let on = |team: Option<u8>| {
+        let kept = r
+            .holds
+            .iter()
+            .filter(|h| h.code != code && (team.is_none() || h.team == team));
+        r.room
+            .open_seats(team)
+            .saturating_sub(kept.map(|h| h.left as usize).sum())
+    };
+    on(None).min(on(team))
+}
+
 /// Puts a room in the first free place; returns where.
 fn place_room(rooms: &mut Vec<Option<Live>>, live: Live) -> usize {
     if let Some(i) = rooms.iter().position(|r| r.is_none()) {
@@ -1013,33 +1184,53 @@ impl Sim {
     /// A new room: fresh salt (never seen until the end) and a seed drawn
     /// apart from it (what clients watch: spawn picks, bots).
     fn new_room(&self, mode: u8, ranked: bool, avoid: &[u8]) -> Room {
-        self.new_room_custom(mode, ranked, proto::party::Custom::default(), avoid)
+        self.new_room_custom(mode, ranked, proto::party::Custom::default(), None, avoid)
     }
 
-    /// Which casual modes are open (`playlist`), by the players online: a
-    /// page on the title holds a lobby, one in a match a seat too.
-    fn open_modes(&self, rooms: &[Option<Live>]) {
+    /// Which casual modes are open (`playlist`), by the players online (a
+    /// page on the title holds a lobby, one in a match a seat too) and the
+    /// match night; and who plays what, for the bell.
+    fn open_modes(&self, rooms: &[Option<Live>], ended: &[Ended], at: Instant) {
         let online = self.ctx.lobby.online().max(self.ctx.gate.players());
-        let live = rooms
-            .iter()
-            .flatten()
-            .filter(|r| !r.private && r.over_at.is_none() && r.links.iter().any(Option::is_some))
-            .fold(0u16, |m, r| m | playlist::bit(r.mode));
+        let people = |r: &Live| r.links.iter().flatten().count();
+        let with_people = || rooms.iter().flatten().filter(|r| !r.private && people(r) > 0);
+        // One just ended counts till its people have asked for the next.
+        let asking = ended.iter().filter(|e| e.coming(at) > 0).map(|e| e.mode);
+        let live = with_people().map(|r| r.mode).chain(asking);
+        let live = live.fold(0u16, |m, mode| m | playlist::bit(mode));
+        let walk_in = |r: &&Live| r.over_at.is_none() && proto::party::shared(r.mode);
+        let playing: Vec<bell::Playing> = with_people()
+            .filter(walk_in)
+            .map(|r| bell::Playing {
+                mode: r.mode,
+                map: r.room.world.map.name,
+                people: people(r),
+            })
+            .collect();
+        let night = self.ctx.night().filter(|n| n.doors(auth::now_unix()));
         let open = if self.cfg.all_modes {
             playlist::ALL
         } else {
-            playlist::open(online, live)
+            playlist::open(online, live) | night.map_or(0, |n| playlist::bit(n.mode))
         };
+        *self.ctx.playing.lock().unwrap_or_else(|e| e.into_inner()) = playing;
         self.ctx.open_modes.store(open, Ordering::Relaxed);
         self.ctx.online.store(online, Ordering::Relaxed);
     }
 
     /// [`Sim::new_room`], with a private match's own map, score and clock
-    /// over the mode's. A map that doesn't exist, or one with no flags for
+    /// over the mode's (or, of a public one, a match night's `clock_ms`). A map that doesn't exist, or one with no flags for
     /// Capture the Flag, is the server's pick, off the maps in `avoid` (what
     /// those it seats played last, newest first) where the rotation has
     /// others.
-    fn new_room_custom(&self, mode: u8, ranked: bool, custom: proto::party::Custom, avoid: &[u8]) -> Room {
+    fn new_room_custom(
+        &self,
+        mode: u8,
+        ranked: bool,
+        custom: proto::party::Custom,
+        clock_ms: Option<u32>,
+        avoid: &[u8],
+    ) -> Room {
         self.ctx.health.matches.fetch_add(1, Ordering::Relaxed);
         let salt = (random_u64(), random_u64());
         let seed = random_u64();
@@ -1058,7 +1249,8 @@ impl Sim {
         if !rules.gun_game {
             rules.score_limit = custom.score_limit().unwrap_or(rules.score_limit);
         }
-        rules.time_limit_ms = custom.time_limit_ms().unwrap_or(rules.time_limit_ms);
+        let clock = custom.time_limit_ms().or(clock_ms);
+        rules.time_limit_ms = clock.unwrap_or(rules.time_limit_ms);
         let chosen = custom
             .map
             .and_then(|id| sim::maps::ALL.iter().find(|d| d.id == id))
@@ -1138,6 +1330,7 @@ impl Sim {
         let mut q = queue::Queue::default();
         let mut gathers = queue::Gathers::default();
         let mut recent = Recent::default();
+        let mut ended: Vec<Ended> = Vec::new();
         let mut last_second = Instant::now();
         let mut seconds: u64 = 0;
 
@@ -1193,17 +1386,6 @@ impl Sim {
                         for r in rooms.iter_mut().flatten() {
                             r.holds.retain(|h| h.left > 0 && h.until > now);
                         }
-                        // Seats open on `team` to a hello of party `code`
-                        // (0: none): less those kept for other parties.
-                        let free = |r: &Live, team: Option<u8>, code: u32| {
-                            let kept: usize = r
-                                .holds
-                                .iter()
-                                .filter(|h| h.code != code && (team.is_none() || h.team == team))
-                                .map(|h| h.left as usize)
-                                .sum();
-                            r.room.open_seats(team).saturating_sub(kept)
-                        };
                         // A party's room: where a member sits now, seated as
                         // the party, on that member's side, while it has a
                         // seat; as private as the start says. Else where one
@@ -1250,20 +1432,58 @@ impl Sim {
                         };
                         let need = party.map_or(1, |p| p.size as usize);
                         let private = party.is_some_and(|p| p.private);
+                        // On a match night everyone meets: a party no side
+                        // has room for sits on both.
+                        let night = self.ctx.night();
+                        let night = night.filter(|n| n.mode == mode && n.doors(auth::now_unix()));
+                        // The match they come from, if one has just ended for
+                        // them; where its others went; how many are to come.
+                        let key = Recent::key(player.as_ref(), code);
+                        let from = key.as_ref().and_then(|k| {
+                            ended
+                                .iter()
+                                .rposition(|e| e.until > now && e.who.iter().any(|w| w.key == *k))
+                        });
+                        if let (Some(e), Some(k)) = (from, &key) {
+                            ended[e].moves(k, Coming::Asked);
+                        }
+                        // Not for one off to play something else, alone.
+                        let from = from.filter(|&e| ended[e].mode == mode || night.is_some());
+                        // Where they went, while it takes anyone.
+                        let there = |id: &str| {
+                            let r = rooms.iter().flatten().find(|r| r.id == id);
+                            r.is_some_and(|r| live_room(r) && free(r, None, 0) > 0)
+                        };
+                        let after = from
+                            .and_then(|e| ended[e].next.iter().find(|n| n.0 == mode))
+                            .map(|n| n.1.clone())
+                            .filter(|id| there(id));
+                        // Of a party with no room there, only itself.
+                        let whole = match (from, &after) {
+                            (Some(e), None) => ended[e].coming(now) + 1,
+                            _ => 1,
+                        };
                         // Free for all, Gun Game and Big Team are shared: a
-                        // room still playing with seats for all of us, else
-                        // a new room. A party alone always gets its own.
-                        let open = (mode != MODE_CASUAL && !private)
-                            .then(|| {
-                                rooms.iter().enumerate().find_map(|(i, r)| {
-                                    let r = r.as_ref()?;
-                                    if !live_room(r) || r.private {
-                                        return None;
-                                    }
-                                    side_for(r, need).map(|t| (i, t))
-                                })
+                        // room still playing with seats for all of us (and
+                        // for those we come with), else a new room. A party
+                        // alone always gets its own.
+                        let shared = mode != MODE_CASUAL && !private;
+                        let find = |all: usize, both: bool, is: &dyn Fn(&Live) -> bool| {
+                            rooms.iter().enumerate().find_map(|(i, r)| {
+                                let r = r.as_ref().filter(|r| shared && !r.private && live_room(r) && is(r))?;
+                                if free(r, None, pcode) < all.max(need) {
+                                    return None;
+                                }
+                                let team = side_for(r, need).or((both && night.is_some()).then_some(None));
+                                team.map(|t| (i, t))
                             })
-                            .flatten();
+                        };
+                        let open = after
+                            .as_ref()
+                            .and_then(|id| find(1, true, &|r| r.id == *id))
+                            .or_else(|| find(whole, false, &|_| true))
+                            .or_else(|| find(whole, true, &|_| true));
+                        let alone = with_party.is_none();
                         let (i, team) = match with_party.or(open) {
                             Some(at) => at,
                             None => {
@@ -1274,7 +1494,8 @@ impl Sim {
                                             mode,
                                             false,
                                             party.filter(|p| p.private).map_or_else(Default::default, |p| p.custom),
-                                            &recent.of(Recent::key(player.as_ref(), code).as_deref()),
+                                            night.filter(|_| !private).and_then(|n| n.clock_ms()),
+                                            &recent.of(key.as_deref()),
                                         ),
                                         id: format!("os-c{:016x}", random_u64()),
                                         mode,
@@ -1314,8 +1535,29 @@ impl Sim {
                             }
                             continue;
                         };
-                        if let Some(k) = Recent::key(player.as_ref(), code) {
+                        if let Some(k) = key {
                             recent.note(k, live.room.world.map.id, now);
+                        }
+                        // Where one of them went, the rest go; not after one
+                        // who went to their party. Each party among them
+                        // keeps seats there, on one side, till it comes.
+                        if let Some(e) = from.filter(|_| shared && alone && after.is_none()) {
+                            ended[e].next.retain(|n| n.0 != mode);
+                            ended[e].next.push((mode, live.id.clone()));
+                            for (code, n) in ended[e].parties(now) {
+                                let there = live.holds.iter().any(|h| h.code == code);
+                                let side = |t: &u8| free(live, Some(*t), code);
+                                let best = [0u8, 1].into_iter().max_by_key(|t| (side(t), std::cmp::Reverse(*t)));
+                                let team = best.filter(|_| live.room.world.rules.teams);
+                                if !there && free(live, team, code) >= n as usize {
+                                    live.holds.push(Hold {
+                                        code,
+                                        team,
+                                        left: n,
+                                        until: now + PARTY_HOLD,
+                                    });
+                                }
+                            }
                         }
                         live.links[slot as usize] = Some(session);
                         // Alone, a party's code only makes them watchable by
@@ -1524,6 +1766,13 @@ impl Sim {
                         }
                         let Some((i, slot)) = s.at else { continue };
                         let Some(r) = rooms[i].as_mut() else { continue };
+                        let over = r.over_at.is_some();
+                        let key = Recent::key(r.players[slot as usize].as_ref(), r.codes[slot as usize].0);
+                        if let (true, Some(k)) = (over, key) {
+                            for e in ended.iter_mut().filter(|e| e.id == r.id) {
+                                e.moves(&k, Coming::Left(now));
+                            }
+                        }
                         r.links[slot as usize] = None;
                         r.codes[slot as usize] = (0, false);
                         // What they did before they left counts; the match
@@ -1538,7 +1787,6 @@ impl Sim {
                         // cup waits on its result. So does a ranked match:
                         // its result is reported (a match left at 2–10 is
                         // still lost), never dropped.
-                        let over = r.over_at.is_some();
                         if over && proto::party::shared(r.mode) {
                             self.ctx.lobby.parties().off(session);
                         }
@@ -1598,7 +1846,7 @@ impl Sim {
                 if seconds % ROSTER_EVERY_S == 1 {
                     let _ = self.jobs.send(Job::Roster(roster(&sessions, &rooms)));
                 }
-                self.open_modes(&rooms);
+                self.open_modes(&rooms, &ended, now);
                 while let Some(sides) = q.form(now) {
                     let id = format!("os-{:016x}", random_u64());
                     self.seat_ranked(&sides, id, &mut rooms, &mut sessions, &mut recent, now);
@@ -1708,6 +1956,9 @@ impl Sim {
                     let n = cups[ci].as_ref().map_or(0, |c| c.heats.get(h).map_or(0, |x| x.0.len()));
                     heats_done.push((ci, h, r.id.clone(), r.room.world.score[..n].to_vec()));
                 }
+                for e in ended.iter_mut().filter(|e| e.id == r.id) {
+                    e.closed(now);
+                }
                 *entry = None;
             }
             // Then every other room steps, side by side on the pool. Rooms
@@ -1722,6 +1973,12 @@ impl Sim {
                 }
                 _ => rooms.iter_mut().filter_map(Option::as_mut).for_each(step),
             }
+            ended.retain(|e| e.until > now);
+            let just = rooms
+                .iter()
+                .flatten()
+                .filter(|r| r.over_at == Some(now) && proto::party::shared(r.mode) && !r.private);
+            ended.extend(just.map(|r| Ended::of(r, now)));
             for (ci, h, id, scores) in heats_done {
                 let Some(c) = cups[ci].as_mut() else { continue };
                 let members = c.heats.get(h).map(|x| x.0.clone()).unwrap_or_default();

@@ -359,6 +359,8 @@ async fn two_slots_hand_new_players_from_the_old_to_the_new() {
     std::fs::write(&live, "\",\"hash\":\"x").unwrap();
     assert_eq!(addr_of(&a).await, "game.example:61250");
     std::fs::write(&live, "game.example:61251").unwrap();
+    // And B alone rings the bell.
+    assert_eq!((a.ctx.is_live().await, b.ctx.is_live().await), (false, true));
 
     // A page that got its nonce from A signs in at B.
     let (_, _, body) = get(a.http.unwrap().port(), "/nonce", None).await;

@@ -5,6 +5,7 @@
 //! [--slug oneshot] [--domain host]…
 //! [--elo-pubkey <base64>] [--elo-origin https://elopros.com]
 //! [--elo-key server.pem --elo-key-id eu-1] [--replays dir] [--bugs dir] [--visits dir]
+//! [--night night.json] [--discord discord.json]
 //! [--public-addr host:port] [--allow-origin https://elopros.com]…
 //! [--capacity 256] [--drain-max 900] [--big-snapshot-hz 64] [--no-delta] [--no-far-rates]
 //! [--nonce-key file] [--live-file file] [--roster-dir dir] [--roster-key file]
@@ -76,6 +77,8 @@ fn main() {
     // By the slot's own `slot.env`, not a flag of the unit both slots share:
     // an older build brought back on that unit dies on a flag it hasn't.
     cfg.visits = std::env::var_os("ONESHOT_VISITS").map(Into::into);
+    cfg.night = std::env::var_os("ONESHOT_NIGHT").map(Into::into);
+    cfg.discord = std::env::var_os("ONESHOT_DISCORD").map(Into::into);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| die(&format!("{a} needs a value")));
@@ -141,6 +144,8 @@ fn main() {
             "--replays" => cfg.replays = Some(val().into()),
             "--bugs" => cfg.bugs = Some(val().into()),
             "--visits" => cfg.visits = Some(val().into()),
+            "--night" => cfg.night = Some(val().into()),
+            "--discord" => cfg.discord = Some(val().into()),
             "--public-addr" => cfg.public_addr = Some(val()),
             "--allow-origin" => cfg.allow_origins.push(val().trim_end_matches('/').to_string()),
             "--capacity" => cfg.capacity = val().parse().unwrap_or_else(|_| die("--capacity is a count")),

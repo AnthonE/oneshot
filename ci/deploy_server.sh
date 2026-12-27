@@ -98,7 +98,9 @@ for b in oneshot-server oneshot-replay oneshot-review; do
 done
 put "$SLOT/slot.env" "GAME_PORT=$GPORT
 HTTP_PORT=$(http_port $NEW)
-ONESHOT_VISITS=$DATA/visits"
+ONESHOT_VISITS=$DATA/visits
+ONESHOT_NIGHT=$DATA/night.json
+ONESHOT_DISCORD=$DATA/discord.json"
 # The locations name nginx's `oneshot_bugs` zone, which only the box's own
 # http-level config can define (ops/README.md step 4). Staged without it, the
 # box's next nginx reload (Gates' too) would fail: then the old file stays.

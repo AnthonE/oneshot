@@ -519,6 +519,12 @@ fn msgs() -> Vec<Msg> {
             open: 1 << MODE_FFA | 1 << MODE_CASUAL,
             online: 13,
         },
+        Msg::Night(Night {
+            in_s: -754,
+            mins: 120,
+            mode: MODE_SIEGE,
+            event: 0x1234_5678_9abc_def0,
+        }),
     ]
 }
 
@@ -771,12 +777,12 @@ fn the_bytes_match_their_goldens() {
     let want: &[u64] = &[
         0xb287_47c7_3c1e_0efc,
         0xe43b_5bca_bba3_715d,
-        0xb422_8565_ea86_25c5,
-        0x611e_bb0e_7597_5e5b,
+        0xc9ff_38f4_8ccb_6ac6,
+        0x8ebc_36b9_e70c_9112,
         0x7ebe_34b8_2c10_f2d0,
         0xec88_5efc_d9ac_e183,
         0x0f4a_a0e7_f967_a718,
-        0x6d71_f4eb_6e3b_b550,
+        0x3836_d892_49c3_8801,
         0x0835_ec07_b4ee_4fb0,
         0x27e4_471c_ac0a_7864,
         0x0294_d707_7d31_6639,
@@ -801,6 +807,7 @@ fn the_bytes_match_their_goldens() {
         0x451f_c0f0_80a6_2b96,
         0xaf63_d44c_8601_def4,
         0x8ec0_53de_d767_8611,
+        0x4441_7c75_d4b4_3561,
         0x0d85_126a_d44c_57b3,
     ];
     assert_eq!(got, want, "PROTO_VER {PROTO_VER}: got {got:#018x?}");

@@ -197,6 +197,66 @@ async fn few_online_play_big_team_whatever_else_they_ask() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_match_night_opens_its_mode_to_the_first_who_come() {
+    let now = server::auth::now_unix();
+    let file = std::env::temp_dir().join(format!("oneshot-night-{}.json", std::process::id()));
+    std::fs::write(
+        &file,
+        format!("{{\"at\": {}, \"mins\": 60, \"mode\": \"siege\"}}", now + 600),
+    )
+    .unwrap();
+    let h = server::run(server::Config {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        http: None,
+        night: Some(file.clone()),
+        ..server::Config::default()
+    })
+    .await
+    .unwrap();
+    // The file is read, and the sim's next second opens the doors.
+    let siege = server::playlist::bit(proto::MODE_SIEGE);
+    let open = || h.ctx.open_modes.load(std::sync::atomic::Ordering::Relaxed) & siege != 0;
+    for _ in 0..50 {
+        if open() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (a, _sa, _ra, _ca) = hello(&h, proto::MODE_SIEGE, "first").await;
+    let Msg::Welcome { rules, .. } = a else {
+        panic!("not welcomed")
+    };
+    assert!(rules.siege, "alone, and in the night's own mode: {rules:?}");
+
+    // A title is told how far off it is, and when it is called off.
+    let (first, _st, mut rt, _ct) = hello(&h, proto::MODE_LOBBY, "title").await;
+    let mut told = vec![first];
+    let night = |m: &Msg| match m {
+        Msg::Night(n) => Some(*n),
+        _ => None,
+    };
+    for off in [false, true] {
+        if off {
+            h.ctx.set_night(None);
+        }
+        let n = loop {
+            if let Some(n) = told.drain(..).find_map(|m| night(&m)) {
+                break n;
+            }
+            let m = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut rt)).await;
+            told.push(m.expect("told in time").expect("the line is open"));
+        };
+        if off {
+            assert_eq!(n, proto::Night::default());
+        } else {
+            assert_eq!((n.mins, n.mode, n.event), (60, proto::MODE_SIEGE, 0));
+            assert!((560..=600).contains(&n.in_s), "{n:?}");
+        }
+    }
+    let _ = std::fs::remove_file(&file);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn gun_game_is_shared_and_bots_fill_the_rest() {
     let h = server::run(server::Config {
         bind: "127.0.0.1:0".parse().unwrap(),

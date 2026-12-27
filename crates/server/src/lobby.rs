@@ -218,6 +218,17 @@ fn modes(ctx: &Ctx, session: u64, last: &mut Option<Msg>) {
     }
 }
 
+/// Tells `session` of the next match night (`night`), unless that is the one
+/// it was last told of. How far off it is moves by itself.
+fn night(ctx: &Ctx, session: u64, last: &mut Option<Option<crate::night::Night>>) {
+    let n = ctx.night();
+    if *last != Some(n) {
+        *last = Some(n);
+        let m = n.map_or_else(proto::Night::default, |n| n.msg(crate::auth::now_unix()));
+        ctx.lobby.send(vec![(session, Msg::Night(m))]);
+    }
+}
+
 /// One page's lobby: it is `who` (checked by the caller), named `name`,
 /// asking for the party `want` (0: none). Returns when the page goes.
 #[allow(clippy::too_many_arguments)]
@@ -246,6 +257,9 @@ pub async fn session(
     };
     crate::send_msg(&tx, &ticket(&who));
     ctx.lobby.outs().insert(session, (tx, conn.clone()));
+    // At once, before anything is asked of Elo Pros: PLAY goes by it.
+    let mut night_told = None;
+    night(&ctx, session, &mut night_told);
 
     // Friends first: a friends-only party they ask for needs them.
     let rows = if who.signed() {
@@ -287,11 +301,13 @@ pub async fn session(
         }
     }
     ctx.lobby.send(out);
+    // The last of what PLAY goes by: the title waits for it (`front.rs`,
+    // `unheard`), and for none of the lookups after.
+    let mut modes_told = None;
+    modes(&ctx, session, &mut modes_told);
     let mut told = Vec::new();
     friends(&ctx, session, &who, false, &mut told).await;
     wardrobe(&ctx, session, &who).await;
-    let mut modes_told = None;
-    modes(&ctx, session, &mut modes_told);
 
     // Voice, straight from this reader to the party.
     let vctx = ctx.clone();
@@ -389,6 +405,7 @@ pub async fn session(
                 }
             }
             _ = drain_check.tick() => {
+                night(&ctx, session, &mut night_told);
                 modes(&ctx, session, &mut modes_told);
                 // Going down: the page moves to the live slot, and takes
                 // the party's code there.

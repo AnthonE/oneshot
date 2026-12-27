@@ -22,7 +22,7 @@ differences a ranked game needs:
 | Certificate | `/home/master/oneshot-certs/{fullchain,privkey}.pem` | Let's Encrypt for `game.elopros.com`, copied by `certbot-deploy-hook.sh` |
 | Binaries | `/home/master/oneshot-deploy/{a,b}/` with each slot's `slot.env` | `ci/deploy_server.sh` |
 | `online.json`, `status.json` | `https://game.elopros.com/oneshot/…` | either slot, for both: each writes its roster to `oneshot-data/online/` (`--roster-dir`) |
-| Data, shared | `/home/master/oneshot-data/` | `replays/` (with `review/`, `cups/`, `unreported/`), `bugs/`, `visits/`, `server.pem`, `nonce.key`, `live`, `online/` |
+| Data, shared | `/home/master/oneshot-data/` | `replays/` (with `review/`, `cups/`, `unreported/`), `bugs/`, `visits/`, `server.pem`, `nonce.key`, `live`, `online/`, `night.json`, `discord.json` (secret) |
 
 No Docker; no `cargo` at run time. A slot runs its own staged binary, never
 the checkout, and never the other slot's.
@@ -162,6 +162,26 @@ renamed or removed; dropping it archives it on their profile.
   (`crates/server/src/visits.rs`). It needs nginx's `/oneshot/visit`
   location: after the first deploy that has it, `sudo nginx -t && sudo
   systemctl reload nginx`.
+- **Match night** (`ops/night.sh`, on this box; its head lists the flags):
+  `ops/night.sh "sat 15:00" America/New_York` says when that is for players
+  elsewhere and prints the words to post; `--go` sets it. Every title counts
+  down to it in its player's own time within seconds, with no deploy. Its
+  mode opens half an hour ahead however few are on, and the title and the
+  next match go to it till it ends. `--clock 12` has its matches run that
+  many minutes instead of the mode's own (Siege's 25). `--off` calls it off.
+  Post the plain link it prints, not a party's: a party of eight is one side
+  against bots, while people who press PLAY are spread over both. A match
+  takes sixteen, and a seventeenth starts another. A Discord event
+  collects who is coming ("Interested") and tells them when it starts:
+  `--event <its link>` has the title's DISCORD button open it.
+- **The bell:** `ops/night.sh --webhook` asks for a Discord webhook's address
+  (the channel's settings, Integrations) and `--ring` tries it. From then on
+  one message there says who is playing (counts, never names), edited as they
+  come and go, a new one every half hour at most; `--role <id>` is pinged as a
+  match night's doors open, half an hour ahead, and as it starts, nothing
+  else. A night called off or moved says so where it was told of. The address
+  is a secret: whoever has it can post there. It is in `discord.json` alone,
+  never in a log; `discord.said.json` beside it is what the bell has said.
 - **Health:** `curl -s https://game.elopros.com/oneshot/health.json`: joins,
   refusals by code (`proto::REFUSE_*`), late and skipped ticks, tick p50/p99/max,
   snapshot drops, cut sessions, loss and round trip, since that slot started.

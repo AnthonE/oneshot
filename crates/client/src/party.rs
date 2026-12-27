@@ -78,6 +78,8 @@ pub struct PartyView {
     /// The casual modes the server has open, a bit a mode, and how many
     /// are online (`Msg::Modes`; none till it has said).
     pub modes: Option<(u16, u16)>,
+    /// The next match night, if one is set (`Msg::Night`).
+    pub night: Option<crate::night::Night>,
     /// The last invite: who, and their party's code.
     pub invite: Option<(String, u32)>,
     /// The last thing the party said no to.
@@ -123,6 +125,15 @@ impl PartyView {
             || self
                 .modes
                 .is_none_or(|(open, _)| open & 1u16.checked_shl(id as u32).unwrap_or(0) != 0)
+    }
+
+    /// The mode a match night has us in, `picked` being when we last picked
+    /// one ourselves: not a party playing in a room of its own, or too big
+    /// for it.
+    pub fn night_mode(&self, picked: u64) -> Option<u8> {
+        let n = self.night.filter(|_| !self.alone)?;
+        n.picks(picked, now_unix())
+            .filter(|&m| self.mode_open(m) && self.size() <= pp::most(m))
     }
 
     /// We lead (or are alone).
@@ -618,6 +629,10 @@ fn pump(
                     view.modes = Some((open, online));
                     view.touch();
                 }
+            }
+            Msg::Night(n) => {
+                view.night = crate::night::Night::told(n, now_unix());
+                view.touch();
             }
             Msg::Wardrobe(d) => {
                 if view.wardrobe != Some(d) {
