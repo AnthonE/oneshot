@@ -19,6 +19,7 @@
 //! files go to a tokio task for the same reason.
 
 pub mod auth;
+pub mod bell;
 pub mod bugs;
 pub mod cup;
 pub mod elo;
@@ -27,6 +28,7 @@ pub mod health;
 pub mod http;
 pub mod lobby;
 pub mod net;
+pub mod night;
 pub mod online;
 pub mod outlet;
 pub mod party;
@@ -263,6 +265,11 @@ pub struct Config {
     pub bugs: Option<PathBuf>,
     /// Where how far visitors get is counted (`visits.rs`). None: nowhere.
     pub visits: Option<PathBuf>,
+    /// The file that sets the next match night (`night.rs`), and the one
+    /// that names the Discord webhook told of it and of who plays
+    /// (`bell.rs`). Either may come and go while the server runs.
+    pub night: Option<PathBuf>,
+    pub discord: Option<PathBuf>,
     /// Where players reach the game (`host:port`), told to the page in
     /// `server.json`. None: the host the page was asked on, at the bound
     /// port.
@@ -357,6 +364,8 @@ impl Default for Config {
             replays: None,
             bugs: None,
             visits: None,
+            night: None,
+            discord: None,
             public_addr: None,
             allow_origins: Vec::new(),
             capacity: 256,
@@ -405,6 +414,10 @@ pub struct Ctx {
     /// by (`playlist`; the sim writes them every second).
     pub open_modes: AtomicU16,
     pub online: AtomicUsize,
+    /// The matches a stranger can walk into with people in them (the sim
+    /// writes them every second), and the match night set, if one is.
+    playing: std::sync::Mutex<Vec<bell::Playing>>,
+    night: std::sync::Mutex<Option<night::Night>>,
     /// What `server.json` says.
     pub public_addr: Option<String>,
     pub live_file: Option<PathBuf>,
@@ -445,6 +458,33 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    pub fn playing(&self) -> Vec<bell::Playing> {
+        self.playing.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The match night set, till it is over.
+    pub fn night(&self) -> Option<night::Night> {
+        let n = *self.night.lock().unwrap_or_else(|e| e.into_inner());
+        n.filter(|n| auth::now_unix() < n.ends())
+    }
+
+    pub fn set_night(&self, n: Option<night::Night>) {
+        *self.night.lock().unwrap_or_else(|e| e.into_inner()) = n;
+    }
+
+    /// Whether new players are sent to this slot: what speaks for both
+    /// (`bell`) speaks from that one alone.
+    pub async fn is_live(&self) -> bool {
+        if self.draining.load(Ordering::Relaxed) {
+            return false;
+        }
+        let (Some(f), Some(us)) = (&self.live_file, &self.public_addr) else {
+            return true;
+        };
+        let live = tokio::fs::read_to_string(f).await.ok();
+        live.and_then(|s| http::live_addr(&s)).is_none_or(|l| l == *us)
+    }
+
     /// What is true now, for `/health.json` and the journal.
     pub fn now(&self) -> health::Now {
         health::Now {
@@ -601,6 +641,8 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
             playlist::open(0, 0)
         }),
         online: AtomicUsize::new(0),
+        playing: std::sync::Mutex::default(),
+        night: std::sync::Mutex::default(),
         public_addr: cfg.public_addr.clone(),
         live_file: cfg.live_file.clone(),
         counts: Arc::new(outlet::Counts::default()),
@@ -644,6 +686,12 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
         .map_err(|e| e.to_string())?;
     tokio::spawn(jobs(ctx.clone(), jobs_rx));
     tokio::spawn(journal(ctx.clone()));
+    if let Some(f) = &cfg.night {
+        tokio::spawn(night::keep(ctx.clone(), f.clone()));
+    }
+    if let Some(f) = &cfg.discord {
+        tokio::spawn(bell::ring(ctx.clone(), f.clone()));
+    }
     if ctx.elo_queue {
         tokio::spawn(eloqueue::poller(ctx.clone()));
     }
@@ -1016,20 +1064,31 @@ impl Sim {
         self.new_room_custom(mode, ranked, proto::party::Custom::default(), avoid)
     }
 
-    /// Which casual modes are open (`playlist`), by the players online: a
-    /// page on the title holds a lobby, one in a match a seat too.
+    /// Which casual modes are open (`playlist`), by the players online (a
+    /// page on the title holds a lobby, one in a match a seat too) and the
+    /// match night; and who plays what, for the bell.
     fn open_modes(&self, rooms: &[Option<Live>]) {
         let online = self.ctx.lobby.online().max(self.ctx.gate.players());
-        let live = rooms
+        let playing: Vec<bell::Playing> = rooms
             .iter()
             .flatten()
-            .filter(|r| !r.private && r.over_at.is_none() && r.links.iter().any(Option::is_some))
-            .fold(0u16, |m, r| m | playlist::bit(r.mode));
+            .filter(|r| !r.private && r.over_at.is_none())
+            .map(|r| bell::Playing {
+                mode: r.mode,
+                map: r.room.world.map.name,
+                people: r.links.iter().flatten().count(),
+            })
+            .filter(|p| p.people > 0)
+            .collect();
+        let live = playing.iter().fold(0u16, |m, p| m | playlist::bit(p.mode));
+        let night = self.ctx.night().filter(|n| n.doors(auth::now_unix()));
         let open = if self.cfg.all_modes {
             playlist::ALL
         } else {
-            playlist::open(online, live)
+            playlist::open(online, live) | night.map_or(0, |n| playlist::bit(n.mode))
         };
+        let walk_in = playing.into_iter().filter(|p| proto::party::shared(p.mode)).collect();
+        *self.ctx.playing.lock().unwrap_or_else(|e| e.into_inner()) = walk_in;
         self.ctx.open_modes.store(open, Ordering::Relaxed);
         self.ctx.online.store(online, Ordering::Relaxed);
     }

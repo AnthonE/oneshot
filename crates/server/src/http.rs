@@ -270,7 +270,8 @@ async fn merged(ctx: &crate::Ctx) -> crate::online::Slot {
 /// Where the page connects: the live slot's address (`live`, read from
 /// `--live-file`), else the public address if we were given one (the game
 /// box behind its own name), else the host the page asked on at the bound
-/// port; and the certificate's hash only when it is ours to pin.
+/// port; the certificate's hash only when it is ours to pin; and the next
+/// match night (`night`).
 pub fn server_json(
     ctx: &crate::Ctx,
     host: &str,
@@ -285,12 +286,13 @@ pub fn server_json(
     let addr = spread(ctx, &addr);
     let hash = hash.map_or("null".to_string(), |h| format!("\"{}\"", crate::hex(&h)));
     format!(
-        "{{\"addr\":\"{addr}\",\"hash\":{hash},\"game\":\"{}\",\"signin\":{},\"proto\":{},\"domain\":\"{}\"}}",
+        "{{\"addr\":\"{addr}\",\"hash\":{hash},\"game\":\"{}\",\"signin\":{},\"proto\":{},\"domain\":\"{}\",\"night\":{}}}",
         ctx.slug,
         ctx.elo_pubkey.is_some(),
         proto::PROTO_VER,
         // The name a launcher's sign-in is for (`auth::verify_launcher`).
-        ctx.domains.first().map_or("", String::as_str)
+        ctx.domains.first().map_or("", String::as_str),
+        ctx.night().map_or_else(|| "null".into(), |n| n.json())
     )
 }
 

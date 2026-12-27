@@ -218,6 +218,17 @@ fn modes(ctx: &Ctx, session: u64, last: &mut Option<Msg>) {
     }
 }
 
+/// Tells `session` of the next match night (`night`), unless that is the one
+/// it was last told of. How far off it is moves by itself.
+fn night(ctx: &Ctx, session: u64, last: &mut Option<crate::night::Night>) {
+    let n = ctx.night();
+    if *last != n {
+        *last = n;
+        let m = n.map_or_else(proto::Night::default, |n| n.msg(crate::auth::now_unix()));
+        ctx.lobby.send(vec![(session, Msg::Night(m))]);
+    }
+}
+
 /// One page's lobby: it is `who` (checked by the caller), named `name`,
 /// asking for the party `want` (0: none). Returns when the page goes.
 #[allow(clippy::too_many_arguments)]
@@ -292,6 +303,8 @@ pub async fn session(
     wardrobe(&ctx, session, &who).await;
     let mut modes_told = None;
     modes(&ctx, session, &mut modes_told);
+    let mut night_told = None;
+    night(&ctx, session, &mut night_told);
 
     // Voice, straight from this reader to the party.
     let vctx = ctx.clone();
@@ -390,6 +403,7 @@ pub async fn session(
             }
             _ = drain_check.tick() => {
                 modes(&ctx, session, &mut modes_told);
+                night(&ctx, session, &mut night_told);
                 // Going down: the page moves to the live slot, and takes
                 // the party's code there.
                 if ctx.draining.load(Ordering::Relaxed) {
