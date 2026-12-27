@@ -151,10 +151,10 @@ pub struct Parties {
 }
 
 /// Whether a party of `n` fits `mode` ([`pp::most`]); a rated one played
-/// together takes everyone's wallet.
-pub fn fits(mode: u8, n: usize, wallets: usize) -> bool {
+/// together takes everyone signed in.
+pub fn fits(mode: u8, n: usize, signed: usize) -> bool {
     let rated = matches!(mode, proto::MODE_DOUBLES | proto::MODE_CUP);
-    n <= pp::most(mode) && (!rated || wallets == n)
+    n <= pp::most(mode) && (!rated || signed == n)
 }
 
 fn random_code() -> u32 {
@@ -587,11 +587,11 @@ impl Parties {
                 let next = arg & pp::START_NEXT != 0;
                 let goes = |s: &&Seat| s.session.is_some() && (!next || s.id == p.leader || s.stayed.is_some());
                 let here: Vec<&Seat> = p.seats.iter().filter(goes).collect();
-                let wallets = here
+                let signed = here
                     .iter()
-                    .filter(|s| proto::party::is_wallet(s.player.as_str()))
+                    .filter(|s| proto::party::is_player(s.player.as_str()))
                     .count();
-                if !fits(mode, here.len(), wallets) {
+                if !fits(mode, here.len(), signed) {
                     return Err(proto::REFUSE_PARTY_MODE);
                 }
                 let out = here
@@ -984,7 +984,7 @@ mod tests {
         assert_eq!(
             refused(&ps.act(1, pp::ACT_START, proto::MODE_DOUBLES as u32), 1),
             Some(proto::REFUSE_PARTY_MODE),
-            "ranked needs everyone's wallet"
+            "ranked needs everyone signed in"
         );
         let out = ps.act(1, pp::ACT_START, proto::MODE_BIG_TEAM as u32 | pp::START_PRIVATE);
         assert_eq!(out.len(), 2);

@@ -4,7 +4,7 @@
 //! (docs/DESIGN.md §2, §4, §11, §14; docs/SCALING.md).
 //!
 //! A casual player gets a room of their own against a bot. A ranked player
-//! (an Elo Pros pass with a wallet) waits in the queue until a match forms,
+//! (an Elo Pros pass) waits in the queue until a match forms,
 //! then plays in a room of people only; when it ends its result goes to the
 //! Elo Pros ladder and its replay to disk. Whoever signed in, ranked or not,
 //! has what they did sent to the game's stats, achievements and boards on
@@ -760,7 +760,7 @@ async fn jobs(ctx: Arc<Ctx>, mut rx: tmpsc::UnboundedReceiver<Job>) {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| d.as_secs());
                     for seat in doc["seats"].as_array().into_iter().flatten() {
-                        let Some(wallet) = seat["wallet"].as_str().filter(|w| proto::party::is_wallet(w)) else {
+                        let Some(wallet) = seat["wallet"].as_str().filter(|w| proto::party::is_player(w)) else {
                             continue;
                         };
                         let line = serde_json::json!({
