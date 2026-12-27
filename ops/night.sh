@@ -14,6 +14,7 @@
 #   ops/night.sh --webhook [--role <id>]         # where the bell rings: asks for the address, never shows it
 #   ops/night.sh --ring                          # a word through it, to hear that it works
 set -uo pipefail
+cd "$(dirname "$0")/.."
 
 DATA=${DATA:-/home/master/oneshot-data}
 SERVER=${SERVER:-https://game.elopros.com/oneshot/}
@@ -134,7 +135,8 @@ except ValueError: print(0)' "$HOURS")
   ny=$(clock America/New_York "$at"); la=$(clock America/Los_Angeles "$at")
   uk=$(clock Europe/London "$at"); de=$(clock Europe/Berlin "$at")
   echo "  which is $ny in New York, $la in Los Angeles, $uk in London, $de in Berlin"
-  echo "  $name opens to everyone at $(TZ="$ZONE" date -d "@$((at - 1800))" '+%H:%M'), however few are on"
+  doors=$(($(grep -oP 'NIGHT_DOORS_S: u32 = \K[0-9 *]+' crates/proto/src/lib.rs)))
+  echo "  $name opens to everyone at $(TZ="$ZONE" date -d "@$((at - doors))" '+%H:%M'), however few are on"
   link="$PLAY?mode=$(id_of "$MODE")"
   echo
   echo "== for Discord (everyone reads it in their own time):"
