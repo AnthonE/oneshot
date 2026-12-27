@@ -13,7 +13,8 @@
 //! target as it changes). `KILLS=1`: who killed whom, by job.
 //! `TRACE=seat,from_s,to_s`: that seat's every look. `TRUCK=i`: vehicle `i`
 //! and whoever's job is about it, every second. `STRONG=s1,s2`: those
-//! seats aim at 0.5, stand-ins for better players.
+//! seats aim at 0.5, stand-ins for better players. `CLOCK=12`: Siege on a
+//! clock of so many minutes, as a match night may set (`server::night`).
 
 // A command-line tool, not the sim: it may print, time and use a map.
 #![allow(
@@ -107,7 +108,11 @@ fn main() {
     // how a match ends shows; the rest never end.
     let siege = base.siege;
     let rules = if siege {
-        base
+        let clock = std::env::var("CLOCK").ok().and_then(|c| c.parse::<u32>().ok());
+        Rules {
+            time_limit_ms: clock.map_or(base.time_limit_ms, |m| m * 60_000),
+            ..base
+        }
     } else {
         Rules {
             score_limit: 1000,

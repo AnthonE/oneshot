@@ -9,6 +9,7 @@
 #   ops/night.sh "sat 15:00" America/New_York --go            # set it
 #       [--mode siege|big|slayer|ffa|ctf|gun]   what is played (siege)
 #       [--hours 2]                             how long it runs
+#       [--clock 12]                            how many minutes its matches run (as long as the mode's do)
 #       [--event <id>]                          its event in Discord: the title's DISCORD button opens it
 #   ops/night.sh --off                           # call it off
 #   ops/night.sh --webhook [--role <id>]         # where the bell rings: asks for the address, never shows it
@@ -54,7 +55,7 @@ esac; }
 hook() { printf 'url = "%s"\n' "$(field "$DISCORD" webhook)$SUFFIX" |
   curl -sS -m 15 -A 'DiscordBot (https://github.com/AnthonE/oneshot, 1)' -K - -w '\n%{http_code}\n' "$@"; }
 
-WHEN=; ZONE=; MODE=siege; HOURS=2; EVENT=; ROLE=; DO=show; GO=0
+WHEN=; ZONE=; MODE=siege; HOURS=2; CLOCK=; EVENT=; ROLE=; DO=show; GO=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --go) GO=1 ;;
@@ -63,6 +64,7 @@ while [ $# -gt 0 ]; do
     --ring) DO=ring ;;
     --mode) MODE=${2:-}; shift ;;
     --hours) HOURS=${2:-}; shift ;;
+    --clock) CLOCK=${2:-}; shift ;;
     --event) EVENT=${2:-}; shift ;;
     --role) ROLE=${2:-}; shift ;;
     -*) die "unknown flag: $1" ;;
@@ -125,6 +127,7 @@ set)
 try: print(round(float(sys.argv[1]) * 60))
 except ValueError: print(0)' "$HOURS")
   [ "$mins" -ge 15 ] && [ "$mins" -le 720 ] || die "--hours is a quarter of one to twelve"
+  [[ "$CLOCK" =~ ^[0-9]*$ ]] && { [ -z "$CLOCK" ] || { [ "$CLOCK" -ge 3 ] && [ "$CLOCK" -le 60 ]; }; } || die "--clock is 3 to 60, in minutes"
   # From a link to the event, its id: the last number in it.
   [ -n "$EVENT" ] && { EVENT=$(grep -oE '[0-9]{15,20}' <<<"$EVENT" | tail -1); [ -n "$EVENT" ] || die "--event is its id, or its link"; }
   now=$(date +%s); left=$((at - now))
@@ -137,6 +140,8 @@ except ValueError: print(0)' "$HOURS")
   echo "  which is $ny in New York, $la in Los Angeles, $uk in London, $de in Berlin"
   doors=$(($(grep -oP 'NIGHT_DOORS_S: u32 = \K[0-9 *]+' crates/proto/src/lib.rs)))
   echo "  $name opens to everyone at $(TZ="$ZONE" date -d "@$((at - doors))" '+%H:%M'), however few are on"
+  if [ -n "$CLOCK" ]; then echo "  its matches run $CLOCK min"
+  elif [ "$MODE" = siege ]; then echo "  its matches run Siege's own 25 min, about four in two hours (--clock 12 makes them shorter)"; fi
   link="$PLAY?mode=$(id_of "$MODE")"
   echo
   echo "== for Discord (everyone reads it in their own time):"
@@ -151,9 +156,10 @@ except ValueError: print(0)' "$HOURS")
   echo "$name night on oneshot, $(TZ=America/New_York date -d "@$at" '+%A %-d %B'): ${ny#* } New York, ${uk#* } London. $(about "$MODE"). Free, in your browser: $link"
   echo
   if [ "$GO" != 1 ]; then echo "dry run: nothing is set (--go sets it)"; exit 0; fi
-  put "$NIGHT" "$(AT=$at MINS=$mins MODE=$MODE EVENT=$EVENT python3 -c 'import json,os
+  put "$NIGHT" "$(AT=$at MINS=$mins MODE=$MODE CLOCK=$CLOCK EVENT=$EVENT python3 -c 'import json,os
 e = os.environ
 d = {"at": int(e["AT"]), "mins": int(e["MINS"]), "mode": e["MODE"]}
+if e["CLOCK"]: d["clock"] = int(e["CLOCK"])
 if e["EVENT"]: d["event"] = e["EVENT"]
 print(json.dumps(d))')"
   # The live slot says it once it has read it.

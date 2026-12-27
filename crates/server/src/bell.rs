@@ -699,6 +699,7 @@ mod tests {
             mins: 60,
             mode: MODE_SIEGE,
             event: 0,
+            clock: 0,
         });
         let few: &[Playing] = &[on(MODE_SIEGE, 3)];
         let many: &[Playing] = &[on(MODE_SIEGE, 11)];
@@ -751,6 +752,7 @@ mod tests {
             mins: 60,
             mode: MODE_SIEGE,
             event: 0,
+            clock: 0,
         });
         let mut b = Bell::default();
         let said = play(
@@ -781,6 +783,7 @@ mod tests {
             mins: 60,
             mode: MODE_SIEGE,
             event: 0,
+            clock: 0,
         };
         let begun = to.body(&Act::Begun("On.".into(), n));
         assert_eq!(begun["content"], "<@&42> On.");

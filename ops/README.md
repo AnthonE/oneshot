@@ -167,7 +167,11 @@ renamed or removed; dropping it archives it on their profile.
   elsewhere and prints the words to post; `--go` sets it. Every title counts
   down to it in its player's own time within seconds, with no deploy. Its
   mode opens half an hour ahead however few are on, and the title and the
-  next match go to it till it ends. `--off` calls it off. A Discord event
+  next match go to it till it ends. `--clock 12` has its matches run that
+  many minutes instead of the mode's own (Siege's 25). `--off` calls it off.
+  Post the plain link it prints, not a party's: a party of eight is one side
+  against bots, while people who press PLAY are spread over both. A match
+  takes sixteen, and a seventeenth starts another. A Discord event
   collects who is coming ("Interested") and tells them when it starts:
   `--event <its link>` has the title's DISCORD button open it.
 - **The bell:** `ops/night.sh --webhook` asks for a Discord webhook's address

@@ -4,10 +4,11 @@
 //! `ops/night.sh` and read again as it changes, so a date is set, moved or
 //! called off with no deploy:
 //!
-//! `{"at": 1768003200, "mins": 120, "mode": "siege", "event": "1234567890"}`
+//! `{"at": 1768003200, "mins": 120, "mode": "siege", "clock": 12, "event": "1234567890"}`
 //!
 //! `at` is when it starts (unix seconds), `mode` one a stranger can walk
-//! into ([`mode_word`]) and `event` its event in Discord, if it has one.
+//! into ([`mode_word`]); `clock` is how many minutes its matches run, if not
+//! the mode's own, and `event` its event in Discord, if it has one.
 //!
 //! Every title counts down to it (`Msg::Night`, sent by `lobby`),
 //! `server.json` says it, and Discord hears of it (`bell`). From
@@ -26,6 +27,8 @@ pub const DOORS_S: u64 = proto::NIGHT_DOORS_S as u64;
 /// How long one may run, in minutes, and how long it does unless told.
 const MINS: std::ops::RangeInclusive<u64> = 15..=720;
 const MINS_UNSAID: u64 = 120;
+/// How long its matches may run, minutes.
+const CLOCK: std::ops::RangeInclusive<u64> = 3..=60;
 /// How far off one may be set: a typo in the year is no date.
 const AHEAD_MAX_S: u64 = 400 * 24 * 3600;
 /// How often the file is looked at.
@@ -42,6 +45,8 @@ pub struct Night {
     pub mode: u8,
     /// Its event in Discord. 0: it has none.
     pub event: u64,
+    /// How many minutes its matches run. 0: as long as the mode's do.
+    pub clock: u8,
 }
 
 /// The word a mode goes by in the file; those a night can be of.
@@ -76,6 +81,13 @@ impl Night {
         let mode = (0..16u8)
             .find(|&m| mode_word(m) == Some(word))
             .ok_or("\"mode\" is siege, big, slayer, ffa, ctf or gun")?;
+        let clock = match &v["clock"] {
+            serde_json::Value::Null => 0,
+            c => c
+                .as_u64()
+                .filter(|c| CLOCK.contains(c))
+                .ok_or_else(|| format!("\"clock\" is {} to {}", CLOCK.start(), CLOCK.end()))?,
+        };
         // A Discord id is a number past what JSON's readers keep whole: text.
         let event = match &v["event"] {
             serde_json::Value::Null => 0,
@@ -89,7 +101,13 @@ impl Night {
             mins: mins as u16,
             mode,
             event,
+            clock: clock as u8,
         })
+    }
+
+    /// Its matches' clock, if it has one of its own.
+    pub fn clock_ms(&self) -> Option<u32> {
+        (self.clock > 0).then_some(self.clock as u32 * 60_000)
     }
 
     pub fn ends(&self) -> u64 {
@@ -121,8 +139,12 @@ impl Night {
             0 => "null".to_string(),
             e => format!("\"{e}\""),
         };
+        let clock = match self.clock {
+            0 => "null".to_string(),
+            c => c.to_string(),
+        };
         format!(
-            "{{\"at\":{},\"mins\":{},\"mode\":\"{}\",\"event\":{event}}}",
+            "{{\"at\":{},\"mins\":{},\"mode\":\"{}\",\"clock\":{clock},\"event\":{event}}}",
             self.at,
             self.mins,
             mode_word(self.mode).unwrap_or_default()
@@ -168,24 +190,23 @@ mod tests {
 
     #[test]
     fn a_night_is_read_and_a_bad_one_says_why() {
-        let n = Night::parse(
-            r#"{"at": 1768003200, "mins": 90, "mode": "siege", "event": "1234567890123456789"}"#,
-            NOW,
-        );
-        let n = n.unwrap();
+        let text = r#"{"at": 1768003200, "mins": 90, "mode": "siege", "clock": 12, "event": "1234567890123456789"}"#;
+        let n = Night::parse(text, NOW).unwrap();
         assert_eq!(
             n,
             Night {
                 at: 1_768_003_200,
                 mins: 90,
                 mode: proto::MODE_SIEGE,
-                event: 1_234_567_890_123_456_789
+                event: 1_234_567_890_123_456_789,
+                clock: 12,
             }
         );
+        assert_eq!(n.clock_ms(), Some(720_000));
         // What it says it reads back as.
         assert_eq!(Night::parse(&n.json(), NOW), Ok(n));
         let least = Night::parse(r#"{"at": 1768003200, "mode": "slayer"}"#, NOW).unwrap();
-        assert_eq!((least.mins, least.event), (120, 0));
+        assert_eq!((least.mins, least.event, least.clock_ms()), (120, 0, None));
         assert_eq!(Night::parse(&least.json(), NOW), Ok(least));
         for bad in [
             "",
@@ -194,6 +215,7 @@ mod tests {
             r#"{"at": 1768003200}"#,
             r#"{"at": 1768003200, "mode": "duel"}"#,
             r#"{"at": 1768003200, "mode": "siege", "mins": 5}"#,
+            r#"{"at": 1768003200, "mode": "siege", "clock": 0}"#,
             r#"{"at": 1768003200, "mode": "siege", "event": 1234567890123456789}"#,
             r#"{"at": 1768003200000, "mode": "siege"}"#,
         ] {
@@ -208,6 +230,7 @@ mod tests {
             mins: 60,
             mode: proto::MODE_SIEGE,
             event: 0,
+            clock: 0,
         };
         let is = |t: u64| (n.doors(t), n.on(t));
         assert_eq!(is(NOW - DOORS_S - 1), (false, false));
