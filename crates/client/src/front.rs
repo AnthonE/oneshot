@@ -106,8 +106,9 @@ pub struct Leaving(pub Option<String>);
 pub struct Again {
     /// Since when ours is decided, as we saw it (real time, s).
     over: Option<f32>,
-    /// Whoever plays did something in it, or pressed PLAY for it: one who
-    /// walked away is let go to the title, not put in match after match.
+    /// Whoever plays did something in it, or it ended before they were in it:
+    /// one who walked away is let go to the title, not put in match after
+    /// match.
     here: bool,
     /// The next one is ours to ask for (a party's is its leader's).
     on: bool,
@@ -3239,7 +3240,7 @@ fn again(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     (touches, pads, touch): (Res<Touches>, Query<&Gamepad>, Res<crate::touch::Touch>),
-    (time, real): (Res<Time>, Res<Time<Real>>),
+    (time, real, cover): (Res<Time>, Res<Time<Real>>, Res<crate::loading::Cover>),
     mut again: ResMut<Again>,
     mut front: ResMut<Front>,
     mut door: NonSendMut<Door>,
@@ -3269,6 +3270,11 @@ fn again(
         return;
     }
     let (now, game) = (real.elapsed_secs(), time.elapsed_secs());
+    if !again.over() {
+        // It ended while we were still loading it: we came for a match, and
+        // had none to press anything in.
+        again.here |= cover.up;
+    }
     let since = *again.over.get_or_insert(now);
     let playlist = pp::shared(front.mode) && !link.0.session().watch && again.here;
     // A party's next is its leader's to start (`play`): the rest are told to
