@@ -11,8 +11,9 @@
 //! One message stands for a stretch of play. It is edited as people come and
 //! go (an edit rings nobody) and says so once they have all left; another
 //! comes [`QUIET_S`] after it at the soonest. Only a match night pings the
-//! role, twice at most. Counts, modes and maps are all it says, never a
-//! player's name: that is a stranger's text, and theirs to give.
+//! role: as its doors open, so that the link works at once, and as it
+//! starts. Counts, modes and maps are all it says, never a player's name:
+//! that is a stranger's text, and theirs to give.
 //!
 //! What it has said is kept beside that file, so a restart, or the other
 //! slot after a deploy, goes on with the same message and rings nothing
@@ -41,19 +42,21 @@ const QUIET_S: u64 = 30 * 60;
 const EDIT_S: u64 = 30;
 const EDIT_OLD_S: u64 = 300;
 const OLD_S: u64 = 3600;
-/// A match night is told of this long before it, or as soon as it is set,
-/// but not in its last minutes; and as it starts, or a while after (a server
-/// that was down then), seconds.
-const AHEAD_S: u64 = 3600;
-const AHEAD_LEAST_S: u64 = 15 * 60;
+/// A match night is told of as its doors open, but not in the last minutes
+/// before it (set that late, its start says it); and as it starts, or a
+/// while after (a server that was down then), seconds.
+const AHEAD_LEAST_S: u64 = 10 * 60;
 const BEGUN_LATE_S: u64 = 20 * 60;
 /// How many matches a message names.
 const NAMED: usize = 4;
 
 const LOOK_EVERY: Duration = Duration::from_secs(2);
-const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// No line to Discord in this long: nothing was sent. No answer in this
+/// long: nobody knows.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long it leaves Discord alone after no answer, and the longest it
-/// waits because Discord asked.
+/// waits: because Discord asked, or because something else answered for it.
 const RETRY: Duration = Duration::from_secs(30);
 const RETRY_MAX_S: f64 = 900.0;
 /// Discord turns away clients that don't say what they are, in this form.
@@ -150,10 +153,24 @@ impl Card {
     }
 }
 
+/// The message that told of a match night to come.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Notice {
+    id: String,
+    at: u64,
+    mode: u8,
+}
+
 /// What it has said so far, kept in a file.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Said {
+    /// Where (`To::hook`): another webhook has been told nothing yet.
+    hook: String,
     card: Option<Card>,
+    notice: Option<Notice>,
+    /// Messages to be written once more and let go: their ids, and what
+    /// each says from then on.
+    last: Vec<(String, String)>,
     /// When a message was last posted that is kept up to date.
     rang: u64,
     /// The nights (by their start) told of ahead, and as they started.
@@ -170,14 +187,31 @@ impl Said {
                 "night": c.night, "mode": c.mode, "over": c.over,
             })
         });
-        json!({ "card": card, "rang": self.rang, "ahead": self.ahead, "begun": self.begun })
+        let notice = self
+            .notice
+            .as_ref()
+            .map(|n| json!({ "id": n.id, "at": n.at, "mode": n.mode }));
+        json!({
+            "hook": self.hook, "card": card, "notice": notice, "last": self.last,
+            "rang": self.rang, "ahead": self.ahead, "begun": self.begun,
+        })
     }
 
     fn read(v: &Value) -> Said {
         let n = |v: &Value| v.as_u64().unwrap_or(0);
         let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
-        let c = &v["card"];
+        let (c, o) = (&v["card"], &v["notice"]);
+        let last = v["last"]
+            .as_array()
+            .map(|l| l.iter().map(|m| (s(&m[0]), s(&m[1]))).collect());
         Said {
+            hook: s(&v["hook"]),
+            notice: o.is_object().then(|| Notice {
+                id: s(&o["id"]),
+                at: n(&o["at"]),
+                mode: n(&o["mode"]) as u8,
+            }),
+            last: last.unwrap_or_default(),
             card: c.is_object().then(|| Card {
                 id: s(&c["id"]),
                 text: s(&c["text"]),
@@ -202,11 +236,28 @@ impl Said {
 enum Act {
     /// Somebody is playing.
     Play(String),
-    /// A match night is near, or has started: the role is pinged.
+    /// A match night's doors open, or it starts: the role is pinged.
     Ahead(String, Night),
     Begun(String, Night),
-    /// The message, as it reads now, and whether they have all left.
+    /// The message kept up to date, as it reads now, and whether they have
+    /// all left.
     Edit(String, bool),
+    /// The first of those written once more ([`Said::last`]).
+    Last(String),
+}
+
+impl Act {
+    fn edits(&self) -> bool {
+        matches!(self, Act::Edit(..) | Act::Last(_))
+    }
+}
+
+/// Whether Discord is to be left alone for now, posts and edits apart: a
+/// message it won't have edited doesn't hold up a match night's start.
+#[derive(Clone, Copy)]
+struct May {
+    post: bool,
+    edit: bool,
 }
 
 /// What is to be said, and when.
@@ -243,35 +294,57 @@ impl Bell {
             c.last = now.t;
             c.most = c.most.max(people);
         }
+        self.keep_notice(now);
+    }
+
+    /// The night told of was called off, moved, or is of another mode now:
+    /// what told of it is to say so.
+    fn keep_notice(&mut self, now: &Now) {
+        let Some(o) = &mut self.said.notice else {
+            return;
+        };
+        // It started: its message is right as it stands.
+        if now.t >= o.at {
+            self.said.notice = None;
+            return;
+        }
+        let name = mode_name(o.mode);
+        let text = match now.night {
+            Some(n) if (n.at, n.mode) == (o.at, o.mode) => return,
+            Some(n) if n.at == o.at => {
+                o.mode = n.mode;
+                let text = ahead_text(&n, now);
+                self.said.last.push((o.id.clone(), text));
+                return;
+            }
+            Some(n) => format!("**{name} night has moved:** it is <t:{}:F> now.", n.at),
+            None => format!("**{name} night is called off.**"),
+        };
+        self.said.last.push((std::mem::take(&mut o.id), text));
+        self.said.notice = None;
+        // Set again for the same hour, it is told of again.
+        self.said.ahead = 0;
     }
 
     /// What to say now, if anything. The same again until it is [`done`].
     ///
     /// [`done`]: Bell::done
-    fn next(&self, now: &Now) -> Option<Act> {
+    fn next(&self, now: &Now, may: May) -> Option<Act> {
         let t = now.t;
-        let open = self.said.card.as_ref().filter(|c| !c.over);
-        if let Some(n) = now.on().filter(|n| self.said.begun != n.at && t < n.at + BEGUN_LATE_S) {
-            // The night's message takes over from the one of those already
-            // playing.
-            return Some(match open {
-                Some(c) => Act::Edit(c.over_text(now.play), true),
-                None => Act::Begun(self.live_text(now, Some((n.at, n.mode))), n),
-            });
+        if may.post {
+            if let Some(n) = now.on().filter(|n| self.said.begun != n.at && t < n.at + BEGUN_LATE_S) {
+                return Some(Act::Begun(self.live_text(now, Some((n.at, n.mode))), n));
+            }
+            let near = |n: &Night| n.doors(t) && t + AHEAD_LEAST_S < n.at;
+            if let Some(n) = now.night.filter(|n| near(n) && self.said.ahead != n.at) {
+                return Some(Act::Ahead(ahead_text(&n, now), n));
+            }
         }
-        let near = |n: &Night| n.at.saturating_sub(AHEAD_S) <= t && t + AHEAD_LEAST_S < n.at;
-        if let Some(n) = now.night.filter(|n| near(n) && self.said.ahead != n.at) {
-            let mins = (n.at - t).div_ceil(60);
-            let text = format!(
-                "**{} night starts in {mins} minutes**, at <t:{}:t>. Bots fill the seats till you come.\n{}",
-                mode_name(n.mode),
-                n.at,
-                now.link(n.mode)
-            );
-            return Some(Act::Ahead(text, n));
+        if let Some((_, text)) = self.said.last.first() {
+            return may.edit.then(|| Act::Last(text.clone()));
         }
         let people = now.people();
-        if let Some(c) = open {
+        if let Some(c) = self.said.card.as_ref().filter(|c| !c.over) {
             // A night's message stays open till the night is over.
             let left = self.since.is_none() && now.on().is_none_or(|n| n.at != c.night);
             let text = match (left, people) {
@@ -285,17 +358,18 @@ impl Bell {
             } else {
                 EDIT_OLD_S
             };
-            return (text != c.text && t.saturating_sub(c.wrote) >= gap).then_some(Act::Edit(text, left));
+            let due = may.edit && t.saturating_sub(c.wrote) >= gap;
+            return (due && text != c.text).then_some(Act::Edit(text, left));
         }
         if people == 0 || !self.since.is_some_and(|s| t.saturating_sub(s) >= STAY_S) {
             return None;
         }
         if t.saturating_sub(self.said.rang) >= QUIET_S {
-            return Some(Act::Play(self.live_text(now, None)));
+            return may.post.then(|| Act::Play(self.live_text(now, None)));
         }
         // Back within a while: the last one says so.
         let last = self.said.card.as_ref().filter(|c| c.night == 0);
-        last.filter(|c| t.saturating_sub(c.wrote) >= EDIT_S)
+        last.filter(|c| may.edit && t.saturating_sub(c.wrote) >= EDIT_S)
             .map(|_| Act::Edit(self.live_text(now, None), false))
     }
 
@@ -319,9 +393,10 @@ impl Bell {
             None if n == 1 => ("**Someone is playing oneshot:**".into(), None),
             None => (format!("**{n} people are playing oneshot:**"), None),
         };
-        // To the night's mode, else to where the most are.
+        // To the night's mode from its doors on, else to where the most are.
+        let doors = now.night.filter(|n| n.doors(now.t)).map(|n| n.mode);
         let most = now.playing.iter().max_by_key(|p| p.people).map(|p| p.mode);
-        let link = match mode.or(most) {
+        let link = match mode.or(doors).or(most) {
             Some(m) => now.link(m),
             None => now.play.to_string(),
         };
@@ -353,13 +428,22 @@ impl Bell {
                 self.said.rang = t;
             }
             Act::Begun(text, n) => {
-                self.said.card = Some(card(text, Some(n)));
+                let new = card(text, Some(n));
+                // It takes over from the message of those already playing.
+                if let Some(c) = self.said.card.replace(new).filter(|c| !c.over) {
+                    self.said.last.push((c.id.clone(), c.over_text(now.play)));
+                }
                 self.said.rang = t;
                 self.said.begun = n.at;
-                // Told of late, it isn't told of as near after that.
-                self.said.ahead = n.at;
             }
-            Act::Ahead(_, n) => self.said.ahead = n.at,
+            Act::Ahead(_, n) => {
+                self.said.ahead = n.at;
+                self.said.notice = Some(Notice {
+                    id: String::new(),
+                    at: n.at,
+                    mode: n.mode,
+                });
+            }
             Act::Edit(text, over) => {
                 if let Some(c) = &mut self.said.card {
                     c.text = text.clone();
@@ -367,17 +451,41 @@ impl Bell {
                     c.over = *over;
                 }
             }
-        }
-    }
-
-    /// The message just posted is `id` on Discord.
-    fn landed(&mut self, act: &Act, id: String) {
-        if matches!(act, Act::Play(_) | Act::Begun(..)) {
-            if let Some(c) = &mut self.said.card {
-                c.id = id;
+            Act::Last(_) => {
+                self.said.last.remove(0);
             }
         }
     }
+
+    /// The message `act` posted is `id` on Discord.
+    fn landed(&mut self, act: &Act, id: String) {
+        let said = &mut self.said;
+        match act {
+            Act::Play(_) | Act::Begun(..) => said.card.as_mut().map(|c| c.id = id),
+            Act::Ahead(..) => said.notice.as_mut().map(|n| n.id = id),
+            Act::Edit(..) | Act::Last(_) => None,
+        };
+    }
+
+    /// The message `act` edits. Empty: Discord never said which it was.
+    fn edited(&self, act: &Act) -> String {
+        match act {
+            Act::Last(_) => self.said.last.first().map(|l| l.0.clone()),
+            _ => self.said.card.as_ref().map(|c| c.id.clone()),
+        }
+        .unwrap_or_default()
+    }
+}
+
+/// The night `n` as its doors open. When it starts is each reader's own
+/// time, and stays right as the message ages.
+fn ahead_text(n: &Night, now: &Now) -> String {
+    format!(
+        "**{} night starts at <t:{at}:t>**, <t:{at}:R>. The doors are open: bots fill the seats till the rest come.\nCome in: {}",
+        mode_name(n.mode),
+        now.link(n.mode),
+        at = n.at,
+    )
 }
 
 /// Where it rings: what the file says.
@@ -410,12 +518,18 @@ impl To {
         })
     }
 
+    /// Which webhook it is: its number, none of its secret.
+    fn hook(&self) -> &str {
+        let of = self.webhook.split_once("/webhooks/").map_or("", |(_, r)| r);
+        of.split('/').next().unwrap_or_default()
+    }
+
     /// The body of `act`. Who it may mention is said every time: an edit that
     /// leaves it out may mention anyone.
     fn body(&self, act: &Act) -> Value {
         let (text, ping, plain) = match act {
             Act::Play(t) => (t, false, true),
-            Act::Edit(t, _) => (t, false, false),
+            Act::Edit(t, _) | Act::Last(t) => (t, false, false),
             Act::Ahead(t, _) | Act::Begun(t, _) => (t, true, false),
         };
         let role = self.role.as_ref().filter(|_| ping);
@@ -439,9 +553,11 @@ enum No {
     Later(Duration),
     /// No answer: it may have been taken, or not.
     Unknown,
-    /// The message is gone (someone deleted it).
-    Deleted,
-    /// The webhook is no good, by Discord's code: not again till it changes.
+    /// Not this message, now or later: it is gone (someone deleted it), or
+    /// Discord won't have what it says.
+    Never,
+    /// The webhook is no good, by Discord's code: not again till the file
+    /// is written again.
     Refused(u16, u64),
 }
 
@@ -449,7 +565,7 @@ enum No {
 /// passed on: its words hold the address.
 async fn send(http: &reqwest::Client, to: &To, act: &Act, id: &str) -> Result<String, No> {
     let req = match act {
-        Act::Edit(..) => http.patch(format!("{}/messages/{id}", to.webhook)),
+        a if a.edits() => http.patch(format!("{}/messages/{id}", to.webhook)),
         _ => http.post(format!("{}?wait=true", to.webhook)),
     };
     let res = req
@@ -481,36 +597,39 @@ async fn send(http: &reqwest::Client, to: &To, act: &Act, id: &str) -> Result<St
 /// for, in seconds.
 fn why(status: u16, code: u64, after: Option<f64>) -> No {
     match (status, code) {
-        // Unknown message.
-        (_, 10008) => No::Deleted,
         // Too many edits to a message over an hour old.
         (_, 30046) => No::Later(Duration::from_secs_f64(RETRY_MAX_S)),
+        // An unknown message; one it won't take.
+        (_, 10008) | (400, _) => No::Never,
+        // An unknown webhook, a wrong token.
+        (_, 10015 | 50027) | (401, _) => No::Refused(status, code),
         (429, _) | (500.., _) => {
             let s = after.filter(|s| s.is_finite()).unwrap_or(RETRY.as_secs_f64());
             No::Later(Duration::from_secs_f64(s.clamp(1.0, RETRY_MAX_S)))
         }
-        _ => No::Refused(status, code),
+        // Not Discord's own word: something in front of it.
+        _ => No::Later(Duration::from_secs_f64(RETRY_MAX_S)),
     }
 }
 
 /// Rings Discord's bell for as long as the server runs, by the file at
-/// `file` (read again as it changes).
+/// `file` (read again as it is written).
 pub async fn ring(ctx: Arc<Ctx>, file: PathBuf) {
-    let built = reqwest::Client::builder()
+    let http = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
         .timeout(SEND_TIMEOUT)
-        .user_agent(AGENT)
-        .build();
-    let Ok(http) = built else {
+        .user_agent(AGENT);
+    let Ok(http) = http.build() else {
         eprintln!("oneshot: discord: no client to ring it with");
         return;
     };
     let kept = file.with_extension("said.json");
     let mut every = tokio::time::interval(LOOK_EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut read: Option<String> = None;
+    let mut read = None;
     let mut to: Option<To> = None;
     let mut bell: Option<Bell> = None;
-    let mut hold = Instant::now();
+    let mut held = [Instant::now(); 2];
     loop {
         every.tick().await;
         if !ctx.is_live().await {
@@ -518,9 +637,10 @@ pub async fn ring(ctx: Arc<Ctx>, file: PathBuf) {
             bell = None;
             continue;
         }
-        let text = tokio::fs::read_to_string(&file).await.ok();
-        if text != read {
-            to = match text.as_deref().map(To::parse) {
+        let written = tokio::fs::metadata(&file).await.and_then(|m| m.modified()).ok();
+        let is = (written, tokio::fs::read_to_string(&file).await.ok());
+        if read.as_ref() != Some(&is) {
+            to = match is.1.as_deref().map(To::parse) {
                 Some(Ok(t)) => Some(t),
                 Some(Err(e)) => {
                     eprintln!("oneshot: {}: {e}: Discord isn't told who plays", file.display());
@@ -528,7 +648,7 @@ pub async fn ring(ctx: Arc<Ctx>, file: PathBuf) {
                 }
                 None => None,
             };
-            read = text;
+            read = Some(is);
         }
         let Some(there) = &to else { continue };
         let t = crate::auth::now_unix();
@@ -536,6 +656,11 @@ pub async fn ring(ctx: Arc<Ctx>, file: PathBuf) {
             bell = Some(Bell::from(load(&kept).await, t));
         }
         let Some(bell) = &mut bell else { continue };
+        if bell.said.hook != there.hook() {
+            // Another channel: nothing has been said there.
+            *bell = Bell::default();
+            bell.said.hook = there.hook().into();
+        }
         let playing = ctx.playing();
         let now = Now {
             t,
@@ -544,39 +669,46 @@ pub async fn ring(ctx: Arc<Ctx>, file: PathBuf) {
             play: &there.play,
         };
         bell.see(&now);
-        if Instant::now() < hold {
+        let [post, edit] = held.map(|h| Instant::now() >= h);
+        let Some(act) = bell.next(&now, May { post, edit }) else {
             continue;
-        }
-        let Some(act) = bell.next(&now) else { continue };
-        let id = bell.said.card.as_ref().map(|c| c.id.clone()).unwrap_or_default();
+        };
+        let id = bell.edited(&act);
         let before = bell.said.clone();
         // Down as said before it is: a post that isn't answered may have been
         // taken, and nobody is to be pinged twice.
         bell.done(&act, &now);
         save(&kept, &bell.said).await;
-        if matches!(act, Act::Edit(..)) && id.is_empty() {
-            // It never told us which message that was: let it be.
-            bell.said.card = None;
-            save(&kept, &bell.said).await;
+        if act.edits() && id.is_empty() {
+            // Discord never told us which message that was: let it be.
+            if matches!(act, Act::Edit(..)) {
+                bell.said.card = None;
+            }
             continue;
         }
+        let hold = &mut held[usize::from(act.edits())];
         match send(&http, there, &act, &id).await {
             Ok(id) => bell.landed(&act, id),
             Err(No::Later(d)) => {
                 bell.said = before;
-                hold = Instant::now() + d;
+                *hold = Instant::now() + d;
             }
-            // An edit can be said twice.
             Err(No::Unknown) => {
-                if matches!(act, Act::Edit(..)) {
+                eprintln!("oneshot: discord: no answer");
+                // An edit can be said twice.
+                if act.edits() {
                     bell.said = before;
                 }
-                hold = Instant::now() + RETRY;
+                *hold = Instant::now() + RETRY;
             }
-            Err(No::Deleted) => bell.said.card = None,
+            Err(No::Never) => {
+                if !matches!(act, Act::Last(_) | Act::Ahead(..)) {
+                    bell.said.card = None;
+                }
+            }
             Err(No::Refused(status, code)) => {
                 eprintln!(
-                    "oneshot: discord: the webhook is refused ({status}, code {code}): nobody is told till {} changes",
+                    "oneshot: discord: the webhook is refused ({status}, code {code}): nobody is told till {} is written again",
                     file.display()
                 );
                 bell.said = before;
@@ -602,6 +734,7 @@ mod tests {
     use proto::{MODE_BIG_TEAM, MODE_FFA, MODE_SIEGE};
 
     const T0: u64 = 1_768_000_000;
+    const ANY: May = May { post: true, edit: true };
 
     fn on(mode: u8, people: usize) -> Playing {
         Playing {
@@ -625,7 +758,7 @@ mod tests {
                     play: "https://play/",
                 };
                 bell.see(&now);
-                if let Some(a) = bell.next(&now) {
+                if let Some(a) = bell.next(&now, ANY) {
                     bell.done(&a, &now);
                     bell.landed(&a, format!("m{s}"));
                     out.push((s, a));
@@ -638,7 +771,7 @@ mod tests {
 
     fn text(a: &Act) -> &str {
         match a {
-            Act::Play(t) | Act::Ahead(t, _) | Act::Begun(t, _) | Act::Edit(t, _) => t,
+            Act::Play(t) | Act::Ahead(t, _) | Act::Begun(t, _) | Act::Edit(t, _) | Act::Last(t) => t,
         }
     }
 
@@ -692,15 +825,19 @@ mod tests {
         assert!(matches!(said[..], [(_, Act::Play(_))]), "{said:?}");
     }
 
-    #[test]
-    fn a_match_night_pings_an_hour_ahead_and_as_it_starts_and_no_more() {
-        let night = Some(Night {
-            at: T0 + 7200,
+    fn siege(at: u64) -> Option<Night> {
+        Some(Night {
+            at: T0 + at,
             mins: 60,
             mode: MODE_SIEGE,
             event: 0,
             clock: 0,
-        });
+        })
+    }
+
+    #[test]
+    fn a_match_night_pings_as_its_doors_open_and_as_it_starts_and_no_more() {
+        let night = siege(7200);
         let few: &[Playing] = &[on(MODE_SIEGE, 3)];
         let many: &[Playing] = &[on(MODE_SIEGE, 11)];
         let mut b = Bell::default();
@@ -718,25 +855,20 @@ mod tests {
             .filter(|(_, a)| matches!(a, Act::Ahead(..) | Act::Begun(..)))
             .map(|(s, a)| (*s, text(a).lines().next().unwrap().to_string()))
             .collect();
+        let at = T0 + 7200;
         assert_eq!(
             pings,
             [
                 (
-                    3600,
-                    format!(
-                        "**Siege night starts in 60 minutes**, at <t:{}:t>. Bots fill the seats till you come.",
-                        T0 + 7200
-                    )
+                    5400,
+                    format!("**Siege night starts at <t:{at}:t>**, <t:{at}:R>. The doors are open: bots fill the seats till the rest come.")
                 ),
-                (
-                    7202,
-                    "**Siege night is on.** 3 people are in: Siege on Dry Fork.".to_string()
-                ),
+                (7200, "**Siege night is on.** 3 people are in: Siege on Dry Fork.".to_string()),
             ]
         );
         // The message of those there early ended as the night's began.
-        let at = said.iter().position(|(s, _)| *s == 7202).unwrap();
-        assert!(matches!(&said[at - 1], (7200, Act::Edit(_, true))));
+        let i = said.iter().position(|(s, _)| *s == 7200).unwrap();
+        assert!(matches!(&said[i + 1], (7202, Act::Last(t)) if t.starts_with("Up to 3 people")));
         let last = said.last().unwrap();
         assert_eq!(
             text(&last.1),
@@ -746,14 +878,52 @@ mod tests {
     }
 
     #[test]
-    fn a_night_nobody_has_come_to_yet_stays_open() {
-        let night = Some(Night {
-            at: T0,
-            mins: 60,
-            mode: MODE_SIEGE,
-            event: 0,
-            clock: 0,
+    fn a_night_called_off_or_moved_says_so_where_it_was_told_of() {
+        let mut b = Bell::default();
+        let said = play(&mut b, siege(1800), 0, &[(100, &[])]);
+        assert!(matches!(said[..], [(0, Act::Ahead(..))]));
+        // Another mode, the same hour: the message is put right, nobody rung.
+        let big = siege(1800).map(|n| Night {
+            mode: MODE_BIG_TEAM,
+            ..n
         });
+        let said = play(&mut b, big, 100, &[(200, &[])]);
+        assert!(matches!(&said[..], [(100, Act::Last(t))] if t.starts_with("**Big Team night starts")));
+        // An hour later: said there, and told of again as its doors open.
+        let said = play(&mut b, siege(5400), 200, &[(3700, &[])]);
+        assert!(matches!(&said[..], [(200, Act::Last(t)), (3600, Act::Ahead(..))] if t.contains("has moved")));
+        // Off, and on again for the same hour.
+        let said = play(&mut b, None, 3700, &[(3800, &[])]);
+        assert!(matches!(&said[..], [(3700, Act::Last(t))] if t == "**Siege night is called off.**"));
+        let said = play(&mut b, siege(5400), 3800, &[(3900, &[])]);
+        assert!(matches!(said[..], [(3800, Act::Ahead(..))]));
+        // Started: what told of it is let be.
+        let said = play(&mut b, siege(5400), 3900, &[(5500, &[])]);
+        assert!(matches!(said[..], [(5400, Act::Begun(..))]));
+        assert_eq!((&b.said.notice, b.said.last.len()), (&None, 0));
+    }
+
+    #[test]
+    fn a_message_discord_wont_have_edited_holds_up_no_start() {
+        let mut b = Bell::default();
+        play(&mut b, None, 0, &[(100, &[on(MODE_FFA, 2)])]);
+        let night = siege(100);
+        let now = Now {
+            t: T0 + 100,
+            playing: &[on(MODE_FFA, 2)],
+            night,
+            play: "https://play/",
+        };
+        let may = May {
+            post: true,
+            edit: false,
+        };
+        assert!(matches!(b.next(&now, may), Some(Act::Begun(..))));
+    }
+
+    #[test]
+    fn a_night_nobody_has_come_to_yet_stays_open() {
+        let night = siege(0);
         let mut b = Bell::default();
         let said = play(
             &mut b,
@@ -778,6 +948,7 @@ mod tests {
         let to = To::parse(r#"{"webhook": "https://discord.com/api/webhooks/1/s3cret/?wait=true", "role": "42"}"#);
         let to = to.ok().unwrap();
         assert_eq!(to.webhook, "https://discord.com/api/webhooks/1/s3cret");
+        assert_eq!(to.hook(), "1");
         let n = Night {
             at: T0,
             mins: 60,
@@ -810,7 +981,9 @@ mod tests {
         assert_eq!(why(429, 0, Some(1e9)), s(RETRY_MAX_S));
         assert_eq!(why(502, 0, None), No::Later(RETRY));
         assert_eq!(why(400, 30046, None), s(RETRY_MAX_S));
-        assert_eq!(why(404, 10008, None), No::Deleted);
+        assert_eq!(why(404, 10008, None), No::Never);
+        // A page of somebody else's in between: not the webhook's end.
+        assert_eq!(why(403, 0, None), s(RETRY_MAX_S));
         assert_eq!(why(404, 10015, None), No::Refused(404, 10015));
         assert_eq!(why(401, 50027, None), No::Refused(401, 50027));
     }

@@ -16,7 +16,7 @@
 //! online (`Sim::open_modes`): the first to come wait in that one for the
 //! rest, not in the mode they'd be sent to instead.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -152,34 +152,39 @@ impl Night {
     }
 }
 
-/// Reads the night off its file into `ctx`, again whenever the file changes.
-/// One it can't read is said in the journal, and is no night.
-pub async fn keep(ctx: Arc<Ctx>, file: PathBuf) {
+/// Reads the night off its file into `ctx`, again whenever the file changes:
+/// `read` is what was last read there ([`look`]).
+pub async fn keep(ctx: Arc<Ctx>, file: PathBuf, mut read: Option<String>) {
     let mut every = tokio::time::interval(LOOK_EVERY);
-    let mut read: Option<String> = None;
     loop {
         every.tick().await;
-        let text = tokio::fs::read(&file).await.ok().filter(|b| b.len() <= FILE_MAX);
-        let text = text.map(|b| String::from_utf8_lossy(&b).trim().to_string());
-        let text = text.filter(|t| !t.is_empty());
-        if text == read {
-            continue;
-        }
-        let now = crate::auth::now_unix();
-        let night = match text.as_deref().map(|t| Night::parse(t, now)) {
-            Some(Ok(n)) if now < n.ends() => {
-                eprintln!("oneshot: match night: {}", n.json());
-                Some(n)
-            }
-            Some(Err(e)) => {
-                eprintln!("oneshot: {}: {e}: no match night", file.display());
-                None
-            }
-            _ => None,
-        };
-        read = text;
-        ctx.set_night(night);
+        read = look(&ctx, &file, read).await;
     }
+}
+
+/// What the file says now, put into `ctx` if it isn't what it said when last
+/// `read`. One that can't be read is said in the journal, and is no night.
+pub async fn look(ctx: &Ctx, file: &Path, read: Option<String>) -> Option<String> {
+    let text = tokio::fs::read(file).await.ok().filter(|b| b.len() <= FILE_MAX);
+    let text = text.map(|b| String::from_utf8_lossy(&b).trim().to_string());
+    let text = text.filter(|t| !t.is_empty());
+    if text == read {
+        return read;
+    }
+    let now = crate::auth::now_unix();
+    let night = match text.as_deref().map(|t| Night::parse(t, now)) {
+        Some(Ok(n)) if now < n.ends() => {
+            eprintln!("oneshot: match night: {}", n.json());
+            Some(n)
+        }
+        Some(Err(e)) => {
+            eprintln!("oneshot: {}: {e}: no match night", file.display());
+            None
+        }
+        _ => None,
+    };
+    ctx.set_night(night);
+    text
 }
 
 #[cfg(test)]
