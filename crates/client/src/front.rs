@@ -676,7 +676,7 @@ fn account(top: &mut ChildSpawnerCommands, signin: &SignIn, streamer: bool) {
                 // Streamer mode: linked, and no more said.
                 Some(_) if streamer => a.spawn(ui::label("Wallet linked", 12.5, ui::DIM)),
                 Some(w) => a.spawn(ui::strong(door::short_wallet(w), 12.5, ui::ELO)),
-                None => a.spawn(ui::label("Link a wallet to play ranked", 12.5, ui::DIM)),
+                None => a.spawn(ui::label("Ready for ranked", 12.5, ui::DIM)),
             };
         }
         SignIn::Failed(e) => {
@@ -815,8 +815,7 @@ fn panel(
                 if !open {
                     let why = match signin {
                         SignIn::Off(why) => why.clone(),
-                        SignIn::In(_) => "Link a wallet to play ranked.".into(),
-                        _ => "Sign in, a wallet linked, to play ranked.".into(),
+                        _ => "Sign in to play ranked.".into(),
                     };
                     p.spawn(ui::label(why, 12.0, ui::FAINT));
                 }
@@ -2731,7 +2730,7 @@ fn play(
     let m = mode(going.unwrap_or(front.mode));
     let signin = door.signin();
     if m.ranked && !signin.ranked() {
-        front.status = "Ranked needs a sign-in with a wallet".into();
+        front.status = "Sign in to play ranked".into();
         front.bad = true;
     } else if going.is_none() && m.id != proto::MODE_WATCH && party.connected && (party.size() > 1 || party.alone) {
         // A party's game: its leader starts it, and the server

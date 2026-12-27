@@ -22,7 +22,7 @@ pub struct Passed {
     /// `acct_` and 20 lower-case hex.
     pub account: String,
     /// A linked wallet, lower-case `0x…` or a Solana wallet as base58 spells
-    /// it: what a rating belongs to.
+    /// it: whose rating it is; without one, the account's own.
     pub wallet: Option<String>,
 }
 

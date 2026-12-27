@@ -1,5 +1,5 @@
-//! The ranked queue: signed-in players with a wallet wait here until enough
-//! of them are close enough in rating. The rule is Elo Pros' own
+//! The ranked queue: signed-in players (a wallet, or a login's `acct_` id;
+//! `wallet` below is either) wait here until enough of them are close enough in rating. The rule is Elo Pros' own
 //! (`meter/lobbies.py`): the longest waiter anchors a match, and takes the
 //! nearest ratings inside a window of 100 that grows by 5 every second it
 //! has waited. Doubles puts the best and the worst on one side.

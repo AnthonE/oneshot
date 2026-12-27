@@ -58,9 +58,9 @@ pub enum SignIn {
 }
 
 impl SignIn {
-    /// Ranked is open: signed in with a wallet.
+    /// Ranked is open: signed in, with a wallet or without.
     pub fn ranked(&self) -> bool {
-        matches!(self, SignIn::In(Pass { wallet: Some(_), .. }))
+        matches!(self, SignIn::In(_))
     }
 
     pub fn pass(&self) -> String {
