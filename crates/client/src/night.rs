@@ -87,13 +87,25 @@ impl Night {
         }
     }
 
+    /// Its start and its end as they are said: to the minute, which a clock
+    /// a little off the server's doesn't move.
+    fn said(&self) -> (u64, u64) {
+        let minute = |t: u64| (t + 30) / 60 * 60;
+        (minute(self.at), minute(self.ends()))
+    }
+
     /// When it is, by this machine's own clock.
     fn when(&self, now: u64) -> String {
         let at = |t: u64| local(t).unwrap_or_else(|| utc_words(t));
+        let (start, end) = self.said();
         if self.phase(now) == Phase::On {
-            return format!("Till {} your time", at(self.ends()).hour());
+            return format!("Till {} your time", at(end).hour());
         }
-        let (c, today, tomorrow) = (at(self.at), at(now), at(now + 86_400));
+        let (c, today) = (at(start), at(now));
+        // From today's noon: a day is an hour short or long as the clocks
+        // change.
+        let noon = now + 12 * 3600 - (today.hour * 3600 + today.minute * 60) as u64;
+        let tomorrow = at(noon + 86_400);
         let day = if c.same_day(&today) {
             "Today".into()
         } else if c.same_day(&tomorrow) {
@@ -115,15 +127,16 @@ impl Night {
     fn ics(&self, now: u64) -> String {
         let name = crate::front::mode_name(self.mode);
         let link = format!("{PLAY}?mode={}", self.mode);
+        let (start, end) = self.said();
         [
             "BEGIN:VCALENDAR".into(),
             "VERSION:2.0".into(),
             "PRODID:-//oneshot//match night//EN".into(),
             "BEGIN:VEVENT".into(),
-            format!("UID:night-{}@oneshot", self.at),
+            format!("UID:night-{start}@oneshot"),
             format!("DTSTAMP:{}", stamp(now)),
-            format!("DTSTART:{}", stamp(self.at)),
-            format!("DTEND:{}", stamp(self.ends())),
+            format!("DTSTART:{}", stamp(start)),
+            format!("DTEND:{}", stamp(end)),
             format!("SUMMARY:oneshot match night: {name}"),
             format!("DESCRIPTION:Play: {link}"),
             format!("URL:{link}"),
@@ -226,6 +239,11 @@ fn local(t: u64) -> Option<Clock> {
     }
 }
 
+/// The day of the month where the player is.
+pub(crate) fn day(t: u64) -> u32 {
+    local(t).unwrap_or_else(|| utc_words(t)).day
+}
+
 /// `t` in UTC: the year, the month (from 1), the day.
 fn utc_day(t: u64) -> (u64, u64, u64) {
     // Days from the first of March of year 0, whose leap day comes last
@@ -263,9 +281,9 @@ fn stamp(t: u64) -> String {
 #[derive(Component)]
 pub(crate) struct Count;
 
-/// The title's corner: the `night`, with `online` here now, or with none set
-/// the way to the Discord alone. `discord` and `remind` are what its two
-/// buttons are to the title.
+/// What is in the title's corner: the `night`, with `online` here now, or
+/// with none set the way to the Discord alone. `discord` and `remind` are
+/// what its two buttons are to the title.
 pub(crate) fn corner(
     p: &mut ChildSpawnerCommands,
     night: Option<Night>,
@@ -323,7 +341,7 @@ pub(crate) fn corner(
 }
 
 /// Opens the Discord, on the `night`'s event if it has one: what to say if
-/// it wouldn't open.
+/// nothing here opens it.
 pub(crate) fn discord(night: Option<Night>) -> Option<String> {
     let link = night.map_or_else(|| DISCORD.into(), |n| n.event_link());
     let words = link.trim_start_matches("https://").to_string();
@@ -340,15 +358,15 @@ pub(crate) fn remind(n: Night) -> (String, bool) {
 
 const FILE: &str = "oneshot-match-night.ics";
 
-/// A tab of its own: the game stays where it is. False: held back as a
-/// pop-up.
+/// The page's own way (`web/boot.js`, `__oneshotOpen`): in a tab of its own
+/// as the press is let go, which is when a browser allows it, or as a link
+/// over the game.
 #[cfg(target_arch = "wasm32")]
 fn open(link: &str) -> bool {
-    let tab = web_sys::window().and_then(|w| w.open_with_url_and_target(link, "_blank").ok().flatten());
-    if let Some(t) = &tab {
-        let _ = t.set_opener(&wasm_bindgen::JsValue::NULL);
-    }
-    tab.is_some()
+    use wasm_bindgen::{JsCast, JsValue};
+    let f = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("__oneshotOpen"));
+    let f = f.ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+    f.is_some_and(|f| f.call1(&JsValue::NULL, &JsValue::from_str(link)).is_ok())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -465,6 +483,12 @@ mod tests {
             [1_709_164_800, 1_709_251_200, 1_735_689_599].map(stamp),
             ["20240229T000000Z", "20240301T000000Z", "20241231T235959Z"]
         );
+        // By a clock a second or two behind the server's, the same.
+        assert_eq!(
+            siege(0, AT - 2).when(AT - 86_400 * 5),
+            siege(0, AT).when(AT - 86_400 * 5)
+        );
+        assert_eq!(siege(0, AT - 2).ics(AT - 86_400), siege(0, AT).ics(AT - 86_400));
         let ics = siege(0, AT).ics(AT - 86_400);
         for line in [
             "DTSTART:20270109T200000Z",

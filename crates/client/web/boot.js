@@ -112,6 +112,45 @@ const bar = (share) => {
   window.__oneshotAsleep = () =>
     document.hidden || (performance.now() - shownAt < 5000 && shownAt - hiddenAt > 2000);
 }
+/* A link the game opens (DISCORD on the title: crates/client/src/night.rs),
+   in a tab of its own. The game hears of a press as the finger goes down,
+   and a browser takes that for a click only as it comes up: it opens then.
+   Held back all the same (a pad's press is nothing to a browser), it is put
+   over the game to be clicked. */
+{
+  const LINK_MS = 20000;
+  const bar = document.createElement('div');
+  bar.id = 'linkbar';
+  bar.hidden = true;
+  const a = document.createElement('a');
+  a.target = '_blank';
+  a.rel = 'noopener';
+  bar.append('OPEN', a);
+  document.body.append(bar);
+  let down = 0;
+  let armed = null;
+  let hide = 0;
+  const open = (url) => {
+    const tab = window.open(url, '_blank');
+    if (tab) { tab.opener = null; return; }
+    a.href = url;
+    a.textContent = url.replace('https://', '');
+    bar.hidden = false;
+    clearTimeout(hide);
+    hide = setTimeout(() => { bar.hidden = true; }, LINK_MS);
+  };
+  a.addEventListener('click', () => { bar.hidden = true; });
+  addEventListener('pointerdown', () => { down += 1; }, true);
+  for (const end of ['pointerup', 'pointercancel']) {
+    addEventListener(end, () => {
+      down = Math.max(0, down - 1);
+      const url = armed;
+      armed = null;
+      if (url) open(url);
+    }, true);
+  }
+  window.__oneshotOpen = (url) => { if (down) armed = url; else open(url); };
+}
 /* A JSON endpoint, or a line a player can read: a 404 or a 502 says so
    rather than surfacing as a JSON SyntaxError. */
 async function getJson(url, what) {

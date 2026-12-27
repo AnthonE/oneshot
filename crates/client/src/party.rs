@@ -128,10 +128,12 @@ impl PartyView {
     }
 
     /// The mode a match night has us in, `picked` being when we last picked
-    /// one ourselves: not a party playing in a room of its own.
+    /// one ourselves: not a party playing in a room of its own, or too big
+    /// for it.
     pub fn night_mode(&self, picked: u64) -> Option<u8> {
         let n = self.night.filter(|_| !self.alone)?;
-        n.picks(picked, now_unix()).filter(|&m| self.mode_open(m))
+        n.picks(picked, now_unix())
+            .filter(|&m| self.mode_open(m) && self.size() <= pp::most(m))
     }
 
     /// We lead (or are alone).

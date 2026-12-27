@@ -81,6 +81,8 @@ const REPORT_S: f32 = 2.0;
 /// PLAY held on the title for its files ([`Front::held`]) goes without them
 /// once no byte of them has come for this long.
 const HELD_STUCK_S: f32 = 20.0;
+/// And waits this long at most for word of what is on ([`unheard`]).
+const HEAR_S: f32 = 3.0;
 
 /// The link the title sits on: the backdrop, ready, that nothing reaches.
 pub fn backdrop() -> Box<dyn link::Link> {
@@ -464,10 +466,9 @@ pub fn install(app: &mut App, door: Door, start: Start, open: Screen) {
                 Start::Join(m) | Start::Pick(m) => m,
                 _ => DEFAULT_MODE,
             },
-            picked: match start {
-                Start::Join(_) | Start::Pick(_) => crate::challenges::unix_now(),
-                _ => 0,
-            },
+            // A link's mode is what it was pasted with, not what the player
+            // would rather: a match night has them in its own.
+            picked: 0,
             status: String::new(),
             bad: false,
             editing: false,
@@ -566,6 +567,8 @@ fn exit(mut commands: Commands, roots: Query<Entity, With<TitleRoot>>, mut front
 
 /// The gutter either side of the shell.
 const GUT: f32 = 40.0;
+/// Where the top right corner starts, level with the panel's top.
+const CORNER_TOP: f32 = 116.0;
 
 #[allow(clippy::too_many_arguments)]
 fn build(
@@ -636,17 +639,24 @@ fn build(
                         (m.short.to_string(), m.name.to_string(), m.about.to_string())
                     }
                 };
-                stage(body, words, portrait, |p| {
-                    // An invite's card is drawn over this corner.
-                    if party.invite.is_none() {
-                        let online = party.modes.map_or(0, |(_, n)| n);
-                        let (discord, remind) = ((Hit::Discord, Tag("discord")), (Hit::Remind, Tag("remind")));
-                        crate::night::corner(p, party.night, online, discord, remind);
-                    }
-                });
+                stage(body, words, portrait);
             });
             if let Some((from, _)) = &party.invite {
                 invite_card(root, from);
+            } else {
+                // In the same corner.
+                let online = party.modes.map_or(0, |(_, n)| n);
+                let (discord, remind) = ((Hit::Discord, Tag("discord")), (Hit::Remind, Tag("remind")));
+                root.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        right: Val::Px(GUT),
+                        top: Val::Px(CORNER_TOP),
+                        ..default()
+                    },
+                    GlobalZIndex(6),
+                ))
+                .with_children(|p| crate::night::corner(p, party.night, online, discord, remind));
             }
             // The foot.
             root.spawn(Node {
@@ -2380,12 +2390,11 @@ fn mode_row(p: &mut ChildSpawnerCommands, m: &Mode, picked: bool, open: bool, sh
 const HERO_VH: f32 = crate::look::portrait::VIEW_VH;
 
 /// The open stage: Triple T beside the panel, and the picked mode over the
-/// scene, under the `corner`.
+/// scene.
 fn stage(
     body: &mut ChildSpawnerCommands,
     (kicker, name, about): (String, String, String),
     portrait: Option<&crate::look::portrait::Portrait>,
-    corner: impl FnOnce(&mut ChildSpawnerCommands),
 ) {
     body.spawn(Node {
         flex_grow: 1.0,
@@ -2404,14 +2413,11 @@ fn stage(
             .spawn(Node {
                 flex_grow: 1.0,
                 min_width: Val::Px(0.0),
-                align_self: AlignSelf::Stretch,
                 flex_direction: FlexDirection::Column,
-                align_items: AlignItems::FlexStart,
+                justify_content: JustifyContent::FlexEnd,
                 ..default()
             })
             .with_children(|s| {
-                corner(s);
-                s.spawn(ui::spacer());
                 s.spawn(Node {
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(10.0),
@@ -2825,7 +2831,8 @@ fn play(
         front.mode = m.id;
         front.knocked_at = now;
         front.bad = false;
-        if press == Press::Play && m.id != proto::MODE_WATCH && company(party) && !crate::stages::kit_in() {
+        let loads = company(party) && !crate::stages::kit_in();
+        if press == Press::Play && m.id != proto::MODE_WATCH && (loads || unheard(party)) {
             front.held = true;
             return;
         }
@@ -2926,20 +2933,7 @@ fn rebuild(
         return;
     }
     front.dirty = false;
-    // A match night's, unless one was picked since its doors opened. Not
-    // under a knock: it was made for the mode picked then.
-    if let Some(m) = party
-        .night_mode(front.picked)
-        .filter(|_| knocking.0.is_none() && !front.held)
-    {
-        front.mode = m;
-    }
-    // A mode the server shut since it was picked: the one it would be
-    // played as anyway.
-    if !party.mode_open(front.mode) {
-        front.mode = DEFAULT_MODE;
-        front.picked = 0;
-    }
+    mode_now(&mut front, &party, knocking.0.is_some());
     // Triple T shows his back while the emblem is being picked, and wears
     // the armory's pick there; on the other panels, what the server will
     // let this wallet wear of it, as the match shows us to everyone.
@@ -2974,18 +2968,33 @@ fn rebuild(
     pics.end(&mut images);
 }
 
+/// The mode PLAY asks for, as things are now. One the server shut since it was
+/// picked is the one it would be played as anyway. A match night has everyone
+/// in its own, but who has picked one since its doors opened; not under a
+/// knock, made for the mode picked then.
+fn mode_now(front: &mut Front, party: &PartyView, knocked: bool) {
+    if !party.mode_open(front.mode) {
+        front.mode = DEFAULT_MODE;
+        front.picked = 0;
+    }
+    if let Some(m) = party.night_mode(front.picked).filter(|_| !knocked) {
+        front.mode = m;
+    }
+}
+
 /// The match night's countdown, by the second; and the title drawn again as
 /// its doors open, as it starts and as it ends.
 fn night_count(
     party: Res<PartyView>,
     mut front: ResMut<Front>,
     mut lines: Query<&mut Text, With<crate::night::Count>>,
-    mut was: Local<Option<crate::night::Phase>>,
+    mut was: Local<Option<(crate::night::Phase, u32)>>,
 ) {
     let now = crate::challenges::unix_now();
-    let phase = party.night.map(|n| n.phase(now));
-    if *was != phase {
-        *was = phase;
+    // And as the day turns: tomorrow is today.
+    let is = party.night.map(|n| (n.phase(now), crate::night::day(now)));
+    if *was != is {
+        *was = is;
         front.dirty = true;
     }
     let Some(n) = party.night else {
@@ -3113,6 +3122,13 @@ fn company(party: &PartyView) -> bool {
     !party.unreachable && party.modes.is_none_or(|(_, online)| online > 1)
 }
 
+/// Whether the party's line has yet to say what is on: a match night, the
+/// modes open. It comes up a moment after the title, and PLAY pressed in
+/// that moment would go another way than everyone else.
+fn unheard(party: &PartyView) -> bool {
+    !party.unreachable && party.modes.is_none()
+}
+
 /// Whether nothing more of what any match draws has come for
 /// [`HELD_STUCK_S`]: a file that keeps breaking is no reason to wait longer.
 fn stuck(front: &mut Front, now: f32) -> bool {
@@ -3123,8 +3139,8 @@ fn stuck(front: &mut Front, now: f32) -> bool {
     now - front.kit.1 > HELD_STUCK_S
 }
 
-/// PLAY that waits for what any match draws ([`Front::held`]): how far that
-/// is, then the knock.
+/// PLAY that waits for what any match draws ([`Front::held`]), or for word of
+/// what is on: how far that is, then the knock.
 fn held(
     mut front: ResMut<Front>,
     (party, mut asks, player): (Res<PartyView>, ResMut<PartyAsks>, Res<Player>),
@@ -3136,7 +3152,9 @@ fn held(
         return;
     }
     let now = time.elapsed_secs();
-    if crate::stages::kit_in() || !company(&party) || stuck(&mut front, now) {
+    let heard = !unheard(&party) || now - front.knocked_at > HEAR_S;
+    if heard && (crate::stages::kit_in() || !company(&party) || stuck(&mut front, now)) {
+        mode_now(&mut front, &party, false);
         play(
             Press::Waited,
             &mut front,
@@ -3157,7 +3175,10 @@ fn held(
 /// title is built again at.
 fn say_loading(front: &mut Front) {
     let far = (crate::stages::kit_share() * 20.0) as u32 * 5;
-    let line = format!("Loading the match \u{b7} {far}%");
+    let line = match far {
+        100.. => "Looking for a match".into(),
+        _ => format!("Loading the match \u{b7} {far}%"),
+    };
     if front.status != line {
         front.status = line;
         front.bad = false;
@@ -3256,10 +3277,10 @@ fn again(
     // Another mode's: a match night has begun, and everyone meets in its own;
     // or fewer are online now, and ours has shut behind us: the server plays
     // it as its hub, and so do we, by name.
-    let night = party
-        .night_mode(front.picked)
-        .filter(|&m| m != front.mode && party.size() <= pp::most(m));
-    let goes = night.or((!party.mode_open(front.mode)).then_some(DEFAULT_MODE));
+    let shut = !party.mode_open(front.mode);
+    let picked = if shut { 0 } else { front.picked };
+    let night = party.night_mode(picked).filter(|&m| m != front.mode);
+    let goes = night.or(shut.then_some(DEFAULT_MODE));
     let line = if !playlist {
         String::new()
     } else if knocking.0.is_some() || again.asked.is_some() {
