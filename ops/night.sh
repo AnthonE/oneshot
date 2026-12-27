@@ -57,9 +57,9 @@ keep() { put "$DISCORD" "$(URL="$1" ROLE="$2" python3 -c 'import json,os
 d = {"webhook": os.environ["URL"]}
 if os.environ["ROLE"]: d["role"] = os.environ["ROLE"]
 print(json.dumps(d))')"; }
-# hook <curl args…>: Discord's webhook, its address by stdin so that no
-# process list shows it. Prints the answer, then its status on a line.
-hook() { printf 'url = "%s"\n' "$(field "$DISCORD" webhook)$SUFFIX" |
+# hook <address> <curl args…>: Discord's webhook, its address by stdin so
+# that no process list shows it. Prints the answer, then its status on a line.
+hook() { local url=$1; shift; printf 'url = "%s"\n' "$url" |
   curl -sS -m 15 -A 'DiscordBot (https://github.com/AnthonE/oneshot, 1)' -K - -w '\n%{http_code}\n' "$@"; }
 
 WHEN=; ZONE=; MODE=siege; HOURS=2; CLOCK=; EVENT=; ROLE=; DO=show; GO=0
@@ -86,8 +86,10 @@ case "$DO" in
 show)
   at=$(field "$NIGHT" at)
   if [ -z "$at" ]; then echo "no match night is set (ops/night.sh \"sat 15:00\" America/New_York)"
+  elif ! [[ "$at" =~ ^[0-9]+$ ]]; then echo "$NIGHT isn't one this wrote: the server says why it won't have it (journalctl -u 'oneshot@*' | grep night)"
   else
-    mins=$(field "$NIGHT" mins); left=$((at - $(date +%s)))
+    mins=$(field "$NIGHT" mins); [[ "$mins" =~ ^[0-9]+$ ]] || mins=120
+    left=$((at - $(date +%s)))
     when="in $(span $((left > 0 ? left : 0)))"
     [ "$left" -le 0 ] && when="on now"
     [ "$((left + mins * 60))" -le 0 ] && when="over"
@@ -109,19 +111,16 @@ webhook)
   read -rsp "Paste it here (it isn't shown): " url || die "nothing pasted"; echo
   url=${url%%\?*}; url=${url%/}
   [[ "$url" =~ ^https://(canary\.|ptb\.)?discord(app)?\.com/api/(v[0-9]+/)?webhooks/[0-9]+/[A-Za-z0-9_-]+$ ]] || die "that isn't a webhook's address"
-  old=$(cat "$DISCORD" 2>/dev/null)
+  # Asked first: the bell reads the file every other second.
+  out=$(hook "$url"); code=${out##*$'\n'}
+  [ "$code" = 200 ] || die "Discord doesn't know it (HTTP $code): nothing is changed"
   keep "$url" "${ROLE:-$(field "$DISCORD" role)}"
-  SUFFIX=; out=$(hook); code=${out##*$'\n'}
-  if [ "$code" != 200 ]; then
-    if [ -n "$old" ]; then put "$DISCORD" "$old"; else rm -f "$DISCORD"; fi
-    die "Discord doesn't know it (HTTP $code): nothing is changed"
-  fi
   echo "kept in $DISCORD: Discord is told of whoever plays from now on, and the bell $(pings). Hear it: ops/night.sh --ring"
   ;;
 ring)
-  [ -n "$(field "$DISCORD" webhook)" ] || die "no webhook yet: ops/night.sh --webhook"
-  SUFFIX='?wait=true'
-  out=$(hook -H 'Content-Type: application/json' \
+  url=$(field "$DISCORD" webhook)
+  [ -n "$url" ] || die "no webhook yet: ops/night.sh --webhook"
+  out=$(hook "$url?wait=true" -H 'Content-Type: application/json' \
     -d "{\"content\": \"oneshot's bell works. It rings here when somebody is playing: $PLAY\", \"flags\": 4, \"allowed_mentions\": {\"parse\": []}}")
   [ "${out##*$'\n'}" = 200 ] && echo "rung: look in the channel" || die "Discord didn't take it (HTTP ${out##*$'\n'})"
   ;;
@@ -152,12 +151,15 @@ except ValueError: print(0)' "$HOURS")
   elif [ "$MODE" = siege ]; then echo "  its matches run Siege's own 25 min, about four in two hours (--clock 12 makes them shorter)"; fi
   case "$MODE" in slayer|ctf) echo "  a party of more than four can't play it together" ;; esac
   # The one being played isn't taken from under its people.
-  was=$(field "$NIGHT" at); BUSY=
-  if [ -n "$was" ] && [ "$was" != "$at" ] && [ "$now" -ge $((was - doors)) ]; then
-    end=$((was + $(field "$NIGHT" mins) * 60))
+  was=$(field "$NIGHT" at); ran=$(field "$NIGHT" mins); BUSY=
+  [[ "$ran" =~ ^[0-9]+$ ]] || ran=120
+  if [[ "$was" =~ ^[0-9]+$ ]] && [ "$was" != "$at" ] && [ "$now" -ge $((was - doors)) ]; then
+    end=$((was + ran * 60))
     [ "$now" -lt "$end" ] && BUSY="a match night is on till $(TZ="$ZONE" date -d "@$end" '+%H:%M %Z'): set the next one after it, or call this one off first (--off)"
   fi
   [ -n "$BUSY" ] && echo "  !! $BUSY"
+  hung=$(field "$DISCORD" webhook)
+  [ -z "$ROLE" ] || [ -n "$hung" ] || die "no webhook yet to ping role $ROLE by: ops/night.sh --webhook --role $ROLE"
   link="$PLAY?mode=$(id_of "$MODE")"
   echo
   echo "== for Discord (everyone reads it in their own time):"
@@ -175,6 +177,7 @@ except ValueError: print(0)' "$HOURS")
   echo
   if [ "$GO" != 1 ]; then echo "dry run: nothing is set (--go sets it)"; exit 0; fi
   [ -z "$BUSY" ] || die "$BUSY"
+  [ -z "$ROLE" ] || { keep "$hung" "$ROLE"; echo "the bell $(pings)"; }
   put "$NIGHT" "$(AT=$at MINS=$mins MODE=$MODE CLOCK=$CLOCK EVENT=$EVENT python3 -c 'import json,os
 e = os.environ
 d = {"at": int(e["AT"]), "mins": int(e["MINS"]), "mode": e["MODE"]}
