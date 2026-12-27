@@ -2786,6 +2786,8 @@ fn play(
     if m.ranked && !signin.ranked() {
         front.status = "Ranked needs a sign-in with a wallet".into();
         front.bad = true;
+    } else if press == Press::Play && m.id != proto::MODE_WATCH && unheard(party) {
+        (front.held, front.knocked_at, front.bad) = (true, now, false);
     } else if going.is_none() && m.id != proto::MODE_WATCH && party.connected && (party.size() > 1 || party.alone) {
         // A party's game: its leader starts it, and the server
         // tells each of us to go (`party.rs`).
@@ -2831,8 +2833,7 @@ fn play(
         front.mode = m.id;
         front.knocked_at = now;
         front.bad = false;
-        let loads = company(party) && !crate::stages::kit_in();
-        if press == Press::Play && m.id != proto::MODE_WATCH && (loads || unheard(party)) {
+        if press == Press::Play && m.id != proto::MODE_WATCH && company(party) && !crate::stages::kit_in() {
             front.held = true;
             return;
         }

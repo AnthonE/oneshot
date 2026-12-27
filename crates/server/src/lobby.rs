@@ -257,6 +257,9 @@ pub async fn session(
     };
     crate::send_msg(&tx, &ticket(&who));
     ctx.lobby.outs().insert(session, (tx, conn.clone()));
+    // At once, before anything is asked of Elo Pros: PLAY goes by it.
+    let mut night_told = None;
+    night(&ctx, session, &mut night_told);
 
     // Friends first: a friends-only party they ask for needs them.
     let rows = if who.signed() {
@@ -298,15 +301,13 @@ pub async fn session(
         }
     }
     ctx.lobby.send(out);
+    // The last of what PLAY goes by: the title waits for it (`front.rs`,
+    // `unheard`), and for none of the lookups after.
+    let mut modes_told = None;
+    modes(&ctx, session, &mut modes_told);
     let mut told = Vec::new();
     friends(&ctx, session, &who, false, &mut told).await;
     wardrobe(&ctx, session, &who).await;
-    // The night first: once the title hears which modes are open, it knows
-    // what is on (`front.rs`, `unheard`).
-    let mut night_told = None;
-    night(&ctx, session, &mut night_told);
-    let mut modes_told = None;
-    modes(&ctx, session, &mut modes_told);
 
     // Voice, straight from this reader to the party.
     let vctx = ctx.clone();

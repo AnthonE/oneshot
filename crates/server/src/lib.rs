@@ -1035,13 +1035,19 @@ struct Ended {
     /// asked.
     id: String,
     mode: u8,
-    /// Who they are ([`Recent::key`]), and whether they are still to ask.
-    who: Vec<(String, Coming)>,
-    /// The parties seated in it as such, and how many of each.
-    parties: Vec<(u32, u8)>,
+    who: Vec<Who>,
     until: Instant,
-    /// The match they go to, by its id.
-    next: Option<String>,
+    /// The match they go to, by its id, in each mode one of them asked for.
+    next: Vec<(u8, String)>,
+}
+
+/// One of an [`Ended`]'s people.
+struct Who {
+    /// Who they are ([`Recent::key`]).
+    key: String,
+    /// The party they were seated in it with. 0: none.
+    party: u32,
+    coming: Coming,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1060,21 +1066,20 @@ const ASKS_WITHIN: Duration = Duration::from_secs(5);
 
 impl Ended {
     fn of(r: &Live, now: Instant) -> Ended {
-        let key = |s: usize| r.links[s].and(Recent::key(r.players[s].as_ref(), r.codes[s].0));
-        let mut parties: Vec<(u32, u8)> = Vec::new();
-        for &(code, _) in r.codes.iter().filter(|c| c.1) {
-            match parties.iter_mut().find(|p| p.0 == code) {
-                Some(p) => p.1 += 1,
-                None => parties.push((code, 1)),
-            }
-        }
+        let who = |s: usize| {
+            let (code, seated) = r.codes[s];
+            Some(Who {
+                key: r.links[s].and(Recent::key(r.players[s].as_ref(), code))?,
+                party: if seated { code } else { 0 },
+                coming: Coming::Here,
+            })
+        };
         Ended {
             id: r.id.clone(),
             mode: r.mode,
-            who: (0..MAX_FIGHTERS).filter_map(key).map(|k| (k, Coming::Here)).collect(),
-            parties: parties.into_iter().filter(|p| p.1 > 1).collect(),
+            who: (0..MAX_FIGHTERS).filter_map(who).collect(),
             until: now + ENDED_FOR,
-            next: None,
+            next: Vec::new(),
         }
     }
 
@@ -1084,26 +1089,46 @@ impl Ended {
             Coming::Left(_) => *c == Coming::Here,
             _ => *c != Coming::Asked,
         };
-        if let Some(w) = self.who.iter_mut().find(|(k, c)| k == key && still(c)) {
-            w.1 = to;
+        if let Some(w) = self.who.iter_mut().find(|w| w.key == key && still(&w.coming)) {
+            w.coming = to;
         }
     }
 
     /// The report is closed: whoever was still reading it asks now or never.
     fn closed(&mut self, now: Instant) {
-        for w in self.who.iter_mut().filter(|w| w.1 == Coming::Here) {
-            w.1 = Coming::Left(now);
+        for w in self.who.iter_mut().filter(|w| w.coming == Coming::Here) {
+            w.coming = Coming::Left(now);
         }
     }
 
     /// How many are still to ask, as far as can be told.
     fn coming(&self, now: Instant) -> usize {
-        let is = |c: &Coming| match c {
+        self.who.iter().filter(|w| w.is_coming(now)).count()
+    }
+
+    /// The parties of which all are still to ask, and how many each is: one
+    /// that has lost somebody may not come at all (its leader starts it).
+    fn parties(&self, now: Instant) -> Vec<(u32, u8)> {
+        let mut out: Vec<(u32, u8)> = Vec::new();
+        for w in self.who.iter().filter(|w| w.party != 0) {
+            match out.iter_mut().find(|p| p.0 == w.party) {
+                Some(p) => p.1 += 1,
+                None => out.push((w.party, 1)),
+            }
+        }
+        let whole = |code: u32| self.who.iter().filter(|w| w.party == code).all(|w| w.is_coming(now));
+        out.retain(|&(code, n)| n > 1 && whole(code));
+        out
+    }
+}
+
+impl Who {
+    fn is_coming(&self, now: Instant) -> bool {
+        match self.coming {
             Coming::Here => true,
-            Coming::Left(t) => now.duration_since(*t) < ASKS_WITHIN,
+            Coming::Left(t) => now.duration_since(t) < ASKS_WITHIN,
             Coming::Asked => false,
-        };
-        self.who.iter().filter(|w| is(&w.1)).count()
+        }
     }
 }
 
@@ -1417,15 +1442,27 @@ impl Sim {
                         let from = key.as_ref().and_then(|k| {
                             ended
                                 .iter()
-                                .rposition(|e| e.until > now && e.who.iter().any(|w| w.0 == *k))
+                                .rposition(|e| e.until > now && e.who.iter().any(|w| w.key == *k))
                         });
                         if let (Some(e), Some(k)) = (from, &key) {
                             ended[e].moves(k, Coming::Asked);
                         }
                         // Not for one off to play something else, alone.
                         let from = from.filter(|&e| ended[e].mode == mode || night.is_some());
-                        let after = from.and_then(|e| ended[e].next.clone());
-                        let whole = from.map_or(1, |e| ended[e].coming(now) + 1);
+                        // Where they went, while it takes anyone.
+                        let there = |id: &str| {
+                            let r = rooms.iter().flatten().find(|r| r.id == id);
+                            r.is_some_and(|r| live_room(r) && free(r, None, 0) > 0)
+                        };
+                        let after = from
+                            .and_then(|e| ended[e].next.iter().find(|n| n.0 == mode))
+                            .map(|n| n.1.clone())
+                            .filter(|id| there(id));
+                        // Of a party with no room there, only itself.
+                        let whole = match (from, &after) {
+                            (Some(e), None) => ended[e].coming(now) + 1,
+                            _ => 1,
+                        };
                         // Free for all, Gun Game and Big Team are shared: a
                         // room still playing with seats for all of us (and
                         // for those we come with), else a new room. A party
@@ -1504,11 +1541,11 @@ impl Sim {
                         // Where one of them went, the rest go; not after one
                         // who went to their party. Each party among them
                         // keeps seats there, on one side, till it comes.
-                        if let Some(e) = from.filter(|_| shared && alone && after.as_ref() != Some(&live.id)) {
-                            ended[e].next = Some(live.id.clone());
-                            for &(code, n) in ended[e].parties.iter().filter(|p| p.0 != pcode) {
-                                let there =
-                                    live.codes.contains(&(code, true)) || live.holds.iter().any(|h| h.code == code);
+                        if let Some(e) = from.filter(|_| shared && alone && after.is_none()) {
+                            ended[e].next.retain(|n| n.0 != mode);
+                            ended[e].next.push((mode, live.id.clone()));
+                            for (code, n) in ended[e].parties(now) {
+                                let there = live.holds.iter().any(|h| h.code == code);
                                 let side = |t: &u8| free(live, Some(*t), code);
                                 let best = [0u8, 1].into_iter().max_by_key(|t| (side(t), std::cmp::Reverse(*t)));
                                 let team = best.filter(|_| live.room.world.rules.teams);
