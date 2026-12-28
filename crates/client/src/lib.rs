@@ -36,6 +36,7 @@ pub mod level;
 pub mod link;
 pub mod loading;
 pub mod look;
+pub mod marks;
 pub mod medals;
 pub mod night;
 pub mod nodes;
@@ -889,6 +890,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
                 scope::setup.after(hud::setup),
                 visor::setup.after(hud::setup),
                 cards::setup.after(hud::setup),
+                marks::setup.after(visor::setup),
                 words::setup.after(hud::setup),
                 hints::setup.after(hud::setup),
             ),
@@ -905,6 +907,19 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
                 scores::card,
             )
                 .after(hud::draw)
+                .run_if(in_match),
+        )
+        // Siege's rings on the screen, after the camera is placed.
+        .add_systems(
+            Update,
+            (
+                (marks::marks, marks::strip, marks::bar, marks::banner),
+                (marks::paint, marks::beat),
+            )
+                .chain()
+                .after(view)
+                .after(hud::draw)
+                .after(scores::board)
                 .run_if(in_match),
         )
         // Not gated: they go with the match they are about.
