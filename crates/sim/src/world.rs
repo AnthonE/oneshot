@@ -3077,7 +3077,8 @@ impl World {
 
     /// Seat `s`'s shock: every enemy on foot in reach and clear line (and
     /// every minion of theirs) thrown away from it and up, hurting nobody.
-    /// Whoever stands on the same spot goes the way `s` faces.
+    /// Whoever stands on the same spot goes the way `s` faces; whoever it
+    /// throws off the map is `s`'s kill, as by a blast.
     fn shock(&mut self, s: usize) {
         let me = self.fighters[s];
         let mid = V3::new(0.0, 0.9, 0.0);
@@ -3106,6 +3107,8 @@ impl World {
                 f.body.vel = v;
                 f.body.grounded = false;
                 f.hooked = 0;
+                f.hurt_by = s as u8 + 1;
+                f.hurt_t = ticks(FALL_CREDIT_MS) as u16;
             }
         }
         for m in self.minions.iter_mut() {

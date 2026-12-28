@@ -223,6 +223,8 @@ fn the_shock_empties_a_ring_and_hurts_nobody() {
     };
     press(&mut w, 0, play);
     assert_eq!(told(&w), vec![(0, SHOCK, 0, w.fighters[0].body.pos)]);
+    assert_eq!(w.fighters[1].hurt_by, 1, "a fall from here is its holder's kill");
+    assert_eq!(w.fighters[2].hurt_by, 0);
     // Held off, the towers hurt nobody meanwhile.
     for _ in 0..TICK_HZ {
         for s in 0..4 {
