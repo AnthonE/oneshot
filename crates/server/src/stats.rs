@@ -12,7 +12,10 @@
 //! A player is their wallet, or their Elo Pros account's `acct_` id when they
 //! signed in without one. A guest is nobody and is never reported.
 
-use proto::{medal, MODE_BIG_TEAM, MODE_CASUAL, MODE_CTF, MODE_CUP, MODE_DOUBLES, MODE_DUEL, MODE_FFA, MODE_GUN_GAME};
+use proto::{
+    medal, MODE_BIG_TEAM, MODE_CASUAL, MODE_CTF, MODE_CUP, MODE_DOUBLES, MODE_DUEL, MODE_FFA, MODE_GUN_GAME,
+    MODE_SIEGE, MODE_TEAM_SLAYER,
+};
 use room::medals::Tally;
 use serde_json::{json, Value};
 
@@ -59,6 +62,9 @@ pub const STATS: &[Stat] = &[
     sum("gun_game_wins", "Gun Game wins"),
     sum("big_team_wins", "Big Team wins"),
     sum("ctf_wins", "Capture the Flag wins"),
+    sum("team_slayer_wins", "Team Slayer wins"),
+    sum("siege_wins", "Siege wins"),
+    sum("generators", "Generators and cores broken"),
     sum("captures", "Flags captured"),
     sum("flag_returns", "Flags returned"),
     sum("cups_played", "Cups finished"),
@@ -605,6 +611,8 @@ fn match_report(p: &Played) -> Value {
             MODE_GUN_GAME => Some("gun_game_wins"),
             MODE_BIG_TEAM => Some("big_team_wins"),
             MODE_CTF => Some("ctf_wins"),
+            MODE_TEAM_SLAYER => Some("team_slayer_wins"),
+            MODE_SIEGE => Some("siege_wins"),
             // A cup heat is counted with its cup.
             _ => None,
         };
@@ -622,6 +630,7 @@ fn match_report(p: &Played) -> Value {
     put("best_multi", t.best_multi as u64);
     put("captures", t.captures as u64);
     put("flag_returns", t.returns as u64);
+    put("generators", t.gens as u64);
     for (id, &n) in t.medals.iter().enumerate().skip(1) {
         put(&medal_stat(id as u8), n as u64);
     }
@@ -791,6 +800,7 @@ mod tests {
             best_multi: 4,
             captures: 2,
             returns: 1,
+            gens: 2,
             ..Tally::default()
         };
         for m in t.medals.iter_mut().skip(1) {
@@ -829,6 +839,8 @@ mod tests {
             MODE_CUP,
             MODE_BIG_TEAM,
             MODE_CTF,
+            MODE_TEAM_SLAYER,
+            MODE_SIEGE,
         ] {
             for (won, finished) in [(true, true), (false, true), (false, false)] {
                 lines.push(Line::Match(Played {
