@@ -285,6 +285,10 @@ pub struct Fog {
     /// Each fighter alive at the last look: one back from the dead is
     /// somewhere new, and the hold on where it was is no hold on that.
     alive: [bool; MAX_FIGHTERS],
+    /// The tick a rewind last took each away (`World::jumped`), at the last
+    /// look: one that has gone since is somewhere else, seen only if seen
+    /// there.
+    jumped: [u32; MAX_FIGHTERS],
     /// Each drop's ticks left at the last look: one with more is a new
     /// gun in the slot (where someone just fell), with no hold.
     dttl: [u32; MAX_DROPS],
@@ -359,10 +363,12 @@ impl Fog {
         for (q, f) in w.fighters.iter().enumerate() {
             // A respawn: seen only if seen where it now is (never an unseen
             // spawn, however recently the body was in view).
-            if f.alive && !self.alive[q] {
+            // The same for one a rewind took away.
+            if f.alive && (!self.alive[q] || w.jumped[q] != self.jumped[q]) {
                 self.until[q] = 0;
             }
             self.alive[q] = f.alive;
+            self.jumped[q] = w.jumped[q];
             if q == viewer || !f.seated {
                 self.until[q] = 0;
             } else if w.rules.teams && f.team == me.team {

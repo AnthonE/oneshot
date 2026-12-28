@@ -1174,7 +1174,8 @@ impl Bot {
     }
 
     /// Siege's cards as a bot plays them: an offer taken a moment after it
-    /// comes (either card), the rewind when it is hurt low, the frost bird
+    /// comes (either card), the rewind when it is hurt low, the shock up
+    /// close, the leap and the cloak on its way, the frost bird
     /// at whom it fights from afar (its aim, on them, steers it), and the
     /// grapple at the ground by where it walks to when that is far.
     fn cards(&mut self, w: &World, slot: usize, inp: &mut Input) {
@@ -1213,6 +1214,23 @@ impl Bot {
                         true
                     }
                 }
+                crate::card::SHOCK => fighting.is_some_and(|d| d < BOT_SHOCK_M),
+                // Along its stick, which is the way it walks.
+                crate::card::LEAP => {
+                    let to = self.steer - f.body.pos;
+                    fighting.is_none()
+                        && f.body.grounded
+                        && inp.mz > 0
+                        && to.flat().len() > BOT_LEAP_M
+                        && fmath::fabs(to.y) < NODE_RISE
+                        && w.map.clear(f.eye(), self.steer + V3::new(0.0, 0.9, 0.0))
+                }
+                crate::card::CLOAK => match (self.job, w.map.siege) {
+                    (Job::Push(n), Some(at)) => {
+                        fighting.is_none() && (at[n as usize] - f.body.pos).flat().len() < BOT_CLOAK_M
+                    }
+                    _ => false,
+                },
                 _ => false,
             };
             if go && last & b == 0 {

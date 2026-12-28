@@ -122,7 +122,7 @@ impl Keyed {
         // minions.
         rec(&mut w, K_FLAGS, &mut |w| {
             w_list(w, s.flags(), 2)?;
-            w_list(w, s.nodes(), NODE_BITS)?;
+            w_nodes(w, s)?;
             w_list(w, s.minions(), MINION_BITS)
         })?;
         rec(&mut w, K_TAIL, &mut |w| {
@@ -191,7 +191,7 @@ impl Keyed {
                 K_PADS => s.n_pads = r_list(&mut r, &mut s.pads, 5)?,
                 K_FLAGS => {
                     s.n_flags = r_list(&mut r, &mut s.flags, 2)?;
-                    s.n_nodes = r_list(&mut r, &mut s.nodes, NODE_BITS)?;
+                    r_nodes(&mut r, &mut s)?;
                     s.n_minions = r_list(&mut r, &mut s.minions, MINION_BITS)?;
                 }
                 K_TAIL => {

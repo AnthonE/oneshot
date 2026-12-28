@@ -50,6 +50,7 @@ pub mod scope;
 pub mod scores;
 pub mod settings;
 pub mod shot;
+pub mod siege;
 pub mod sound;
 pub mod stages;
 pub mod sticks;
@@ -558,6 +559,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     .init_resource::<hud::HudState>()
     .init_resource::<items::Items>()
     .init_resource::<flags::Flags>()
+    .init_resource::<siege::Siege>()
     .init_resource::<nodes::Nodes>()
     .init_resource::<nodes::Minions>()
     .init_resource::<challenges::Challenges>()
@@ -732,7 +734,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
         (
             grab,
             (touch::read, sticks::read.run_if(pad::ours), pump, see).chain(),
-            happened,
+            (happened, siege::read).chain(),
             rebuild,
             look::textures::prepare,
             (look::textures::mip_models, look::fx::sheets::mip_sheets),

@@ -5,10 +5,11 @@ use proto::medal as md;
 use room::medals::{fewest_pulls, Award, Medals};
 use room::Room;
 use sim::arms::{BR, MAGNUM, SNIPER};
-use sim::consts::{ticks, MAX_FIGHTERS, PT, TICK_HZ};
+use sim::consts::{ticks, MAX_FIGHTERS, NODE_REACH, PT, TICK_HZ};
 use sim::events::{Cause, Event, Kind as Ev};
+use sim::geom::V3;
 use sim::map::Map;
-use sim::world::{Phase, ProjKind, Projectile, Rules, World};
+use sim::world::{Phase, ProjKind, Projectile, Rules, World, NODE_CONTESTED, NODE_RISING};
 
 /// A world the script tells what happened, tick by tick.
 struct Script {
@@ -44,7 +45,7 @@ impl Script {
         }
         self.w.events.clear();
         for e in events {
-            let v = &mut self.w.fighters[e.b as usize];
+            let v = &mut self.w.fighters[e.b as usize % MAX_FIGHTERS];
             match e.kind {
                 Ev::Hit => {
                     let pts = e.c as i32 * PT;
@@ -383,6 +384,51 @@ fn hurt_first_and_won_anyway() {
 
 /// A free for all of bots, played out: the carnage report counts what the
 /// world counted, and the bots earn the common medals.
+/// Siege: everyone of the other side in the ring as a generator breaks has
+/// its medal, nobody else; an enemy killed in one of our rings is Ring
+/// Guard; and the report counts the breaks, the seconds in rings being
+/// fought for and the cards played.
+#[test]
+fn siege_credits_the_rings() {
+    let mut s = Script::new(Rules::siege());
+    let mut map = Map::open();
+    map.siege = Some(core::array::from_fn(|n| V3::new(n as f32 * 20.0, 0.0, 0.0)));
+    let at = map.siege.unwrap();
+    s.w.map = map;
+    s.w.phase = Phase::Playing;
+    let far = V3::new(0.0, 0.0, 300.0);
+    for f in s.w.fighters.iter_mut() {
+        f.body.pos = far;
+    }
+    // Red's second generator: two blues in its ring, one just out of it, and
+    // red's keeper.
+    for (seat, off) in [(1, 0.0), (3, NODE_REACH - 0.5), (5, NODE_REACH + 0.5), (2, 1.0)] {
+        s.w.fighters[seat].body.pos = at[1] + V3::new(off, 0.0, 0.0);
+    }
+    s.w.nodes[1].held = NODE_CONTESTED;
+    let guard = s.at(100, &[kill(2, 3, BR as u16)]);
+    assert!(has(&guard, 2, md::RING_GUARD), "{:?}", names(&guard));
+    s.w.fighters[3].alive = true;
+    s.w.fighters[2].body.pos = far;
+    s.w.nodes[1].held = NODE_RISING;
+    for _ in 0..TICK_HZ * 2 {
+        s.at(1, &[]);
+    }
+    let broke = s.at(1, &[ev(Ev::Node, 1, 1, 0, 0), ev(Ev::Card, 1, 255, 0, 4)]);
+    for seat in 0..8u8 {
+        let want = seat == 1 || seat == 3;
+        assert_eq!(has(&broke, seat, md::GENERATOR_DOWN), want, "seat {seat}");
+        assert_eq!(s.m.tally(seat as usize).gens, want as u16, "seat {seat}");
+    }
+    assert_eq!((s.m.tally(1).ring_s(), s.m.tally(5).ring_s()), (2, 0));
+    assert_eq!((s.m.tally(1).cards, s.m.tally(3).cards), (1, 0));
+    // Killed in a ring already broken guards nothing.
+    s.w.nodes[1].broken = true;
+    s.w.fighters[2].body.pos = at[1];
+    let late = s.at(100, &[kill(2, 1, BR as u16)]);
+    assert!(!has(&late, 2, md::RING_GUARD), "{:?}", names(&late));
+}
+
 #[test]
 fn a_bot_match_tallies_with_the_world() {
     let mut room = Room::new(Map::proving_grounds(), Rules::ffa(), 9, (3, 4));

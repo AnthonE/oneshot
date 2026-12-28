@@ -231,9 +231,10 @@ impl Fighter {
     }
 
     /// Plays the card in hand `k`, if it holds one ready: the grapple's
-    /// hook goes out along the aim and bites the map, or misses; any other
-    /// is the world's to play (`Local::card`). Never with the flag.
-    fn play_card(&mut self, k: usize, map: &Map, out: &mut Local) {
+    /// hook goes out along the aim and bites the map, or misses; the leap
+    /// throws it along the stick; any other is the world's to play. The
+    /// world is told of all of them (`Local::card`). Never with the flag.
+    fn play_card(&mut self, k: usize, inp: &Input, map: &Map, out: &mut Local) {
         let c = self.cards[k];
         if c == crate::card::NONE || self.card_cool[k] > 0 || self.flag {
             return;
@@ -241,6 +242,11 @@ impl Fighter {
         if c != crate::card::GRAPPLE {
             out.card |= 1 << k;
             self.card_cool[k] = ticks(crate::card::cool_ms(c)) as u16;
+            if c == crate::card::LEAP {
+                self.hooked = 0;
+                self.body.vel = crate::movement::wish_dir(inp) * LEAP_FLAT + V3::new(0.0, LEAP_UP, 0.0);
+                self.body.grounded = false;
+            }
             return;
         }
         let eye = self.eye();
@@ -410,11 +416,14 @@ impl Fighter {
     /// passenger only shoots, and a gunner only fires its turret.
     pub fn step_local(&mut self, inp: &Input, map: &Map) -> Local {
         let mut out = Local::default();
+        let pressed = inp.buttons & !self.last_buttons;
+        // An offer may be taken dead too: waiting to come back is when there
+        // is time to read one.
+        out.pick = (pressed & PICK_A != 0) as u8 | ((pressed & PICK_B != 0) as u8) << 1;
         if !self.active() {
             self.last_buttons = inp.buttons;
             return out;
         }
-        let pressed = inp.buttons & !self.last_buttons;
         self.yaw = inp.yaw;
         self.pitch = inp.pitch;
         let seat = self.riding().map(|(_, s)| s);
@@ -425,10 +434,9 @@ impl Fighter {
         }
         for (k, b) in [CARD_A, CARD_B].into_iter().enumerate() {
             if pressed & b != 0 && seat.is_none() {
-                self.play_card(k, map, &mut out);
+                self.play_card(k, inp, map, &mut out);
             }
         }
-        out.pick = (pressed & PICK_A != 0) as u8 | ((pressed & PICK_B != 0) as u8) << 1;
         if seat.is_some() {
             self.hooked = 0;
         } else if self.hooked > 0 {

@@ -2494,6 +2494,9 @@ fn watch_doc(r: &Live, salt_commit: &str) -> (serde_json::Value, bool) {
                     "taken": t.taken,
                     "best_spree": t.best_spree,
                     "best_multi": t.best_multi,
+                    "gens": t.gens,
+                    "ring_s": t.ring_s(),
+                    "cards": t.cards,
                     "medals": medals,
                 },
             }))

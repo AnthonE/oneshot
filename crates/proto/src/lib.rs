@@ -25,7 +25,7 @@ use sim::movement::Body;
 use sim::vehicle::Vehicle;
 use sim::world::Rules;
 
-pub const PROTO_VER: u16 = 40;
+pub const PROTO_VER: u16 = 41;
 /// What every lobby ticket starts with (the server makes them, `auth.rs`;
 /// the client reads one's own fields back to know whose it is).
 pub const TICKET_PREFIX: &str = "os1.";
@@ -501,9 +501,33 @@ impl Pack for MinionState {
     }
 }
 
-/// Siege's nodes in a list's count.
-pub(crate) const NODE_BITS: u32 = 4;
+/// Siege's nodes in a list's count, and a side's seconds pushing.
+const NODE_BITS: u32 = 4;
 const _: () = assert!(sim::consts::SIEGE_NODES < 1 << NODE_BITS);
+const PUSHED_BITS: u32 = 12;
+pub const PUSHED_MAX: u16 = (1 << PUSHED_BITS) - 1;
+
+/// Siege's nodes, and where there are any, how long each side has pushed.
+pub(crate) fn w_nodes(w: &mut BitWriter, s: &Snapshot) -> R<()> {
+    w_list(w, s.nodes(), NODE_BITS)?;
+    if s.n_nodes > 0 {
+        for p in s.pushed {
+            w.write(p.min(PUSHED_MAX) as u32, PUSHED_BITS)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn r_nodes(r: &mut BitReader, s: &mut Snapshot) -> R<()> {
+    s.n_nodes = r_list(r, &mut s.nodes, NODE_BITS)?;
+    s.pushed = [0; 2];
+    if s.n_nodes > 0 {
+        for p in s.pushed.iter_mut() {
+            *p = r.read(PUSHED_BITS)? as u16;
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PadState {
@@ -660,10 +684,14 @@ fn r_who(r: &mut BitReader) -> R<u8> {
     })
 }
 
+/// An event's kind (`sim::events::Kind`).
+const EVENT_KIND_BITS: u32 = 5;
+const _: () = assert!((sim::events::Kind::Card as u32) < 1 << EVENT_KIND_BITS);
+
 impl Pack for EventState {
     fn pack(&self, w: &mut BitWriter) -> R<()> {
         w.write(self.id as u32, 16)?;
-        w.write(self.kind as u32, 4)?;
+        w.write(self.kind as u32, EVENT_KIND_BITS)?;
         w_who(w, self.a)?;
         w_who(w, self.b)?;
         w.write(self.part as u32, 3)?;
@@ -674,7 +702,7 @@ impl Pack for EventState {
     fn unpack(r: &mut BitReader) -> R<Self> {
         Ok(EventState {
             id: r.read(16)? as u16,
-            kind: r.read(4)? as u8,
+            kind: r.read(EVENT_KIND_BITS)? as u8,
             a: r_who(r)?,
             b: r_who(r)?,
             part: r.read(3)? as u8,
@@ -1060,6 +1088,9 @@ pub struct Snapshot {
     /// Siege's nodes (`sim::world::World::nodes`); none in other modes.
     pub n_nodes: u8,
     pub nodes: [NodeState; sim::consts::SIEGE_NODES],
+    /// Whole seconds each side has spent overloading the other's nodes
+    /// (`sim::world::World::pushed`), to [`PUSHED_MAX`]; with the nodes.
+    pub pushed: [u16; 2],
     /// Siege's minions this client may see; none in other modes.
     pub n_minions: u8,
     pub minions: [MinionState; MAX_SNAP_MINIONS],
@@ -1104,6 +1135,7 @@ impl Default for Snapshot {
             flags: [FlagState::default(); 2],
             n_nodes: 0,
             nodes: [NodeState::default(); sim::consts::SIEGE_NODES],
+            pushed: [0; 2],
             n_minions: 0,
             minions: [MinionState::default(); MAX_SNAP_MINIONS],
             n_score: 0,
@@ -1241,13 +1273,14 @@ fn w_own(w: &mut BitWriter, f: &Fighter) -> R<()> {
 
 /// A card's kind; a card's cool (to the longest's), an offer's and a
 /// hook's ticks left.
-const CARD_BITS: u32 = 2;
+const CARD_BITS: u32 = 3;
 const CARD_COOL_BITS: u32 = 14;
-const OFFER_BITS: u32 = 11;
+const OFFER_BITS: u32 = 12;
 const HOOK_BITS: u32 = 8;
 const _: () = assert!(sim::card::KINDS as u32 <= 1 << CARD_BITS);
 const _: () = assert!(sim::consts::ticks(sim::consts::BIRD_COOL_MS) < 1 << CARD_COOL_BITS);
 const _: () = assert!(sim::consts::ticks(sim::consts::REWIND_COOL_MS) < 1 << CARD_COOL_BITS);
+const _: () = assert!(sim::consts::ticks(sim::consts::CLOAK_COOL_MS) < 1 << CARD_COOL_BITS);
 const _: () = assert!(sim::consts::ticks(sim::consts::OFFER_MS) < 1 << OFFER_BITS);
 const _: () = assert!(sim::consts::ticks(sim::consts::GRAPPLE_MS) < 1 << HOOK_BITS);
 
@@ -1449,7 +1482,7 @@ pub fn encode_snapshot(s: &Snapshot, out: &mut [u8]) -> R<usize> {
     w_list(&mut w, s.vehicles(), 4)?;
     w_list(&mut w, s.drops(), 4)?;
     w_list(&mut w, s.flags(), 2)?;
-    w_list(&mut w, s.nodes(), NODE_BITS)?;
+    w_nodes(&mut w, s)?;
     w_list(&mut w, s.minions(), MINION_BITS)?;
     w.write(s.n_score as u32, SLOT_BITS + 1)?;
     for &sc in &s.score[..s.n_score as usize] {
@@ -1485,7 +1518,7 @@ pub fn decode_snapshot(buf: &[u8]) -> R<Snapshot> {
     s.n_vehicles = r_list(&mut r, &mut s.vehicles, 4)?;
     s.n_drops = r_list(&mut r, &mut s.drops, 4)?;
     s.n_flags = r_list(&mut r, &mut s.flags, 2)?;
-    s.n_nodes = r_list(&mut r, &mut s.nodes, NODE_BITS)?;
+    r_nodes(&mut r, &mut s)?;
     s.n_minions = r_list(&mut r, &mut s.minions, MINION_BITS)?;
     s.n_score = r.read(SLOT_BITS + 1)? as u8;
     if s.n_score as usize > MAX_FIGHTERS {
@@ -1961,6 +1994,11 @@ pub enum Msg {
         damage: u16,
         taken: u16,
         best_spree: u16,
+        /// Siege: enemy nodes broken with them in the ring, seconds in rings
+        /// being fought for, cards played.
+        gens: u16,
+        ring_s: u16,
+        cards: u16,
         best_multi: u8,
         /// Each medal's count, by id (saturated).
         medals: [u8; medal::COUNT],
@@ -2396,6 +2434,9 @@ pub fn encode_msg(m: &Msg, out: &mut [u8]) -> R<usize> {
             damage,
             taken,
             best_spree,
+            gens,
+            ring_s,
+            cards,
             best_multi,
             medals,
         } => {
@@ -2412,6 +2453,9 @@ pub fn encode_msg(m: &Msg, out: &mut [u8]) -> R<usize> {
                 *damage,
                 *taken,
                 *best_spree,
+                *gens,
+                *ring_s,
+                *cards,
             ] {
                 w.write(x as u32, 16)?;
             }
@@ -2674,7 +2718,7 @@ pub fn decode_msg(buf: &[u8]) -> R<Msg> {
         },
         12 => {
             let slot = r.read(SLOT_BITS)? as u8;
-            let mut v = [0u16; 10];
+            let mut v = [0u16; 13];
             for x in v.iter_mut() {
                 *x = r.read(16)? as u16;
             }
@@ -2707,6 +2751,9 @@ pub fn decode_msg(buf: &[u8]) -> R<Msg> {
                 damage: v[7],
                 taken: v[8],
                 best_spree: v[9],
+                gens: v[10],
+                ring_s: v[11],
+                cards: v[12],
                 best_multi,
                 medals,
             }

@@ -502,6 +502,10 @@ pub struct World {
     /// Siege's nodes, as the map's (`Map::siege`): red's generators, red's
     /// core, then blue's; untouched outside that mode.
     pub nodes: [Node; SIEGE_NODES],
+    /// Ticks each side has spent overloading a node of the other's (one or
+    /// more at once is the same), what was wound back after counted too: who
+    /// has been pushing.
+    pub pushed: [u32; 2],
     /// Siege's minions, red's slots then blue's ([`MINION_SIDE`] each), and
     /// ticks till the next wave.
     pub minions: [Minion; MAX_MINIONS],
@@ -543,13 +547,17 @@ pub struct World {
     /// Siege's cards: what each seat's play has earned toward its next
     /// offer, and its ticks overloading an enemy ring toward the next
     /// merit's worth.
-    merit: [u16; MAX_FIGHTERS],
+    pub merit: [u16; MAX_FIGHTERS],
     ring_t: [u16; MAX_FIGHTERS],
     /// Where each seat stood, kept every `REWIND_EVERY_MS` for the rewind:
     /// the tick, its feet, its shields and health. The tick its life began.
     /// Not hashed: it is the fighters', which are.
     kept: Box<[[Kept; REWIND_KEPT]; MAX_FIGHTERS]>,
     born: [u32; MAX_FIGHTERS],
+    /// The tick a rewind last took each seat somewhere else (0: none): who
+    /// saw it leave didn't see where it went (`room::fog`). Not hashed, as
+    /// `kept`.
+    pub jumped: [u32; MAX_FIGHTERS],
 }
 
 /// What one shooter saw of each target (by [`TARGETS`] index): its share of
@@ -606,6 +614,7 @@ impl World {
         World {
             flags,
             nodes: [Node::default(); SIEGE_NODES],
+            pushed: [0; 2],
             minions: [Minion::default(); MAX_MINIONS],
             wave_in: ticks(MINION_FIRST_MS),
             tick: 0,
@@ -635,6 +644,7 @@ impl World {
             ring_t: [0; MAX_FIGHTERS],
             kept: Box::new([[(0, V3::ZERO, 0, 0); REWIND_KEPT]; MAX_FIGHTERS]),
             born: [0; MAX_FIGHTERS],
+            jumped: [0; MAX_FIGHTERS],
         }
     }
 
@@ -2989,9 +2999,10 @@ impl World {
         ticks(ms) as u16
     }
 
-    /// Seat `s`'s cards played this tick (`played`, a bit a hand: the
-    /// world's, the rewind and the frost bird), and an offer's pick
-    /// (`pick`, a bit each for its first and second card).
+    /// Seat `s`'s cards played this tick (`played`, a bit a hand; the
+    /// grapple and the leap have moved it already, the rest are done here),
+    /// each told as it is (`Ev::Card`), and an offer's pick (`pick`, a bit
+    /// each for its first and second card).
     fn cards_play(&mut self, s: usize, played: u8, pick: u8) {
         if !self.cards_on() {
             return;
@@ -3005,12 +3016,38 @@ impl World {
             if played & (1 << k) == 0 || !self.fighters[s].active() {
                 continue;
             }
-            match f.cards[k] {
+            let c = f.cards[k];
+            let mut told = Event {
+                kind: Ev::Card,
+                a: s as u8,
+                b: NO_WINNER,
+                c: c as u16,
+                pos: self.fighters[s].body.pos,
+                end: self.fighters[s].body.pos,
+                ..Event::default()
+            };
+            match c {
+                crate::card::GRAPPLE => told.end = self.fighters[s].hook,
                 crate::card::REWIND => {
                     if !self.rewind_to(s) {
                         // Nowhere to go back to: the card waits for none.
                         self.fighters[s].card_cool[k] = 0;
+                        continue;
                     }
+                    self.events.push(told);
+                    let at = self.fighters[s].body.pos;
+                    told = Event {
+                        part: 2,
+                        pos: at,
+                        end: at,
+                        ..told
+                    };
+                }
+                crate::card::SHOCK => self.shock(s),
+                crate::card::CLOAK => {
+                    let f = &mut self.fighters[s];
+                    f.camo = f.camo.max(ticks(CLOAK_MS) as u16);
+                    f.flare = 0;
                 }
                 crate::card::BIRD => {
                     let eye = f.eye();
@@ -3029,9 +3066,55 @@ impl World {
                     );
                     if !made {
                         self.fighters[s].card_cool[k] = 0;
+                        continue;
                     }
                 }
                 _ => {}
+            }
+            self.events.push(told);
+        }
+    }
+
+    /// Seat `s`'s shock: every enemy on foot in reach and clear line (and
+    /// every minion of theirs) thrown away from it and up, hurting nobody.
+    /// Whoever stands on the same spot goes the way `s` faces.
+    fn shock(&mut self, s: usize) {
+        let me = self.fighters[s];
+        let mid = V3::new(0.0, 0.9, 0.0);
+        let (sn, cs) = crate::geom::yaw_sincos(me.yaw);
+        let thrown = |map: &Map, body: &crate::movement::Body| -> Option<V3> {
+            let d = body.pos - me.body.pos;
+            if d.len() >= SHOCK_RADIUS || !map.clear(me.body.pos + mid, body.pos + mid) {
+                return None;
+            }
+            let flat = d.flat();
+            let n = flat.len();
+            let away = if n > 0.05 {
+                flat * (1.0 / n)
+            } else {
+                V3::new(cs, 0.0, sn)
+            };
+            Some(away * SHOCK_PUSH + V3::new(0.0, SHOCK_UP, 0.0))
+        };
+        for q in 0..MAX_FIGHTERS {
+            let f = self.fighters[q];
+            if q == s || !f.active() || f.riding().is_some() || self.mate(s, q) {
+                continue;
+            }
+            if let Some(v) = thrown(&self.map, &f.body) {
+                let f = &mut self.fighters[q];
+                f.body.vel = v;
+                f.body.grounded = false;
+                f.hooked = 0;
+            }
+        }
+        for m in self.minions.iter_mut() {
+            if !m.alive || (self.rules.teams && m.team == me.team & 1) {
+                continue;
+            }
+            if let Some(v) = thrown(&self.map, &m.body) {
+                m.body.vel = v;
+                m.body.grounded = false;
             }
         }
     }
@@ -3079,6 +3162,7 @@ impl World {
         f.hooked = 0;
         f.shield = f.shield.max(shield);
         f.health = f.health.max(health);
+        self.jumped[s] = self.tick;
         true
     }
 
@@ -3099,10 +3183,11 @@ impl World {
     }
 
     /// Siege's cards' tick: each offer runs down; where everyone stands is
-    /// kept for the rewind; overloading an enemy ring earns; and whoever
-    /// has earned an offer, alive with none open, is dealt one: two cards
-    /// from the deck it doesn't hold, keyed by the salt (nothing a client
-    /// could know before).
+    /// kept for the rewind; overloading an enemy ring earns, and so does
+    /// standing in one both sides are in; and whoever has earned an offer,
+    /// with none open, is dealt one, dead or alive: two cards from the deck
+    /// it doesn't hold, keyed by the salt (nothing a client could know
+    /// before).
     fn cards_tick(&mut self) {
         if !self.cards_on() || self.phase != Phase::Playing {
             return;
@@ -3122,21 +3207,11 @@ impl World {
                     f.offer = [crate::card::NONE; 2];
                 }
             }
-            if !f.active() {
-                continue;
-            }
-            if keep && f.riding().is_none() {
+            if keep && f.active() && f.riding().is_none() {
                 self.kept[s][slot] = (self.tick, f.body.pos, f.shield, f.health);
             }
             if let Some(at) = rings {
-                let pushing = (0..SIEGE_NODES).any(|n| {
-                    !self.nodes[n].broken
-                        && Self::node_side(n) != f.team as usize & 1
-                        && self.nodes[n].held == NODE_RISING
-                        && f.riding().is_none()
-                        && in_ring(f.body.pos, at[n])
-                });
-                if pushing {
+                if self.contends(&f, &at) {
                     self.ring_t[s] += 1;
                     if self.ring_t[s] as u32 >= ticks(MERIT_RING_MS) {
                         self.ring_t[s] = 0;
@@ -3164,6 +3239,19 @@ impl World {
                 };
             }
         }
+    }
+
+    /// Whether `f` is on foot in a ring that is being fought for: an enemy's
+    /// it is overloading, or either side's with both in it.
+    pub fn contends(&self, f: &Fighter, at: &[V3; SIEGE_NODES]) -> bool {
+        f.active()
+            && f.riding().is_none()
+            && (0..SIEGE_NODES).any(|n| {
+                let theirs = Self::node_side(n) != f.team as usize & 1;
+                !self.nodes[n].broken
+                    && (self.nodes[n].held == NODE_CONTESTED || theirs && self.nodes[n].held == NODE_RISING)
+                    && in_ring(f.body.pos, at[n])
+            })
     }
 
     /// Ticks of one enemy's overload that break node `n`.
@@ -3200,6 +3288,7 @@ impl World {
         let Some(at) = self.map.siege.filter(|_| self.siege_on()) else {
             return;
         };
+        let mut rose = [false; 2];
         for (n, &ring) in at.iter().enumerate() {
             if self.nodes[n].broken {
                 continue;
@@ -3245,6 +3334,10 @@ impl World {
             let full = Self::node_full(n);
             node.load = load.min(full);
             node.held = held;
+            if held == NODE_RISING && !rose[side ^ 1] {
+                rose[side ^ 1] = true;
+                self.pushed[side ^ 1] += 1;
+            }
             if load < full {
                 continue;
             }
@@ -3985,7 +4078,9 @@ impl World {
                 }
                 thing::Kind::Node => {
                     if self.rules.siege {
-                        hash_all(&self.nodes, &mut h)
+                        hash_all(&self.nodes, &mut h);
+                        h.u32(self.pushed[0]);
+                        h.u32(self.pushed[1]);
                     }
                 }
                 thing::Kind::Minion => {
@@ -4030,7 +4125,7 @@ enum Target {
 }
 
 /// A body at `at` stands in the ring of a node at `node`.
-fn in_ring(at: V3, node: V3) -> bool {
+pub fn in_ring(at: V3, node: V3) -> bool {
     let d = at - node;
     d.flat().len() < NODE_REACH && crate::fmath::fabs(d.y) < NODE_RISE
 }

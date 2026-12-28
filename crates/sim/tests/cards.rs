@@ -1,13 +1,16 @@
 //! Siege's cards as a player meets them (docs/DESIGN.md §18, phase 1):
 //! everyone is offered two cards and may take one, keyed by the salt; a
 //! card is held in one of two hands and played on its button; the grapple
-//! pulls its fighter to where its hook bit (predicted bit for bit); the
-//! rewind takes it back five seconds with the shields it had; the frost
-//! bird goes where its holder looks and never kills from full alone; none
-//! of it outside Siege; and Siege's respawns grow late in the match.
+//! pulls its fighter to where its hook bit and the leap throws it along its
+//! stick (both predicted bit for bit); the rewind takes it back five
+//! seconds with the shields it had; the shock empties a ring and hurts
+//! nobody; the cloak is the camouflage; the frost bird goes where its holder
+//! looks and never kills from full alone; each is told as it is played;
+//! none of it outside Siege; and Siege's respawns grow late in the match.
 
-use sim::card::{BIRD, GRAPPLE, NONE, REWIND};
+use sim::card::{BIRD, CLOAK, GRAPPLE, KINDS, LEAP, NONE, REWIND, SHOCK};
 use sim::consts::*;
+use sim::events::Kind as Ev;
 use sim::geom::{rad_to_yaw, V3};
 use sim::input::*;
 use sim::map::Map;
@@ -124,6 +127,136 @@ fn a_third_card_takes_the_place_of_the_one_held_longest() {
     assert_eq!(w.fighters[0].cards, [REWIND, BIRD]);
 }
 
+/// Whoever holds two is still offered two, neither of them held; and one
+/// who is dead may take one while they wait.
+#[test]
+fn the_deck_is_deep_enough_and_the_dead_may_take() {
+    let mut w = world();
+    idle(&mut w);
+    for a in 1..KINDS {
+        for b in (1..KINDS).filter(|&b| b != a) {
+            let f = &mut w.fighters[0];
+            (f.cards, f.offer_left) = ([a, b], 0);
+            w.merit[0] = OFFER_MERIT;
+            idle(&mut w);
+            let o = w.fighters[0].offer;
+            assert!(
+                o.iter().all(|c| *c != NONE && *c != a && *c != b),
+                "{o:?} to one with {a}, {b}"
+            );
+            assert_ne!(o[0], o[1]);
+        }
+    }
+    let f = &mut w.fighters[0];
+    f.cards = [NONE; 2];
+    f.alive = false;
+    f.respawn = ticks(3000) as u16;
+    let first = f.offer[0];
+    let pick = Input {
+        buttons: PICK_A,
+        ..Input::default()
+    };
+    press(&mut w, 0, pick);
+    assert!(!w.fighters[0].alive);
+    assert_eq!((w.fighters[0].cards, w.fighters[0].offer_left), ([first, NONE], 0));
+}
+
+/// What a tick told of cards played: who, which, its part, where.
+fn told(w: &World) -> Vec<(u8, u8, u8, V3)> {
+    let of = w.events.as_slice().iter().filter(|e| e.kind == Ev::Card);
+    of.map(|e| (e.a, e.c as u8, e.part, e.pos)).collect()
+}
+
+/// The leap throws its fighter along the stick, or ahead with the stick let
+/// go, from the air too; its client keeps up bit for bit.
+#[test]
+fn the_leap_goes_along_the_stick_and_is_predicted() {
+    for (mx, mz, way) in [
+        (0, 0, V3::new(1.0, 0.0, 0.0)),
+        (0, -127, V3::new(-1.0, 0.0, 0.0)),
+        (127, 0, V3::new(0.0, 0.0, 1.0)),
+    ] {
+        let mut w = world();
+        idle(&mut w);
+        w.fighters[0].cards = [LEAP, NONE];
+        w.fighters[0].body.pos = V3::new(0.0, 0.0, 0.0);
+        let map = w.map.clone();
+        let mut mine = w.fighters[0];
+        let mut far = 0f32;
+        for t in 0..TICK_HZ {
+            let inp = Input {
+                buttons: if t == 0 { CARD_A } else { 0 },
+                mx,
+                mz,
+                ..Input::default()
+            };
+            press(&mut w, 0, inp);
+            if t == 0 {
+                assert_eq!(told(&w).len(), 1, "told once");
+                assert_eq!(told(&w)[0].1, LEAP);
+            }
+            mine.step_local(&inp.sanitized(), &map);
+            assert_eq!(mine.body, w.fighters[0].body, "tick {t}");
+            far = far.max(w.fighters[0].body.pos.dot(way));
+        }
+        assert!(far > LEAP_FLAT * 0.8, "{far} m along {way:?}");
+        assert!(w.fighters[0].body.pos.y > 1.0, "and up");
+        assert!(w.fighters[0].card_cool[0] > 0);
+    }
+}
+
+/// The shock throws every enemy near out of a ring's reach and hurts nobody;
+/// a teammate beside its holder stands where they stood.
+#[test]
+fn the_shock_empties_a_ring_and_hurts_nobody() {
+    let mut w = world();
+    idle(&mut w);
+    let at = w.map.siege.unwrap()[1];
+    w.fighters[0].cards = [SHOCK, NONE];
+    for (s, off) in [(0, 0.0), (1, 2.0), (2, -2.0), (3, 0.0)] {
+        w.fighters[s].body.pos = at + V3::new(off, 0.0, 1.0);
+    }
+    let mate = w.fighters[2].body.pos;
+    let play = Input {
+        buttons: CARD_A,
+        ..Input::default()
+    };
+    press(&mut w, 0, play);
+    assert_eq!(told(&w), vec![(0, SHOCK, 0, w.fighters[0].body.pos)]);
+    // Held off, the towers hurt nobody meanwhile.
+    for _ in 0..TICK_HZ {
+        for s in 0..4 {
+            w.fighters[s].shield = SHIELD_MAX;
+        }
+        idle(&mut w);
+    }
+    for s in [1, 3] {
+        let f = &w.fighters[s];
+        let d = (f.body.pos - at).flat().len();
+        assert!(d > NODE_REACH, "seat {s} is {d} m from the ring's middle");
+        assert_eq!(f.health, HEALTH_MAX);
+    }
+    assert!((w.fighters[2].body.pos - mate).len() < 0.1, "the teammate stays");
+}
+
+#[test]
+fn the_cloak_is_the_camouflage_for_its_time() {
+    let mut w = world();
+    idle(&mut w);
+    w.fighters[0].cards = [NONE, CLOAK];
+    let play = Input {
+        buttons: CARD_B,
+        ..Input::default()
+    };
+    press(&mut w, 0, play);
+    assert!(w.fighters[0].cloak() > 0.5, "standing still, hidden");
+    assert_eq!(told(&w)[0].1, CLOAK);
+    for _ in 0..ticks(CLOAK_MS) {
+        idle(&mut w);
+    }
+    assert_eq!(w.fighters[0].camo, 0, "and gone after its time");
+}
+
 #[test]
 fn no_cards_outside_siege() {
     let mut w = world_with(Rules::big_team(), (5, 6));
@@ -238,6 +371,13 @@ fn the_rewind_takes_it_back_five_seconds_with_the_shields_it_had() {
     );
     assert_eq!((f.shield, f.health), (SHIELD_MAX, HEALTH_MAX), "as it was then");
     assert_eq!(f.card_cool[1] as u32, ticks(REWIND_COOL_MS));
+    // Told as two: the place it left, the place it came back to.
+    let t = told(&w);
+    assert_eq!(
+        t.iter().map(|x| (x.0, x.1, x.2)).collect::<Vec<_>>(),
+        [(0, REWIND, 0), (0, REWIND, 2)]
+    );
+    assert!((t[0].3 - now).len() < 0.2 && t[1].3 == w.fighters[0].body.pos, "{t:?}");
 }
 
 /// The frost bird goes along its holder's aim and turns where it turns;
@@ -329,24 +469,19 @@ fn bots_take_and_play_cards() {
         *b = sim::bot::Bot::new(3, s, SIEGE_BOT_SKILL);
     }
     let mut inputs = [Input::default(); MAX_FIGHTERS];
-    let (mut held, mut played) = (0, [0u32; 4]);
+    let (mut held, mut played) = (0, [0u32; KINDS as usize]);
     for _ in 0..ticks(240_000) {
         for s in 0..MAX_FIGHTERS {
             inputs[s] = bots[s].think(&w, s);
         }
-        let before: Vec<[u16; 2]> = w.fighters.iter().map(|f| f.card_cool).collect();
         w.step(&inputs, &NO_LAG);
-        for (s, f) in w.fighters.iter().enumerate() {
-            for k in 0..2 {
-                if f.card_cool[k] > before[s][k] + 1 {
-                    played[f.cards[k] as usize] += 1;
-                }
-            }
+        for t in told(&w).iter().filter(|t| t.2 == 0) {
+            played[t.1 as usize] += 1;
         }
         held = held.max(w.fighters.iter().filter(|f| f.cards != [NONE; 2]).count());
     }
     assert!(held >= MAX_FIGHTERS / 2, "only {held} took a card");
-    for c in [GRAPPLE, REWIND, BIRD] {
+    for c in 1..KINDS {
         assert!(
             played[c as usize] > 0,
             "nobody played {}: {played:?}",

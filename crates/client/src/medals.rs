@@ -169,8 +169,22 @@ struct Line {
     damage: u16,
     taken: u16,
     best_spree: u16,
+    gens: u16,
+    ring_s: u16,
+    cards: u16,
     best_multi: u8,
     medals: Vec<(u8, u8)>,
+}
+
+impl Line {
+    /// What Siege's play was worth, as it earns cards (`sim::consts::MERIT_KILL`
+    /// and the rest): what its report is in the order of.
+    fn worth(&self) -> u32 {
+        use sim::consts::{MERIT_BREAK, MERIT_KILL, MERIT_RING_MS};
+        self.kills as u32 * MERIT_KILL as u32
+            + self.gens as u32 * MERIT_BREAK as u32
+            + self.ring_s as u32 / (MERIT_RING_MS / 1000)
+    }
 }
 
 fn line(m: &Msg) -> Option<Line> {
@@ -186,6 +200,9 @@ fn line(m: &Msg) -> Option<Line> {
         damage,
         taken,
         best_spree,
+        gens,
+        ring_s,
+        cards,
         best_multi,
         medals,
     } = m
@@ -210,6 +227,9 @@ fn line(m: &Msg) -> Option<Line> {
         damage,
         taken,
         best_spree,
+        gens,
+        ring_s,
+        cards,
         best_multi,
         medals: ms,
     })
@@ -254,6 +274,23 @@ const COLS: [(&str, f32); 13] = [
     ("MULTI", 52.0),
     ("MEDALS", 230.0),
 ];
+/// Siege's: GENS the enemy generators and cores broken with them in the ring,
+/// RING the time in rings being fought for, CARDS those played, in place of
+/// the finer points of shooting.
+const SIEGE_COLS: [(&str, f32); 12] = [
+    ("PLAYER", 160.0),
+    ("K", 36.0),
+    ("D", 36.0),
+    ("A", 36.0),
+    ("GENS", 52.0),
+    ("RING", 56.0),
+    ("CARDS", 56.0),
+    ("KDA", 52.0),
+    ("ACC", 52.0),
+    ("DMG", 56.0),
+    ("TAKEN", 60.0),
+    ("MEDALS", 230.0),
+];
 
 fn cell(s: String, w: f32, font: TextFont, c: Color) -> impl Bundle {
     // An empty text is as tall as a line of the default type, half as tall
@@ -292,10 +329,13 @@ pub fn carnage(
     }
     let me = s.core.slot;
     let teams = s.core.rules.teams;
+    let siege = s.core.rules.siege;
+    let cols: &[(&str, f32)] = if siege { &SIEGE_COLS } else { &COLS };
     let mut lines: Vec<Line> = st.carnage.values().filter_map(line).collect();
     lines.sort_by_key(|l| {
         let side = if teams { l.slot & 1 } else { 0 };
-        (side, std::cmp::Reverse(l.kills), l.deaths, l.slot)
+        let worth = if siege { l.worth() } else { l.kills as u32 };
+        (side, std::cmp::Reverse(worth), l.deaths, l.slot)
     });
     let mine = lines
         .iter()
@@ -338,8 +378,8 @@ pub fn carnage(
                 ));
                 p.spawn((Text::new("CARNAGE REPORT"), ui::display(20.0), TextColor(ui::TITLE)));
                 p.spawn(Node::default()).with_children(|r| {
-                    for (h, w) in COLS {
-                        r.spawn(cell(h.to_string(), w, ui::semibold(12.0), ui::DIM));
+                    for (h, w) in cols {
+                        r.spawn(cell(h.to_string(), *w, ui::semibold(12.0), ui::DIM));
                     }
                 });
                 for l in &lines {
@@ -362,31 +402,34 @@ pub fn carnage(
                     } else {
                         format!("{medal_count}: {}", listed(&l.medals, 2))
                     };
-                    let vals = [
-                        st.name(l.slot),
-                        l.kills.to_string(),
-                        l.deaths.to_string(),
-                        l.assists.to_string(),
-                        l.betrayals.to_string(),
-                        format!("{kda:.1}"),
-                        acc,
-                        l.heads.to_string(),
-                        l.damage.to_string(),
-                        l.taken.to_string(),
-                        l.best_spree.to_string(),
-                        l.best_multi.to_string(),
-                        medals,
-                    ];
+                    let val = |head: &str| match head {
+                        "PLAYER" => st.name(l.slot),
+                        "K" => l.kills.to_string(),
+                        "D" => l.deaths.to_string(),
+                        "A" => l.assists.to_string(),
+                        "B" => l.betrayals.to_string(),
+                        "KDA" => format!("{kda:.1}"),
+                        "ACC" => acc.clone(),
+                        "HEADS" => l.heads.to_string(),
+                        "DMG" => l.damage.to_string(),
+                        "TAKEN" => l.taken.to_string(),
+                        "SPREE" => l.best_spree.to_string(),
+                        "MULTI" => l.best_multi.to_string(),
+                        "GENS" => l.gens.to_string(),
+                        "RING" => format!("{}:{:02}", l.ring_s / 60, l.ring_s % 60),
+                        "CARDS" => l.cards.to_string(),
+                        _ => medals.clone(),
+                    };
                     p.spawn(Node::default()).with_children(|r| {
-                        for (v, (_, w)) in vals.into_iter().zip(COLS) {
-                            r.spawn(cell(v, w, ui::semibold(14.0), c));
+                        for (h, w) in cols {
+                            r.spawn(cell(val(h), *w, ui::semibold(14.0), c));
                         }
                     });
                 }
                 if let Some(m) = mine.filter(|m| !m.is_empty()) {
                     p.spawn((
                         Node {
-                            max_width: Val::Px(COLS.iter().map(|c| c.1).sum()),
+                            max_width: Val::Px(cols.iter().map(|c| c.1).sum()),
                             margin: UiRect::top(Val::Px(6.0)),
                             ..default()
                         },
@@ -423,6 +466,9 @@ mod tests {
             damage: 2400,
             taken: 900,
             best_spree: 7,
+            gens: 2,
+            ring_s: 95,
+            cards: 11,
             best_multi: 2,
             medals,
         };
