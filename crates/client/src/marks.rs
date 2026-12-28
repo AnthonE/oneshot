@@ -6,8 +6,8 @@
 //!
 //! A ring is the same badge everywhere: a disc for a generator, its letter
 //! in it; a diamond for a core. In its side's colour, its overload a white
-//! arc filling round it, a shield in a core nobody can touch yet, a cross on
-//! one that is broken; it beats while its enemy is in it.
+//! arc filling round it; a shield for a core nobody can touch yet, a cross on
+//! one that is broken. It beats while its enemy is in it.
 //!
 //! - **The marks** ([`marks`]) are small and see-through, and fainter still
 //!   by the crosshair. The ones to go to now are big and named: ours under
@@ -82,20 +82,19 @@ const BEAT: f32 = 0.16;
 const ARC_LIT: Color = Color::srgb(1.0, 0.98, 0.9);
 const ARC_DARK: Color = Color::srgba(0.02, 0.04, 0.08, 0.78);
 const DEAD: Color = Color::srgba(0.16, 0.18, 0.22, 0.85);
-/// How much darker a core is under its shield.
-const SHIELDED: f32 = 0.45;
 /// What goes well, and what doesn't.
 const GOOD: Color = Color::srgb(0.62, 0.95, 0.66);
 const ALARM: Color = Color::srgb(1.0, 0.5, 0.36);
 
 /// The ring's bar: its width, its height, its type, and how far up from the
 /// bottom its foot is: over the two cards held, and over an offer too
-/// (`cards.rs`), where a touchscreen always has it (over its scores).
+/// (`cards.rs`); on a touchscreen, over its scores.
 const BAR_W: f32 = 330.0;
 const BAR_H: f32 = 9.0;
 const BAR_PX: f32 = 15.0;
 const BAR_UP_PX: f32 = 150.0;
 const BAR_OVER_OFFER_PX: f32 = 290.0;
+const BAR_TOUCH_PX: f32 = 152.0;
 /// Its height in all: what a hint keeps clear of (`hints.rs`).
 const BAR_ROOM_PX: f32 = 52.0;
 /// The least time a pace is told by, seconds ([`Pace`]).
@@ -243,6 +242,7 @@ pub fn ended(snap: &proto::Snapshot, team: u8, won: Option<bool>) -> String {
     match won {
         Some(true) if their_core => "their core is broken".into(),
         Some(false) if our_core => "your core was broken".into(),
+        None if broke == 0 => "time ran out, no generator broken".into(),
         None => format!("time ran out, level: {broke} generators broken each"),
         Some(_) if most > least => format!("time ran out, generators broken {most} to {least}"),
         // Level on generators and a winner all the same: the time pushing.
@@ -417,23 +417,46 @@ pub enum Part {
 /// The signs drawn here, white, for a badge's middle and a mark's arrow.
 #[derive(Resource)]
 pub struct Signs {
-    shield: Handle<Image>,
+    /// Red's and blue's, in their colours, a core's pip in the middle.
+    shields: [Handle<Image>; 2],
     cross: Handle<Image>,
     pip: Handle<Image>,
     arrow: Handle<Image>,
 }
 
-/// A sign's texels a side.
+/// A sign's texels a side, and how far in from a badge's edge it is, percent
+/// (a shield is all of one).
 const SIGN_TEX: u32 = 48;
+const SIGN_IN: f32 = 17.0;
 
-/// A white picture whose alpha is where `inside` is under nought, texels
-/// from the middle, x right and y down.
+/// How much of a texel is inside, its middle `d` out of the edge.
+fn cover(d: f32) -> f32 {
+    (0.5 - d).clamp(0.0, 1.0)
+}
+
+/// A white picture whose alpha is where `inside` is under nought.
 fn sign(inside: impl Fn(Vec2) -> f32) -> Image {
+    picture(|p| Srgba::new(1.0, 1.0, 1.0, cover(inside(p))))
+}
+
+/// A core's shield in its side's colour: a dark edge, the pip on it.
+fn shield(side: Srgba) -> Image {
+    let edge = Srgba::rgb(0.02, 0.04, 0.08);
+    picture(|p| {
+        let c = edge.mix(&side, cover(shield_at(p) + 4.0));
+        c.mix(&Srgba::WHITE, cover(pip_at(p * 1.2)))
+            .with_alpha(cover(shield_at(p)) * 0.95)
+    })
+}
+
+/// A picture off `at`, the colour at a point, texels from the middle, x
+/// right and y down.
+fn picture(at: impl Fn(Vec2) -> Srgba) -> Image {
     let n = SIGN_TEX as usize;
     let mut data = vec![255u8; n * n * 4];
     for (i, px) in data.chunks_exact_mut(4).enumerate() {
         let p = Vec2::new((i % n) as f32, (i / n) as f32) + 0.5 - n as f32 / 2.0;
-        px[3] = ((0.5 - inside(p)).clamp(0.0, 1.0) * 255.0) as u8;
+        px.copy_from_slice(&at(p).to_u8_array());
     }
     Image::new(
         Extent3d {
@@ -452,11 +475,11 @@ fn sign(inside: impl Fn(Vec2) -> f32) -> Image {
 fn shield_at(p: Vec2) -> f32 {
     let (x, y) = (p.x.abs(), p.y);
     let side = if y < 0.0 {
-        17.0
+        20.0
     } else {
-        17.0 * (1.0 - (y / 21.0).powi(2)).max(0.0)
+        20.0 * (1.0 - (y / 23.0).powi(2)).max(0.0)
     };
-    (x - side).max(-19.0 - y).max(y - 21.0)
+    (x - side).max(-21.0 - y)
 }
 
 fn cross_at(p: Vec2) -> f32 {
@@ -521,8 +544,9 @@ fn badge(c: &mut ChildSpawnerCommands, tag: impl Bundle, px: f32) {
             (
                 Part::Sign,
                 Node {
+                    position_type: PositionType::Absolute,
                     display: Display::None,
-                    ..within(px * 0.17)
+                    ..default()
                 },
                 ImageNode::default(),
             ),
@@ -559,7 +583,8 @@ pub fn paint(
         let side = hud::side_color(World::node_side(f.n) as u8).with_alpha(1.0);
         let colour = match f.sign {
             Sign::Cross => DEAD,
-            Sign::Shield => side.mix(&Color::BLACK, SHIELDED),
+            // The shield is the whole of the badge.
+            Sign::Shield => Color::NONE,
             _ => side,
         };
         for k in kids.iter() {
@@ -587,7 +612,10 @@ pub fn paint(
                 Part::Arc => {
                     let Some(mut g) = arc else { continue };
                     let to = f.load as f32 / proto::NODE_LOAD_MAX as f32 * TAU;
-                    let (lit, dark) = (faded(ARC_LIT), faded(ARC_DARK));
+                    let (lit, dark) = match f.sign {
+                        Sign::Shield => (Color::NONE, Color::NONE),
+                        _ => (faded(ARC_LIT), faded(ARC_DARK)),
+                    };
                     let stop = AngularColorStop::new;
                     let stops = vec![stop(lit, 0.0), stop(lit, to), stop(dark, to), stop(dark, TAU)];
                     let start = if core { -FRAC_PI_4 } else { 0.0 };
@@ -617,12 +645,18 @@ pub fn paint(
                     let want = match f.sign {
                         Sign::Letter => None,
                         Sign::Pip => Some(&signs.pip),
-                        Sign::Shield => Some(&signs.shield),
+                        Sign::Shield => Some(&signs.shields[World::node_side(f.n) & 1]),
                         Sign::Cross => Some(&signs.cross),
                     };
                     let show = if want.is_some() { Display::Flex } else { Display::None };
                     if node.display != show {
                         node.display = show;
+                    }
+                    let inset = if f.sign == Sign::Shield { 0.0 } else { SIGN_IN };
+                    if node.left != Val::Percent(inset) {
+                        (node.left, node.top) = (Val::Percent(inset), Val::Percent(inset));
+                        let wide = Val::Percent(100.0 - 2.0 * inset);
+                        (node.width, node.height) = (wide, wide);
                     }
                     if let Some(h) = want {
                         if img.image != *h {
@@ -676,7 +710,7 @@ pub fn setup(
     tags: Query<Entity, With<TagRoot>>,
 ) {
     commands.insert_resource(Signs {
-        shield: images.add(sign(shield_at)),
+        shields: [0, 1].map(|t| images.add(shield(hud::side_color(t).to_srgba()))),
         cross: images.add(sign(cross_at)),
         pip: images.add(sign(pip_at)),
         arrow: images.add(sign(arrow_at)),
@@ -1139,7 +1173,11 @@ pub struct BarFill;
 /// How far up from the bottom the bar's foot is: over the cards, and over
 /// an offer of two more while one is open; and, with the `bar` up, over it.
 pub fn foot(offer: bool, touch: bool, bar: bool) -> f32 {
-    let up = if offer || touch { BAR_OVER_OFFER_PX } else { BAR_UP_PX };
+    let up = match (touch, offer) {
+        (true, _) => BAR_TOUCH_PX,
+        (_, true) => BAR_OVER_OFFER_PX,
+        _ => BAR_UP_PX,
+    };
     up + if bar { BAR_ROOM_PX } else { 0.0 }
 }
 
