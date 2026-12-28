@@ -30,6 +30,7 @@ use sim::world::Phase;
 
 use crate::binds::{Action, Binds};
 use crate::hud::{HudRoot, INK, KEY_EDGE, SHADOW};
+use crate::scores::ScoresRoot;
 use crate::touch::Touch;
 use crate::{ui, words};
 
@@ -239,9 +240,17 @@ impl Spots {
     }
 }
 
-/// The hands' root and the offer's, over the whole screen.
+/// The hands' root, over the whole screen: on the visor with the HUD, but
+/// flat over it on glass, where a button is where it is drawn (the visor bends
+/// what it shows, and trails the head).
 #[derive(Component)]
-pub struct HandsRoot;
+pub struct HandsRoot {
+    visor: Entity,
+    flat: Entity,
+}
+
+/// The offer's: always flat, since the board it is drawn over is, and nothing
+/// on the visor is over what isn't.
 #[derive(Component)]
 pub struct OfferRoot;
 
@@ -263,8 +272,9 @@ pub enum Bit {
     Left,
 }
 
-pub fn setup(mut commands: Commands, root: Query<Entity, With<HudRoot>>) {
-    let Ok(root) = root.single() else {
+/// After the HUD's and the scores' roots, which are hidden off a match.
+pub fn setup(mut commands: Commands, hud: Query<Entity, With<HudRoot>>, scores: Query<Entity, With<ScoresRoot>>) {
+    let (Ok(visor), Ok(flat)) = (hud.single(), scores.single()) else {
         return;
     };
     let whole = || Node {
@@ -273,8 +283,8 @@ pub fn setup(mut commands: Commands, root: Query<Entity, With<HudRoot>>) {
         height: Val::Percent(100.0),
         ..default()
     };
-    commands.spawn((ChildOf(root), HandsRoot, whole()));
-    commands.spawn((ChildOf(root), OfferRoot, whole(), GlobalZIndex(OFFER_Z)));
+    commands.spawn((ChildOf(visor), HandsRoot { visor, flat }, whole()));
+    commands.spawn((ChildOf(flat), OfferRoot, whole(), GlobalZIndex(OFFER_Z)));
 }
 
 /// A hand as it was last frame, and what it is in the middle of, each by
@@ -441,7 +451,7 @@ pub fn draw(
     (binds, touch): (Res<Binds>, Res<Touch>),
     (time, scale): (Res<Time>, Res<UiScale>),
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    (hands, offers): (Query<Entity, With<HandsRoot>>, Query<Entity, With<OfferRoot>>),
+    (hands, offers): (Query<(Entity, &HandsRoot)>, Query<Entity, With<OfferRoot>>),
     mut bits: Query<(
         &Bit,
         &mut Node,
@@ -454,7 +464,7 @@ pub fn draw(
     )>,
     mut kept: Local<Kept>,
 ) {
-    let (Ok(win), Ok(hands), Ok(offers)) = (windows.single(), hands.single(), offers.single()) else {
+    let (Ok(win), Ok((hands, root)), Ok(offers)) = (windows.single(), hands.single(), offers.single()) else {
         return;
     };
     let kept = &mut *kept;
@@ -501,7 +511,8 @@ pub fn draw(
         kept.hands = want;
         commands.entity(hands).despawn_related::<Children>();
         if let Some(b) = want {
-            commands.entity(hands).with_children(|c| {
+            let on = if at.thumbs { root.flat } else { root.visor };
+            commands.entity(hands).insert(ChildOf(on)).with_children(|c| {
                 for k in 0..2 {
                     slot(c, k, &b, pictures);
                 }
