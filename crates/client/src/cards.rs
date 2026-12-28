@@ -128,15 +128,16 @@ pub fn files() -> impl Iterator<Item = PathBuf> {
     card::DECK.into_iter().flat_map(|(c, _)| pictures(c)).map(PathBuf::from)
 }
 
-/// What a card does, in one line.
+/// What a card does, in one line: a number never parted from its unit where
+/// it wraps.
 pub fn line(c: u8) -> String {
     match c {
-        card::GRAPPLE => format!("Pulls you to where you aim, up to {GRAPPLE_RANGE} m"),
-        card::REWIND => format!("Back where you were {} s ago, shields too", REWIND_MS / 1000),
+        card::GRAPPLE => format!("Pulls you to where you aim, up to {GRAPPLE_RANGE}\u{a0}m"),
+        card::REWIND => format!("Back where you were {}\u{a0}s ago, shields too", REWIND_MS / 1000),
         card::BIRD => "Steer it with your aim. It strips shields".into(),
         card::LEAP => "Throws you the way you go, even in the air".into(),
-        card::SHOCK => format!("Throws enemies within {SHOCK_RADIUS} m out of the ring"),
-        card::CLOAK => format!("Hidden for {} s. Stand still to vanish", CLOAK_MS / 1000),
+        card::SHOCK => format!("Throws enemies within {SHOCK_RADIUS}\u{a0}m out of the ring"),
+        card::CLOAK => format!("Hidden for {}\u{a0}s. Stand still to vanish", CLOAK_MS / 1000),
         _ => String::new(),
     }
 }
@@ -1012,10 +1013,10 @@ mod tests {
             let l = line(c);
             assert!((20..=48).contains(&l.len()), "{}: {l:?}", card::name(c));
         }
-        assert_eq!(line(card::GRAPPLE), "Pulls you to where you aim, up to 32 m");
-        assert_eq!(line(card::REWIND), "Back where you were 5 s ago, shields too");
-        assert_eq!(line(card::SHOCK), "Throws enemies within 8 m out of the ring");
-        assert_eq!(line(card::CLOAK), "Hidden for 15 s. Stand still to vanish");
+        assert_eq!(line(card::GRAPPLE), "Pulls you to where you aim, up to 32\u{a0}m");
+        assert_eq!(line(card::REWIND), "Back where you were 5\u{a0}s ago, shields too");
+        assert_eq!(line(card::SHOCK), "Throws enemies within 8\u{a0}m out of the ring");
+        assert_eq!(line(card::CLOAK), "Hidden for 15\u{a0}s. Stand still to vanish");
     }
 
     /// With a hand free it says how often it can be played; with both full,
