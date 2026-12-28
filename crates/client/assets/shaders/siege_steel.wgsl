@@ -152,7 +152,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if broken > 0.5 {
         // A wreck: burnt from the top down, its lights out, a few embers
         // still going in the cracks of it.
-        let burnt = clamp(0.62 + 0.3 * mottle + 0.12 * smoothstep(0.4, 1.8, at.y), 0.0, 0.94);
+        let burnt = clamp(0.76 + 0.24 * mottle + 0.12 * smoothstep(0.4, 1.8, at.y), 0.0, 0.94);
         c = mix(c, SOOT, burnt);
         metal *= 1.0 - burnt * 0.8;
         rough = mix(rough, 0.93, burnt);
@@ -161,7 +161,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             rough = 0.25;
         }
         let ash = vnoise(at * 9.0 + vec3<f32>(0.0, globals.time * 0.12, 0.0));
-        add = EMBER * smoothstep(0.76, 0.9, ash) * smoothstep(0.9, 0.35, shade)
+        add = EMBER * smoothstep(0.80, 0.92, ash) * smoothstep(0.9, 0.35, shade)
             * (0.6 + 0.4 * sin(globals.time * 2.3 + at.x * 9.0)) * band(px, 9.0) * smoothstep(1.2, 1.9, at.y);
     } else if lit {
         // A light, hottest across its middle, in its side's colour.

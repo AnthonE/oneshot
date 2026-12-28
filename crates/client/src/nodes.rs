@@ -57,7 +57,7 @@ const CORE_THREAD: (f32, f32, f32) = (0.10, 0.16, 2.56);
 /// The light it throws up while it is fought over, seen over the ground
 /// between: how wide, how high, from how far up (a generator, a core).
 const BEACON: (f32, f32, f32) = (0.34, 8.0, 3.15);
-const CORE_BEACON: (f32, f32, f32) = (0.6, 11.0, 4.55);
+const CORE_BEACON: (f32, f32, f32) = (0.5, 11.0, 4.55);
 /// How much wider its glow is at a pulse's top, a share for each step of
 /// brightness over a quiet one's.
 const HALO_BEAT: f32 = 0.22;
@@ -130,7 +130,7 @@ const BALL_CUT: usize = 3;
 /// Each side's paint, linear, and its light, HDR: red's, blue's. A light's
 /// strongest colour is let past white and its others kept low, or the tone
 /// curve bleaches it.
-const PAINT: [Vec4; 2] = [Vec4::new(0.50, 0.018, 0.014, 1.0), Vec4::new(0.016, 0.085, 0.60, 1.0)];
+const PAINT: [Vec4; 2] = [Vec4::new(0.58, 0.020, 0.015, 1.0), Vec4::new(0.022, 0.15, 0.82, 1.0)];
 const LIGHT: [Vec4; 2] = [Vec4::new(2.3, 0.16, 0.09, 1.0), Vec4::new(0.12, 0.62, 2.7, 1.0)];
 /// The energy's: in its depths, in its body, in its heart.
 const DEEP: [Vec4; 2] = [Vec4::new(0.20, 0.004, 0.004, 1.0), Vec4::new(0.004, 0.03, 0.26, 1.0)];
