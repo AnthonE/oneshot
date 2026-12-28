@@ -54,6 +54,13 @@ const HALO_R: (f32, f32) = (1.15, 2.0);
 /// to where, metres.
 const THREAD: (f32, f32, f32) = (0.055, 0.14, 1.70);
 const CORE_THREAD: (f32, f32, f32) = (0.10, 0.16, 2.56);
+/// The light it throws up while it is fought over, seen over the ground
+/// between: how wide, how high, from how far up (a generator, a core).
+const BEACON: (f32, f32, f32) = (0.34, 8.0, 3.15);
+const CORE_BEACON: (f32, f32, f32) = (0.6, 11.0, 4.55);
+/// How much wider its glow is at a pulse's top, a share for each step of
+/// brightness over a quiet one's.
+const HALO_BEAT: f32 = 0.22;
 
 /// What a tag's 8 bits of glow run to (both shaders' `GLOW_MAX`).
 const GLOW_MAX: f32 = 4.0;
@@ -61,7 +68,7 @@ const GLOW_MAX: f32 = 4.0;
 /// of a pulse; and of a contested one's flicker.
 const GLOW: f32 = 1.0;
 const GLOW_WOUND: (f32, f32) = (0.45, 0.8);
-const PULSE: (f32, f32) = (0.55, 2.6);
+const PULSE: (f32, f32) = (0.5, 3.0);
 const FLICKER: (f32, f32) = (0.12, 1.9);
 /// Pulses a second as an overload begins, and as it ends; one wound back
 /// breathes at `WOUND_HZ`, and a contested one is thrown about at `FLICKER_HZ`.
@@ -237,6 +244,7 @@ enum Part {
     Ring,
     Halo,
     Thread,
+    Beacon,
 }
 
 /// Which machine a piece of steel is on, for what its cell lights.
@@ -627,6 +635,7 @@ enum Mover {
     Half(usize),
     Halo,
     Thread,
+    Beacon,
     Shield,
     Ring,
 }
@@ -716,10 +725,10 @@ impl One {
                 .id();
             (e, m)
         };
-        let (cell_y, halo, thread) = if core {
-            (BALL_Y, HALO_R.1, CORE_THREAD)
+        let (cell_y, halo, thread, beacon) = if core {
+            (BALL_Y, HALO_R.1, CORE_THREAD, CORE_BEACON)
         } else {
-            (CELL_Y, HALO_R.0, THREAD)
+            (CELL_Y, HALO_R.0, THREAD, BEACON)
         };
         let up = Transform::from_xyz(0.0, cell_y, 0.0);
         let mut movers = vec![
@@ -746,6 +755,14 @@ impl One {
                 )),
                 Part::Thread,
                 Mover::Thread,
+            ),
+            light(
+                &kit.thread,
+                &kit.over,
+                Transform::from_xyz(0.0, beacon.2 + beacon.1 / 2.0, 0.0)
+                    .with_scale(Vec3::new(beacon.0, beacon.1, beacon.0)),
+                Part::Beacon,
+                Mover::Beacon,
             ),
             light(
                 &meshes.add(ring_mesh(map, ring.at, core)),
@@ -938,6 +955,7 @@ pub fn draw(
                 Mover::Half(_) => (true, steel(r.side, r.broken, Machine::Minion, glow)),
                 Mover::Halo => (!r.broken, energy(r, Part::Halo, glow, one.load)),
                 Mover::Thread => (!r.broken, energy(r, Part::Thread, glow, one.load)),
+                Mover::Beacon => (strained, energy(r, Part::Beacon, glow, one.load)),
                 Mover::Shield => (r.shielded && !r.broken, energy(r, Part::Shield, glow, one.load)),
                 Mover::Ring => (true, energy(r, Part::Ring, glow, one.load)),
             };
@@ -954,8 +972,10 @@ pub fn draw(
                     tr.rotation = Quat::from_rotation_y(one.turn);
                 }
                 Mover::Halo => {
-                    if tr.translation != cell {
-                        tr.translation = cell;
+                    let wide = if one.core { HALO_R.1 } else { HALO_R.0 };
+                    let wide = Vec3::splat(wide * (1.0 + HALO_BEAT * (glow - GLOW).max(0.0)));
+                    if tr.translation != cell || tr.scale != wide {
+                        (tr.translation, tr.scale) = (cell, wide);
                     }
                 }
                 Mover::Half(k) if r.broken => {

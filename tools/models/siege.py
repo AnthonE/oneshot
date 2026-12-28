@@ -499,15 +499,19 @@ def minion():
     p.append(cyl(0.047, 0.05, axis='x', at=(0.284, 0, 1.095), material='inlay', verts=12, bevel=0.0))
     # What holds it up: a great thruster under its keel and two beside it.
     for x, y, k in ((0.0, 0.0, 1.0), (-0.05, 0.165, 0.62), (-0.05, -0.165, 0.62)):
-        at = Matrix.Translation(Vector((x, y, 0.13 + 0.10 * (1 - k)))) @ Matrix.Diagonal((k, k, k, 1))
-        p.append(placed(turned([(0.10, 0.0), (0.145, 0.0), (0.16, 0.10), (0.12, 0.25), (0.06, 0.33), (0.10, 0.10)], 10, 'dark', angle=22), at))
-        p.append(placed(turned([(0.0, 0.045), (0.108, 0.045), (0.09, 0.075), (0.0, 0.075)], 10, 'inlay'), at))
+        at = Matrix.Translation(Vector((x, y, 0.16 + 0.12 * (1 - k)))) @ Matrix.Diagonal((k, k, k, 1))
+        p.append(placed(turned([(0.075, 0.0), (0.098, 0.0), (0.118, 0.07), (0.150, 0.20), (0.155, 0.28), (0.09, 0.33), (0.075, 0.10)], 10, 'dark', angle=22), at))
+        # Its fire: down its throat, and in a band round its lip.
+        p.append(placed(turned([(0.0, 0.02), (0.078, 0.02), (0.06, 0.05), (0.0, 0.05)], 10, 'inlay'), at))
+        p.append(placed(turned([(0.112, 0.052), (0.124, 0.060), (0.134, 0.098), (0.124, 0.102)], 10, 'inlay'), at))
     p.append(block((0.10, 0.36, 0.07), (-0.05, 0, 0.40), 'dark', bevel=0.014))
     # Its back: a pack of vents, light in them, between two swept blades.
     p.append(fin([(-0.26, 0.74), (-0.30, 1.16), (-0.335, 1.10), (-0.32, 0.80)], 0.17, 'steel', bevel=0.01))
     for z in (0.86, 0.95, 1.04):
         p.append(block((0.02, 0.11, 0.030), (-0.332, 0, z), 'inlay', bevel=0.0, tilt=5))
-    slab([(-0.14, 1.28), (-0.02, 1.36), (-0.21, 1.60), (-0.255, 1.60)], 0.12, 0.148, 'side', bevel=0.006)
+    # (Swept flat: stood up, two blades were ears.)
+    slab([(-0.12, 1.33), (0.03, 1.40), (-0.20, 1.515), (-0.315, 1.53), (-0.27, 1.40)], 0.115, 0.150, 'steel', bevel=0.007)
+    p.append(block((0.16, 0.05, 0.05), (-0.17, 0, 1.415), 'steel', bevel=0.01, tilt=-18))
     return p
 
 

@@ -1,7 +1,7 @@
 // The light in Siege's machines (`nodes.rs`), each part its instance's tag
 // says: a generator's cell, a core's ball of plates, its shield, the ring on
-// the floor, the glow round a cell, and the thread of light that rises to it
-// from its foot. One shader, no texture. A tag also carries the side, how
+// the floor, the glow round a cell, the thread of light that rises to it from
+// its foot, and the beacon over one that is fought for. One shader, no texture. A tag also carries the side, how
 // bright it burns (the client's one pulse, so all of a machine beats
 // together), how far overloaded it is and who holds its ring.
 //
@@ -23,6 +23,7 @@ const SHIELD: u32 = 2u;
 const RING: u32 = 3u;
 const HALO: u32 = 4u;
 const THREAD: u32 = 5u;
+const BEACON: u32 = 6u;
 // `nodes::GLOW_MAX`.
 const GLOW_MAX: f32 = 4.0;
 // `sim::world::NODE_*`.
@@ -198,6 +199,15 @@ fn fragment(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         let beat = pow(0.5 + 0.5 * sin(y * 7.0 - t * 5.0), 3.0);
         let k = soft * (0.16 + 0.55 * beat) * glow;
         return vec4<f32>(mid * k + hot * k * soft * 0.25, k * 0.12);
+    }
+
+    if part == BEACON {
+        // Thrown up over it, thinning as it climbs, in rising rungs.
+        let h = in.local.y + 0.5;
+        let soft = nv * nv * nv;
+        let rung = pow(0.5 + 0.5 * sin(h * 38.0 - t * 9.0), 4.0);
+        let k = soft * (1.0 - h) * (1.0 - h) * (0.22 + 0.5 * rung) * glow * (0.6 + 0.6 * load);
+        return vec4<f32>(mid * k + hot * k * soft * 0.18, min(k * 0.35, 0.6));
     }
 
     // The cell and the ball, solid: light behind glass, deep where it faces
