@@ -93,8 +93,8 @@ fn noise(p: vec3<f32>) -> f32 {
 // A line `w` metres to either side of `at`, never thinner than a pixel
 // (further off it is wider and dimmer, so it never crawls).
 fn stroke(x: f32, at: f32, w: f32, px: f32) -> f32 {
-    let half = max(w, px * 0.75);
-    return (1.0 - smoothstep(half - px * 0.5, half + px * 0.5, abs(x - at))) * mix(0.55, 1.0, w / half);
+    let wide = max(w, px * 0.75);
+    return (1.0 - smoothstep(wide - px * 0.5, wide + px * 0.5, abs(x - at))) * mix(0.55, 1.0, w / wide);
 }
 
 @fragment
@@ -112,10 +112,13 @@ fn fragment(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     let hot = energy.hot[blue].rgb;
     let to_eye = normalize(view.world_position - in.world);
     let nv = abs(dot(normalize(in.normal), to_eye));
+    // How its UVs change across a pixel: read here, before what it is
+    // branches (a browser's WebGPU refuses a derivative after).
+    let across = fwidth(in.uv);
 
     if part == RING {
         let r = in.uv.y;
-        let px = max(fwidth(r), 1e-4);
+        let px = max(across.y, 1e-4);
         // Round it, clear of the seam where the angle starts again.
         let a = in.uv.x;
         if broken {
@@ -166,7 +169,7 @@ fn fragment(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         // through, bright where it turns away and along its seams, a band
         // climbing it, and brightest where it meets the floor.
         let rim = pow(1.0 - nv, 2.6);
-        let px = fwidth(in.uv.x);
+        let px = across.x;
         let seam = (1.0 - smoothstep(0.05, 0.05 + px * 1.5 + 0.02, in.uv.x)) * mix(1.0, 0.35, smoothstep(0.1, 0.6, px));
         let y = in.local.y;
         let wave = pow(0.5 + 0.5 * sin(y * 5.8 - t * 1.6 + in.uv.y * 1.2), 5.0);
@@ -174,8 +177,8 @@ fn fragment(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         let foot = smoothstep(FLOOR_Y + 0.22, FLOOR_Y, y);
         let back = select(0.55, 1.0, front);
         let k = rim * 0.95 + seam * (0.10 + rim * 0.9 + wave * 0.55) + lit * 0.10 + wave * 0.05 + 0.025 + foot * 0.35;
-        let c = mid * k * 1.15 + hot * (rim * rim * 0.35 + seam * wave * 0.25);
-        let cover = clamp(rim * 0.42 + seam * 0.16 + foot * 0.2 + 0.05 + lit * 0.05, 0.0, 0.8);
+        let c = mid * k + hot * (rim * rim * 0.35 + seam * wave * 0.25);
+        let cover = clamp(rim * 0.36 + seam * 0.16 + foot * 0.2 + 0.05 + lit * 0.05, 0.0, 0.8);
         return vec4<f32>(c * back, cover * back);
     }
 
@@ -205,7 +208,7 @@ fn fragment(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     if part == BALL {
         // Plates over a furnace: each its own beat, the seams between them
         // opening white as it goes.
-        let px = fwidth(in.uv.x);
+        let px = across.x;
         let w = 0.10 + load * 0.22;
         let seam = 1.0 - smoothstep(w, w + 0.06 + px, in.uv.x);
         let beat = pow(0.5 + 0.5 * sin(t * (1.1 + in.uv.y) + in.uv.y * 37.0), 3.0);
@@ -216,8 +219,9 @@ fn fragment(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         // Light wound up through it, and lines of it that split and whiten.
         let n = noise(vec3<f32>(p.x * 6.0, p.y * 4.0 - t * 1.3, p.z * 6.0));
         let wind = pow(0.5 + 0.5 * sin(p.y * 17.0 - t * 3.4 + n * 5.0), 6.0);
-        let crack = 1.0 - smoothstep(0.0, 0.05 + load * 0.10, abs(noise(p * 9.0 + vec3<f32>(0.0, t * 0.5, 0.0)) - 0.5));
-        c = deep + mid * (0.42 + 0.4 * nv + 0.35 * n) + hot * wind * 0.38 + hot * crack * (0.10 + load * 0.9);
+        let q = p * vec3<f32>(15.0, 8.0, 15.0) + vec3<f32>(0.0, t * 0.9, 0.0) + n * 1.5;
+        let crack = 1.0 - smoothstep(0.0, 0.04 + load * 0.09, abs(noise(q) - 0.5));
+        c = deep + mid * (0.30 + 0.38 * nv + 0.35 * n) + hot * wind * 0.22 + hot * crack * (0.05 + load * 0.75);
         c += mid * rim * 0.5;
         // Dark at its ends, in their seats.
         c *= 1.0 - 0.7 * smoothstep(0.27, 0.36, abs(p.y));

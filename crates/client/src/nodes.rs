@@ -81,11 +81,35 @@ const TILT: (f32, f32) = (0.16, 0.5);
 const LOAD_EASE: f32 = 6.0;
 
 /// The ring on the ground: cuts round it, how far out its strips meet (the
-/// first is the foot's edge), and how far it lies over the ground, metres.
-const RING_CUTS: usize = 128;
-const RING_OUT: [f32; 9] = [1.0, 1.6, 2.2, 2.8, 3.4, 3.62, 3.8, NODE_REACH - 0.09, NODE_REACH + 0.03];
-const CORE_RING_IN: f32 = 1.75;
+/// first is the foot's edge), how far it lies over the ground, metres, and
+/// how much further where that is steep (a share of the slope): the ground
+/// is planes a metre and two across, and the ring's own cuts miss their
+/// creases.
+const RING_CUTS: usize = 144;
+const RING_OUT: [f32; 13] = [
+    0.95,
+    1.3,
+    1.65,
+    2.0,
+    2.35,
+    2.7,
+    3.05,
+    3.35,
+    3.55,
+    3.72,
+    3.86,
+    NODE_REACH - 0.07,
+    NODE_REACH + 0.03,
+];
+const CORE_RING_IN: f32 = 1.72;
 const RING_LIFT: f32 = 0.035;
+const RING_STEEP: f32 = 0.09;
+/// A generator's foot lies along ground that rises or falls more than
+/// `SLOPE_M` within `FOOT_M` of its middle, its legs as long as that wants;
+/// from `LEVEL_Y` up it stands level whatever is under it.
+const SLOPE_M: f32 = 0.05;
+const FOOT_M: f32 = 1.4;
+const LEVEL_Y: (f32, f32) = (0.3, 1.7);
 /// A plate of a shell is a cell of an icosahedron cut this fine: the
 /// shield's, the ball's.
 const SHIELD_CUT: usize = 6;
@@ -430,11 +454,53 @@ fn plated(n: usize) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
 }
 
+/// How far what there is to stand on lies over `foot`, by how far from it.
+fn under(map: &sim::map::Map, foot: V3) -> impl Fn(f32, f32) -> f32 + '_ {
+    move |x, z| map.floor(foot.x + x, foot.z + z, 0.0, foot.y + STEP) - foot.y
+}
+
+/// A generator's legs and foot as one mesh, laid along the ground under it:
+/// none where that is level enough for the shared ones.
+fn on_a_slope(map: &sim::map::Map, foot: V3, leg: &Mesh, body: &Mesh) -> Option<Mesh> {
+    use bevy::mesh::VertexAttributeValues::Float32x3;
+    let ground = under(map, foot);
+    let steep = (0..24).any(|i| {
+        let (s, c) = (i as f32 / 24.0 * std::f32::consts::TAU).sin_cos();
+        ground(FOOT_M * s, FOOT_M * c).abs() > SLOPE_M
+    });
+    if !steep {
+        return None;
+    }
+    let mut m = body.clone();
+    for k in 0..3 {
+        m.merge(&leg.clone().transformed_by(round(120.0 * k as f32))).ok()?;
+    }
+    let Some(Float32x3(mut pos)) = m.remove_attribute(Mesh::ATTRIBUTE_POSITION) else {
+        return None;
+    };
+    let Some(Float32x3(mut nrm)) = m.remove_attribute(Mesh::ATTRIBUTE_NORMAL) else {
+        return None;
+    };
+    for (p, n) in pos.iter_mut().zip(&mut nrm) {
+        let k = ((p[1] - LEVEL_Y.0) / (LEVEL_Y.1 - LEVEL_Y.0)).clamp(0.0, 1.0);
+        let k = 1.0 - k * k * (3.0 - 2.0 * k);
+        let h = ground(p[0], p[2]);
+        let (dx, dz) = (ground(p[0] + 0.1, p[2]) - h, ground(p[0], p[2] + 0.1) - h);
+        *n = Vec3::new(n[0] - n[1] * k * dx * 10.0, n[1], n[2] - n[1] * k * dz * 10.0)
+            .normalize_or(Vec3::Y)
+            .to_array();
+        p[1] += h * k;
+    }
+    m.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    m.insert_attribute(Mesh::ATTRIBUTE_NORMAL, nrm);
+    Some(m)
+}
+
 /// A ring's mesh about `foot`, laid on what is there to stand on: strips
 /// from its foot's edge out past its reach, each corner's UV how far round it
 /// is and how far out, metres.
 fn ring_mesh(map: &sim::map::Map, foot: V3, core: bool) -> Mesh {
-    let ground = |x: f32, z: f32| map.floor(foot.x + x, foot.z + z, 0.0, foot.y + STEP) - foot.y;
+    let ground = under(map, foot);
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let rows = RING_OUT.len();
     for i in 0..=RING_CUTS {
@@ -443,7 +509,11 @@ fn ring_mesh(map: &sim::map::Map, foot: V3, core: bool) -> Mesh {
         for r in RING_OUT {
             let r = if core { r.max(CORE_RING_IN) } else { r };
             let (x, z) = (r * s, -r * c);
-            pos.push([x, ground(x, z) + RING_LIFT, z]);
+            let y = ground(x, z);
+            // Along the ring and out from it, whichever is steeper.
+            let out = (ground(x * 1.03, z * 1.03) - y).abs() / (r * 0.03);
+            let on = (ground(x - z * 0.03, z + x * 0.03) - y).abs() / (r * 0.03);
+            pos.push([x, y + RING_LIFT + RING_STEEP * out.max(on).min(1.5), z]);
             nrm.push([0.0, 1.0, 0.0]);
             uv.push([a, r]);
         }
@@ -582,7 +652,8 @@ pub struct Nodes {
     /// both on welcome 1.
     built: crate::Built,
     ones: Vec<One>,
-    warmed: bool,
+    /// Its files were in: its generators' feet laid, its pipelines warmed.
+    ready: bool,
 }
 
 /// What a node's state reads as: whether its core's shield is up, from its
@@ -714,6 +785,18 @@ impl One {
         }
     }
 
+    /// Its foot and legs, as `mesh`, in place of the shared ones.
+    fn stand_on(&mut self, commands: &mut Commands, mesh: Handle<Mesh>) {
+        self.pieces.retain(|(e, p)| {
+            if p.mesh == GEN_LEG {
+                commands.entity(*e).despawn();
+            } else if p.mesh == GEN_BODY {
+                commands.entity(*e).insert(Mesh3d(mesh.clone()));
+            }
+            p.mesh != GEN_LEG
+        });
+    }
+
     /// How bright it burns now, from how it is (`ring`), `dt` on.
     fn burn(&mut self, ring: &Ring, t: f32, dt: f32) -> f32 {
         if ring.broken {
@@ -778,7 +861,7 @@ pub fn draw(
     if nodes.built != *level {
         // The level's parts go with the level (`level::build`).
         nodes.built = *level;
-        nodes.warmed = false;
+        nodes.ready = false;
         let dust = if mood.mood.snow { DUST_SNOW } else { DUST };
         if steels.get(&kit.steel).is_some_and(|m| m.extension.params.dust != dust) {
             if let Some(m) = steels.get_mut(&kit.steel) {
@@ -791,10 +874,21 @@ pub fn draw(
             .collect();
         return;
     }
-    if !nodes.warmed {
+    if !nodes.ready && kit.files.iter().all(|h| meshes.get(h).is_some()) {
+        nodes.ready = true;
         if let Ok(eye) = eye.single() {
-            nodes.warmed = warm(&mut commands, &meshes, &kit, eye);
+            warm(&mut commands, &kit, eye);
         }
+        for (one, r) in nodes.ones.iter_mut().zip(&rings).filter(|(o, _)| !o.core) {
+            let laid = match (meshes.get(&kit.files[GEN_LEG]), meshes.get(&kit.files[GEN_BODY])) {
+                (Some(leg), Some(body)) => on_a_slope(map, r.at, leg, body),
+                _ => None,
+            };
+            if let Some(m) = laid {
+                one.stand_on(&mut commands, meshes.add(m));
+            }
+        }
+        return;
     }
     let (t, dt) = (time.elapsed_secs(), time.delta_secs());
     for (one, r) in nodes.ones.iter_mut().zip(&rings) {
@@ -894,11 +988,8 @@ fn shown(yes: bool) -> Visibility {
 }
 
 /// Draws each kind of piece once too small to see, so no pipeline is built
-/// in a fight (`prewarm.rs`); false while a file is still on its way.
-fn warm(commands: &mut Commands, meshes: &Assets<Mesh>, kit: &Kit, eye: Entity) -> bool {
-    if kit.files.iter().any(|h| meshes.get(h).is_none()) {
-        return false;
-    }
+/// in a fight (`prewarm.rs`).
+fn warm(commands: &mut Commands, kit: &Kit, eye: Entity) {
     let at = Transform::from_xyz(0.0, 0.0, -0.5).with_scale(Vec3::splat(2e-6));
     commands.entity(eye).with_child((
         Warming(WARM_FRAMES),
@@ -923,7 +1014,6 @@ fn warm(commands: &mut Commands, meshes: &Assets<Mesh>, kit: &Kit, eye: Entity) 
             at,
         ));
     }
-    true
 }
 
 // -------------------------------------------------------------- the minions
@@ -1161,7 +1251,7 @@ mod tests {
 
     #[test]
     #[ignore = "prints the ground under each node"]
-    fn ground() {
+    fn the_ground_under_them() {
         for d in sim::maps::ALL {
             let map = d.build();
             for (n, p) in map.siege.iter().flatten().enumerate() {

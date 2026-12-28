@@ -134,7 +134,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         c *= 1.0 - 0.3 * smoothstep(0.55, 0.8, run) * steep;
         // Its coat off its edges, ragged up close and a paler line from afar.
         let rag = mix(0.5, vnoise(at * CHIP), band(px, CHIP));
-        let chip = coat * mix(0.35 * worn, smoothstep(0.62, 0.7, worn + (rag - 0.5) * 0.9), band(px, CHIP));
+        let chip = coat * mix(0.35 * worn, smoothstep(0.72, 0.8, worn + (rag - 0.5) * 0.8), band(px, CHIP));
         c = mix(c, BARE, chip);
         metal = mix(metal, 0.8, chip);
         rough = mix(rough, BARE_ROUGH, chip);
