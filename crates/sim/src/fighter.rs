@@ -420,6 +420,10 @@ impl Fighter {
         // An offer may be taken dead too: waiting to come back is when there
         // is time to read one.
         out.pick = (pressed & PICK_A != 0) as u8 | ((pressed & PICK_B != 0) as u8) << 1;
+        // Its cards cool all the while.
+        for c in self.card_cool.iter_mut() {
+            dec(c);
+        }
         if !self.active() {
             self.last_buttons = inp.buttons;
             return out;
@@ -427,11 +431,9 @@ impl Fighter {
         self.yaw = inp.yaw;
         self.pitch = inp.pitch;
         let seat = self.riding().map(|(_, s)| s);
-        // Siege's cards: each cools, a tap plays it (the grapple here, the
-        // rest the world's), and a hook pulls in place of the walk.
-        for c in self.card_cool.iter_mut() {
-            dec(c);
-        }
+        // Siege's cards: a tap plays one that has cooled (the grapple and the
+        // leap here, the rest the world's), and a hook pulls in place of the
+        // walk.
         for (k, b) in [CARD_A, CARD_B].into_iter().enumerate() {
             if pressed & b != 0 && seat.is_none() {
                 self.play_card(k, inp, map, &mut out);

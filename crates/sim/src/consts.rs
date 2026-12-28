@@ -633,11 +633,11 @@ pub const TOWER_DMG: i32 = 4;
 pub const TOWER_MINION_DMG: i32 = 2;
 /// Minions: each side's wave comes out of its base this often (the first
 /// after `MINION_FIRST_MS`), `MINION_WAVE` of them, while it has fewer
-/// than `MINION_SIDE` alive. They walk to the enemy's first generator
-/// standing (then the core once it is open) and stand in its ring, which
-/// counts as one attacker more however many there are; on the way they stop to shoot whatever enemy
-/// they see near: a weak gun that hits half the time. No shields; a burst
-/// or two of the rifle kills one.
+/// than `MINION_SIDE` alive. They walk to the generator their side pushes
+/// (`bot::push_target`; the core once it is open) and stand in its ring,
+/// which counts as one attacker more however many there are; on the way
+/// they shoot whatever enemy they see near: a weak gun that hits half the
+/// time. No shields; a burst or two of the rifle kills one.
 pub const MAX_MINIONS: usize = 16;
 pub const MINION_SIDE: usize = MAX_MINIONS / 2;
 pub const MINION_WAVE: usize = 3;

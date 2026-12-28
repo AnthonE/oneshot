@@ -3549,16 +3549,14 @@ impl World {
                 best = Some((d, chest, Target::Minion(j)));
             }
         }
-        // Where it is going: the enemy's core once it is open, else their
-        // first generator standing; each a little apart in the ring.
-        let per = SIEGE_GENS + 1;
+        // Where it is going: the enemy's core once it is open, else the
+        // generator its side pushes, so whoever goes in behind the wave goes
+        // with their side; each a little apart in the ring.
         let theirs = side ^ 1;
         let n = if self.core_open(theirs) {
-            theirs * per + SIEGE_GENS
+            theirs * (SIEGE_GENS + 1) + SIEGE_GENS
         } else {
-            (theirs * per..theirs * per + SIEGE_GENS)
-                .find(|&n| !self.nodes[n].broken)
-                .unwrap_or(theirs * per + SIEGE_GENS)
+            crate::bot::push_target(self, side)
         };
         let a = i as f32 * 1.3;
         let goal = at[n] + V3::new(crate::fmath::cos(a) * 1.8, 0.0, crate::fmath::sin(a) * 1.8);

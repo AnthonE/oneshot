@@ -306,12 +306,12 @@ fn waves_come_out_walk_to_the_enemy_generator_count_in_its_ring_and_die_to_a_rif
     assert_eq!(out, 2 * MINION_WAVE, "a wave a side");
     assert!(w.minions.iter().filter(|m| m.alive).all(|m| m.hp == MINION_HP));
     // Even waves trade in the middle; with blue's cleared (a player's
-    // work), red's walks on to blue's first generator and stands in it.
+    // work), red's walks on to the generator red pushes and stands in it.
     for m in w.minions[MINION_SIDE..].iter_mut() {
         m.alive = false;
     }
     w.wave_in = u32::MAX;
-    let blue_gen = SIEGE_GENS + 1;
+    let blue_gen = push_target(&w, 0);
     let mut seen_rising = false;
     for _ in 0..ticks(40_000) {
         w.step(&[Input::default(); MAX_FIGHTERS], &NO_LAG);

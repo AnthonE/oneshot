@@ -292,6 +292,9 @@ pub const SKIP_AFTER: u32 = TICK_HZ / 2;
 /// heading, this many radians.
 pub const SNAP_M: f32 = 4.0;
 pub const SNAP_TURN: f32 = 1.0;
+/// Someone further on by their next update than `SNAP_M` and this fast could
+/// take them (m/s: past a boosting flier's) was put there, by a rewind.
+const PUT_MPS: f32 = 60.0;
 /// How fast a correction eases out, in ms: a big one (a metre or more)
 /// quickly, a small one (a quarter metre or less) slowly enough not to be
 /// seen, blended between (Gates' `Predictor::decay_error`; DESIGN §5).
@@ -2540,9 +2543,14 @@ fn remote_between(ra: &Remote, a_tick: u32, next: Option<(Remote, u32)>, rt: f64
     let mut d = drawn(ra);
     match next {
         Some((rb, b_tick)) if ra.alive == rb.alive => {
+            // Put somewhere else (`sim::card::REWIND`): where they were until
+            // it is due, then there, never drawn on a way they didn't take.
+            let reach = SNAP_M + PUT_MPS * (b_tick - a_tick) as f32 / TICK_HZ as f32;
             // A gap too long to draw across: as if the next hadn't
             // come (run on, then held) until it is due, then there.
-            if b_tick - a_tick <= ticks(LERP_SPAN_MS) {
+            if (rb.pos - ra.pos).len() > reach {
+                // Held.
+            } else if b_tick - a_tick <= ticks(LERP_SPAN_MS) {
                 let u = ((rt - a_tick as f64) / (b_tick - a_tick) as f64).clamp(0.0, 1.0) as f32;
                 d.pos = ra.pos + (rb.pos - ra.pos) * u;
                 d.yaw = lerp_angle(d.yaw, yaw_rad(rb.yaw), u);
