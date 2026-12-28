@@ -57,7 +57,7 @@ const NEAR: f32 = 0.09;
 const FAR: f32 = 0.34;
 /// A mark behind one that matters more fades as they meet, from this far to
 /// this near, the same shares.
-const CROWD: (f32, f32) = (0.15, 0.06);
+const CROWD: (f32, f32) = (0.27, 0.13);
 /// A broken ring's mark stays this long, and how solid, seconds.
 const BROKEN_S: f32 = 5.0;
 const BROKEN_A: f32 = 0.45;
@@ -65,7 +65,7 @@ const BROKEN_A: f32 = 0.45;
 /// high up in NDC (higher on a touchscreen, over its buttons), and how far
 /// under it the next.
 const SIDE_X: f32 = 0.86;
-const SIDE_Y: f32 = 0.12;
+const SIDE_Y: f32 = 0.06;
 const SIDE_Y_TOUCH: f32 = 0.36;
 const SIDE_NEXT: f32 = 0.2;
 /// And one over or under the view, off the shield and the cards.
@@ -82,6 +82,8 @@ const BEAT: f32 = 0.16;
 const ARC_LIT: Color = Color::srgb(1.0, 0.98, 0.9);
 const ARC_DARK: Color = Color::srgba(0.02, 0.04, 0.08, 0.78);
 const DEAD: Color = Color::srgba(0.16, 0.18, 0.22, 0.85);
+/// How much darker a core is under its shield.
+const SHIELDED: f32 = 0.45;
 /// What goes well, and what doesn't.
 const GOOD: Color = Color::srgb(0.62, 0.95, 0.66);
 const ALARM: Color = Color::srgb(1.0, 0.5, 0.36);
@@ -92,10 +94,10 @@ const ALARM: Color = Color::srgb(1.0, 0.5, 0.36);
 const BAR_W: f32 = 330.0;
 const BAR_H: f32 = 9.0;
 const BAR_PX: f32 = 15.0;
-const BAR_UP_PX: f32 = 178.0;
-const BAR_OVER_OFFER_PX: f32 = 294.0;
+const BAR_UP_PX: f32 = 150.0;
+const BAR_OVER_OFFER_PX: f32 = 290.0;
 /// Its height in all: what a hint keeps clear of (`hints.rs`).
-const BAR_ROOM_PX: f32 = 46.0;
+const BAR_ROOM_PX: f32 = 52.0;
 /// The least time a pace is told by, seconds ([`Pace`]).
 const PACE_S: f32 = 0.45;
 
@@ -463,7 +465,7 @@ fn cross_at(p: Vec2) -> f32 {
 }
 
 fn pip_at(p: Vec2) -> f32 {
-    (p.x.abs() + p.y.abs() - 15.0) * std::f32::consts::FRAC_1_SQRT_2
+    (p.x.abs() + p.y.abs() - 12.0) * std::f32::consts::FRAC_1_SQRT_2
 }
 
 /// An arrow head to the right.
@@ -520,7 +522,7 @@ fn badge(c: &mut ChildSpawnerCommands, tag: impl Bundle, px: f32) {
                 Part::Sign,
                 Node {
                     display: Display::None,
-                    ..within(px * 0.24)
+                    ..within(px * 0.17)
                 },
                 ImageNode::default(),
             ),
@@ -554,10 +556,11 @@ pub fn paint(
         let a = f.solid as f32 / SOLID;
         let core = World::is_core(f.n);
         let faded = |c: Color| c.with_alpha(c.alpha() * a);
-        let colour = if f.sign == Sign::Cross {
-            DEAD
-        } else {
-            hud::side_color(World::node_side(f.n) as u8).with_alpha(1.0)
+        let side = hud::side_color(World::node_side(f.n) as u8).with_alpha(1.0);
+        let colour = match f.sign {
+            Sign::Cross => DEAD,
+            Sign::Shield => side.mix(&Color::BLACK, SHIELDED),
+            _ => side,
         };
         for k in kids.iter() {
             let Ok((part, mut node, turn, arc, disc, letter, pic)) = parts.get_mut(k) else {
@@ -929,6 +932,7 @@ fn dress(c: &mut ChildSpawnerCommands, n: usize, px: f32, signs: &Signs) {
         c.spawn((
             MarkText(n, true),
             Text::new(""),
+            TextLayout::new_with_no_wrap(),
             ui::bold(px * WORD),
             TextColor(Color::NONE),
             SHADOW,
@@ -957,6 +961,7 @@ fn dress(c: &mut ChildSpawnerCommands, n: usize, px: f32, signs: &Signs) {
         c.spawn((
             MarkText(n, false),
             Text::new(""),
+            TextLayout::new_with_no_wrap(),
             ui::bold(px * DIST),
             TextColor(Color::NONE),
             SHADOW,
@@ -1173,8 +1178,11 @@ pub fn bar(
             c.spawn(Node {
                 align_items: AlignItems::Center,
                 column_gap: Val::Px(px * 0.6),
+                padding: UiRect::axes(Val::Px(px * 0.6), Val::Px(px * 0.35)),
+                border_radius: BorderRadius::all(Val::Px(4.0)),
                 ..default()
             })
+            .insert(BackgroundColor(hud::KEY_BG))
             .with_children(|c| {
                 badge(c, BarBadge, px * BADGE * 1.15);
                 c.spawn(Node {
