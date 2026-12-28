@@ -73,13 +73,13 @@ struct Hold {
 /// too, all of them to the right.
 const HOLD: Hold = Hold {
     x: (-0.86, 0.86),
-    y: (-0.4, 0.34),
+    y: (-0.4, 0.26),
     side: 0.06,
 };
 const HOLD_TOUCH: Hold = Hold {
     x: (-0.6, 0.36),
-    y: (-0.3, 0.34),
-    side: 0.3,
+    y: (-0.3, 0.22),
+    side: 0.22,
 };
 /// Two marks to go to keep this far apart, across and down.
 const APART: Vec2 = Vec2::new(0.16, 0.26);
@@ -101,13 +101,15 @@ const ALARM: Color = Color::srgb(1.0, 0.5, 0.36);
 
 /// The ring's bar: its width, its height, its type, and how far up from the
 /// bottom its foot is: over the two cards held, and over an offer too
-/// (`cards.rs`); on a touchscreen, over its scores.
+/// (`cards.rs`); on a touchscreen, over its scores, or over the crosshair
+/// while an offer has all the room under it.
 const BAR_W: f32 = 330.0;
 const BAR_H: f32 = 9.0;
 const BAR_PX: f32 = 15.0;
 const BAR_UP_PX: f32 = 150.0;
 const BAR_OVER_OFFER_PX: f32 = 290.0;
 const BAR_TOUCH_PX: f32 = 152.0;
+const BAR_TOUCH_OFFER_PX: f32 = 440.0;
 /// Its height in all: what a hint keeps clear of (`hints.rs`).
 const BAR_ROOM_PX: f32 = 52.0;
 /// The least time a pace is told by, seconds ([`Pace`]).
@@ -807,6 +809,7 @@ pub struct Marking {
     /// When each ring was first seen broken.
     broken: [Option<f32>; SIEGE_NODES],
     at: [At; SIEGE_NODES],
+    line: String,
 }
 
 /// Metres as a mark says them: whole near by, by fives far off.
@@ -905,7 +908,7 @@ pub fn marks(
             show(&mut badge, Face::of(b.0, &siege.rings[b.0], a.solid));
         }
     }
-    let mut buf = String::new();
+    let buf = &mut w.line;
     for (k, mut t, mut ink, mut sh) in &mut texts {
         let a = w.at[k.0];
         if !a.on {
@@ -918,7 +921,7 @@ pub fn marks(
             use std::fmt::Write as _;
             let _ = write!(buf, "{} m", a.dist);
         }
-        set_text(&mut t, &buf);
+        set_text(&mut t, buf);
         let solid = (a.solid * SOLID).round() / SOLID;
         let c = if !k.1 {
             Color::WHITE
@@ -1132,14 +1135,14 @@ pub fn strip(
     mut root: Query<(Entity, &mut Node), With<Strip>>,
     mut badges: Query<(&StripBadge, &mut Badge)>,
     mut push: Query<(&StripPush, &mut Text)>,
-    mut was: Local<Option<u32>>,
+    (mut was, mut pushed): (Local<Option<u32>>, Local<Option<[u16; 2]>>),
 ) {
     let Ok((root, mut node)) = root.single_mut() else {
         return;
     };
     let want = siege.on.then(|| scale.0.to_bits());
     if *was != want {
-        *was = want;
+        (*was, *pushed) = (want, None);
         node.display = if siege.on { Display::Grid } else { Display::None };
         commands.entity(root).despawn_related::<Children>();
         if !siege.on {
@@ -1183,6 +1186,10 @@ pub fn strip(
         let n = side(b.0) * (SIEGE_GENS + 1) + b.1;
         show(&mut badge, Face::of(n, &siege.rings[n], 1.0));
     }
+    if *pushed == Some(siege.pushed) {
+        return;
+    }
+    *pushed = Some(siege.pushed);
     for (p, mut t) in &mut push {
         let line = format!("PUSH {}", mmss(siege.pushed[side(p.0)]));
         set_text(&mut t, &line);
@@ -1200,11 +1207,16 @@ pub struct BarText;
 #[derive(Component)]
 pub struct BarFill;
 
+/// What the bar's line was last made of: the ring, what is done in it, its
+/// shield, its side's generators left and the seconds.
+type Said = (usize, u8, bool, usize, Option<u32>);
+
 /// How far up from the bottom the bar's foot is: over the cards, and over
 /// an offer of two more while one is open; and, with the `bar` up, over it.
 pub fn foot(offer: bool, touch: bool, bar: bool) -> f32 {
     let up = match (touch, offer) {
-        (true, _) => BAR_TOUCH_PX,
+        (true, false) => BAR_TOUCH_PX,
+        (true, true) => BAR_TOUCH_OFFER_PX,
         (_, true) => BAR_OVER_OFFER_PX,
         _ => BAR_UP_PX,
     };
@@ -1222,7 +1234,7 @@ pub fn bar(
     mut badges: Query<&mut Badge, With<BarBadge>>,
     mut texts: Query<(&mut Text, &mut TextColor), With<BarText>>,
     mut fill: Query<(&mut Node, &mut BackgroundColor), (With<BarFill>, Without<BarRoot>)>,
-    (mut pace, mut built): (Local<Pace>, Local<Option<u32>>),
+    (mut pace, mut built, mut said): (Local<Pace>, Local<Option<u32>>, Local<Option<Said>>),
 ) {
     let Ok((root, mut node, mut vis)) = root.single_mut() else {
         return;
@@ -1239,7 +1251,7 @@ pub fn bar(
         node.bottom = bottom;
     }
     if *built != Some(scale.0.to_bits()) {
-        *built = Some(scale.0.to_bits());
+        (*built, *said) = (Some(scale.0.to_bits()), None);
         commands.entity(root).despawn_related::<Children>();
         let px = legible(BAR_PX, scale.0);
         commands.entity(root).with_children(|c| {
@@ -1288,13 +1300,18 @@ pub fn bar(
     }
     vis.set_if_neq(Visibility::Inherited);
     let secs = pace.secs(n, r, time.elapsed_secs());
-    let (line, tone) = ring_says(&siege, n, secs);
     for mut b in &mut badges {
         show(&mut b, Face::of(n, r, 1.0));
     }
-    for (mut t, mut ink) in &mut texts {
-        set_text(&mut t, &line);
-        ink.set_if_neq(TextColor(tone.ink()));
+    // Written when it changes, not a fresh line a frame.
+    let now = Some((n, r.held, r.shielded, left(&siege, r.ours), secs));
+    if *said != now {
+        *said = now;
+        let (line, tone) = ring_says(&siege, n, secs);
+        for (mut t, mut ink) in &mut texts {
+            set_text(&mut t, &line);
+            ink.set_if_neq(TextColor(tone.ink()));
+        }
     }
     for (mut f, mut bg) in &mut fill {
         let wide = Val::Percent(r.load * 100.0);
@@ -1321,6 +1338,7 @@ pub struct BannerText;
 pub struct Telling {
     herald: Herald,
     drawn: Option<(Cue, u32)>,
+    tone: Tone,
     solid: f32,
 }
 
@@ -1354,10 +1372,6 @@ pub fn banner(
         vis.set_if_neq(Visibility::Hidden);
         return;
     };
-    let Some((line, tone)) = cue_says(&siege, cue) else {
-        vis.set_if_neq(Visibility::Hidden);
-        return;
-    };
     let top = if core.own().0.alive {
         Val::Percent(BANNER_TOP_PCT)
     } else {
@@ -1375,6 +1389,8 @@ pub fn banner(
     }
     if fresh {
         w.drawn = Some((cue, scale.0.to_bits()));
+        let (line, tone) = cue_says(&siege, cue).unwrap_or_default();
+        w.tone = tone;
         let px = legible(BANNER_PX, scale.0);
         commands.entity(root).despawn_related::<Children>();
         commands.entity(root).with_children(|c| {
@@ -1399,7 +1415,7 @@ pub fn banner(
         }
     }
     for (mut ink, mut sh) in &mut texts {
-        ink.set_if_neq(TextColor(tone.ink().with_alpha(solid)));
+        ink.set_if_neq(TextColor(w.tone.ink().with_alpha(solid)));
         let shade = SHADOW.color.with_alpha(SHADOW.color.alpha() * solid);
         if sh.color != shade {
             sh.color = shade;
