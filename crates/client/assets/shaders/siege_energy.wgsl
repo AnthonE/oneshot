@@ -204,10 +204,10 @@ fn fragment(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     if part == BEACON {
         // Thrown up over it, thinning as it climbs, in rising rungs.
         let h = in.local.y + 0.5;
-        let soft = nv * nv * nv;
-        let rung = pow(0.5 + 0.5 * sin(h * 38.0 - t * 9.0), 4.0);
-        let k = soft * (1.0 - h) * (1.0 - h) * (0.22 + 0.5 * rung) * glow * (0.6 + 0.6 * load);
-        return vec4<f32>(mid * k + hot * k * soft * 0.18, min(k * 0.35, 0.6));
+        let soft = pow(nv, 5.0);
+        let rung = pow(0.5 + 0.5 * sin(h * 30.0 - t * 9.0), 3.0);
+        let k = soft * (1.0 - h) * (1.0 - h) * (0.10 + 0.62 * rung) * glow * (0.6 + 0.6 * load);
+        return vec4<f32>(mid * k + hot * k * soft * 0.22, min(k * 0.35, 0.6));
     }
 
     // The cell and the ball, solid: light behind glass, deep where it faces

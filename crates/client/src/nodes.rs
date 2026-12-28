@@ -111,12 +111,17 @@ const RING_OUT: [f32; 13] = [
 const CORE_RING_IN: f32 = 1.72;
 const RING_LIFT: f32 = 0.035;
 const RING_STEEP: f32 = 0.09;
+/// Past this slope it is a step it lies across (a dais's edge), not a hill:
+/// the ring is cut there, and goes on below.
+const RING_STEP: f32 = 3.0;
 /// A generator's foot lies along ground that rises or falls more than
 /// `SLOPE_M` within `FOOT_M` of its middle, its legs as long as that wants;
 /// from `LEVEL_Y` up it stands level whatever is under it.
 const SLOPE_M: f32 = 0.05;
 const FOOT_M: f32 = 1.4;
 const LEVEL_Y: (f32, f32) = (0.3, 1.7);
+/// A roof is looked for this far up.
+const ROOF_M: f32 = 30.0;
 /// A plate of a shell is a cell of an icosahedron cut this fine: the
 /// shield's, the ball's.
 const SHIELD_CUT: usize = 6;
@@ -259,10 +264,17 @@ fn eighth(x: f32) -> u32 {
     (x.clamp(0.0, 1.0) * 255.0).round() as u32
 }
 
-/// A piece of steel's tag: its side, whether it is a wreck, its machine, how
-/// bright its lights burn.
-fn steel(side: u8, broken: bool, on: Machine, glow: f32) -> MeshTag {
-    MeshTag((side as u32 & 1) | (broken as u32) << 1 | (on as u32) << 2 | eighth(glow / GLOW_MAX) << 8)
+/// A piece of steel's tag: its side, whether it is a wreck, its machine,
+/// whether it stands under a roof (no snow lies on it), how bright its lights
+/// burn.
+fn steel(side: u8, broken: bool, on: Machine, roofed: bool, glow: f32) -> MeshTag {
+    MeshTag(
+        (side as u32 & 1)
+            | (broken as u32) << 1
+            | (on as u32) << 2
+            | (roofed as u32) << 4
+            | eighth(glow / GLOW_MAX) << 8,
+    )
 }
 
 /// A piece of light's: its side, broken, shut behind a shield, its part, how
@@ -451,7 +463,11 @@ fn plated(n: usize) -> Mesh {
         for &m in [a, b] {
             let mid = mids[m];
             // Out of the sphere, whichever way round its seam came.
-            let (p, q) = if (p - mid).cross(q - mid).dot(mid) > 0.0 { (p, q) } else { (q, p) };
+            let (p, q) = if (p - mid).cross(q - mid).dot(mid) > 0.0 {
+                (p, q)
+            } else {
+                (q, p)
+            };
             pos.extend([mid, p, q].map(|v| v.to_array()));
             uv.extend([[1.0, ids[m]], [0.0, ids[m]], [0.0, ids[m]]]);
         }
@@ -521,7 +537,8 @@ fn ring_mesh(map: &sim::map::Map, foot: V3, core: bool) -> Mesh {
             // Along the ring and out from it, whichever is steeper.
             let out = (ground(x * 1.03, z * 1.03) - y).abs() / (r * 0.03);
             let on = (ground(x - z * 0.03, z + x * 0.03) - y).abs() / (r * 0.03);
-            pos.push([x, y + RING_LIFT + RING_STEEP * out.max(on).min(1.5), z]);
+            let slope = Some(out.max(on)).filter(|s| *s < RING_STEP).unwrap_or(0.0);
+            pos.push([x, y + RING_LIFT + RING_STEEP * slope, z]);
             nrm.push([0.0, 1.0, 0.0]);
             uv.push([a, r]);
         }
@@ -530,7 +547,13 @@ fn ring_mesh(map: &sim::map::Map, foot: V3, core: bool) -> Mesh {
         for j in 0..rows - 1 {
             let a = (i * rows + j) as u32;
             let (b, c) = (a + 1, a + rows as u32);
-            idx.extend([a, b, c, b, c + 1, c]);
+            for t in [[a, b, c], [b, c + 1, c]] {
+                let at: [Vec3; 3] = t.map(|i| Vec3::from(pos[i as usize]));
+                let n = (at[1] - at[0]).cross(at[2] - at[0]).normalize_or(Vec3::Y);
+                if n.with_y(0.0).length() < n.y.abs() * RING_STEP {
+                    idx.extend(t);
+                }
+            }
         }
     }
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
@@ -644,6 +667,7 @@ enum Mover {
 struct One {
     foot: Vec3,
     core: bool,
+    roofed: bool,
     pieces: Vec<(Entity, Piece)>,
     movers: Vec<(Entity, Mover)>,
     /// Whether its pieces lie as a wreck's (none yet: not placed).
@@ -687,6 +711,8 @@ impl One {
         let foot = v3(ring.at);
         let core = ring.core;
         let on = if core { Machine::Core } else { Machine::Gen };
+        let over = ring.at + V3::new(0.0, 1.0, 0.0);
+        let roofed = map.ray(over, V3::new(0.0, 1.0, 0.0), ROOF_M) < ROOF_M;
         let root = commands
             .spawn((
                 crate::level::LevelPart,
@@ -701,7 +727,7 @@ impl One {
                     .spawn((
                         Mesh3d(kit.files[p.mesh].clone()),
                         MeshMaterial3d(kit.steel.clone()),
-                        steel(ring.side, false, on, GLOW),
+                        steel(ring.side, false, on, roofed, GLOW),
                         Transform::default(),
                         Visibility::Hidden,
                         ChildOf(root),
@@ -780,7 +806,7 @@ impl One {
                     .spawn((
                         Mesh3d(kit.files[CORE_HALF].clone()),
                         MeshMaterial3d(kit.steel.clone()),
-                        steel(ring.side, false, Machine::Minion, GLOW),
+                        steel(ring.side, false, Machine::Minion, roofed, GLOW),
                         Transform::default(),
                         Visibility::Inherited,
                         ChildOf(root),
@@ -792,6 +818,7 @@ impl One {
         One {
             foot,
             core,
+            roofed,
             pieces,
             movers,
             laid: None,
@@ -916,7 +943,7 @@ pub fn draw(
         let glow = one.burn(r, t, dt);
         let strained = matches!(r.held, NODE_RISING | NODE_CONTESTED) && !r.broken;
         let on = if one.core { Machine::Core } else { Machine::Gen };
-        let tag = steel(r.side, r.broken, on, glow);
+        let tag = steel(r.side, r.broken, on, one.roofed, glow);
         for (e, p) in &one.pieces {
             let Ok((mut tr, mut vis, held)) = drawn.get_mut(*e) else {
                 continue;
@@ -952,7 +979,7 @@ pub fn draw(
                     let part = if one.core { Part::Ball } else { Part::Cell };
                     (!r.broken, energy(r, part, glow, one.load))
                 }
-                Mover::Half(_) => (true, steel(r.side, r.broken, Machine::Minion, glow)),
+                Mover::Half(_) => (true, steel(r.side, r.broken, Machine::Minion, one.roofed, glow)),
                 Mover::Halo => (!r.broken, energy(r, Part::Halo, glow, one.load)),
                 Mover::Thread => (!r.broken, energy(r, Part::Thread, glow, one.load)),
                 Mover::Beacon => (strained, energy(r, Part::Beacon, glow, one.load)),
@@ -1100,7 +1127,7 @@ pub fn draw_minions(
                         Visibility::Hidden,
                         Mesh3d(kit.files[MINION].clone()),
                         MeshMaterial3d(kit.steel.clone()),
-                        steel((i / MINION_SIDE) as u8, false, Machine::Minion, MINION_GLOW),
+                        steel((i / MINION_SIDE) as u8, false, Machine::Minion, false, MINION_GLOW),
                     ))
                     .id(),
                 at: Vec3::ZERO,
@@ -1265,8 +1292,8 @@ mod tests {
             (1, 0, 1, 5, 255, 255)
         );
         assert_eq!(x >> 24, NODE_FALLING as u32);
-        let MeshTag(x) = steel(0, true, Machine::Core, GLOW_MAX * 2.0);
-        assert_eq!((x & 1, x >> 1 & 1, x >> 2 & 3, x >> 8), (0, 1, 2, 255));
+        let MeshTag(x) = steel(0, true, Machine::Core, true, GLOW_MAX * 2.0);
+        assert_eq!((x & 1, x >> 1 & 1, x >> 2 & 3, x >> 4 & 1, x >> 8), (0, 1, 2, 1, 255));
     }
 
     #[test]
@@ -1283,7 +1310,13 @@ mod tests {
                     (h.clone().fold(9.0, f32::min), h.fold(-9.0, f32::max))
                 };
                 let up = map.ray(V3::new(p.x, p.y + 1.0, p.z), V3::new(0.0, 1.0, 0.0), 40.0) + 1.0;
-                println!("{} {n} y {} foot {:?} ring {:?} roof {up}", d.name, p.y, at(1.4), at(4.0));
+                println!(
+                    "{} {n} y {} foot {:?} ring {:?} roof {up}",
+                    d.name,
+                    p.y,
+                    at(1.4),
+                    at(4.0)
+                );
             }
         }
     }

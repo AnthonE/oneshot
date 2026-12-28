@@ -99,6 +99,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let blue = tag & 1u;
     let broken = f32((tag >> 1u) & 1u);
     let machine = (tag >> 2u) & 3u;
+    let roofed = f32((tag >> 4u) & 1u);
     let glow = f32((tag >> 8u) & 0xffu) / 255.0 * GLOW_MAX;
 
     var rough = 0.5;
@@ -141,7 +142,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // The map's dust: thrown up its foot, and lying on what faces up.
         let up = clamp(pbr_input.N.y, 0.0, 1.0);
         let low = select(1.0 - smoothstep(0.05, 0.9, at.y), 0.0, machine == 0u);
-        let dust = clamp((low * 0.55 + up * up * 0.3) * (0.7 + mottle * 0.8), 0.0, 1.0) * steel.dust.w;
+        let dust = clamp((low * 0.55 + up * up * 0.3) * (0.7 + mottle * 0.8), 0.0, 1.0) * steel.dust.w * (1.0 - roofed);
         c = mix(c, steel.dust.rgb, dust);
         metal *= 1.0 - dust;
         rough = mix(rough, 0.92, dust);
