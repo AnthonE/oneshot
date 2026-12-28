@@ -201,7 +201,7 @@ const ARC: [(Pad, f32, f32, f32); 8] = [
 /// Siege's cards in hand: their side, their middles from FIRE's, first and
 /// second: left of MELEE, right of the scores.
 const HAND: f32 = 44.0;
-const HANDS_AT: [Vec2; 2] = [Vec2::new(-170.0, 72.0), Vec2::new(-122.0, 72.0)];
+const HANDS_AT: [Vec2; 2] = [Vec2::new(-174.0, 72.0), Vec2::new(-126.0, 72.0)];
 /// An offer's two cards: a card's size, the gap between, and the pair's
 /// middle foot from the screen's: over the scores, under the crosshair,
 /// left of the right thumb's buttons.
