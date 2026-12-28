@@ -25,7 +25,7 @@ const ALARM_EVERY_S: (f32, f32) = (1.8, 0.7);
 const ALARM_CLIMB: f32 = 0.12;
 const ALARM_CORE_RATE: f32 = 0.8;
 /// How loud in our head wherever we are, and at its ring.
-const ALARM_HEAD: f32 = 0.45;
+const ALARM_HEAD: f32 = 0.55;
 const ALARM_RING: f32 = 0.8;
 /// In our head it drops to this much once it has been heard this long, until
 /// the ring is this far gone: told, not nagged.
@@ -39,18 +39,19 @@ const ALARM: Carry = Carry { near: 8.0, reach: 60.0 };
 const PUSH_GAIN: f32 = 0.4;
 /// The overload at its ring, near only: how loud and how high from its start
 /// to its end, and held up by a defender.
-const WHINE_GAIN: (f32, f32) = (0.45, 0.9);
+const WHINE_GAIN: (f32, f32) = (0.6, 1.1);
 const WHINE_RATE: (f32, f32) = (0.8, 1.7);
 const WHINE_HELD: f32 = 0.5;
 const WHINE: Carry = Carry { near: 6.0, reach: 38.0 };
 /// The middle of a pylon, over its ring's foot, metres.
 const PYLON_UP: f32 = 1.6;
-/// A generator breaking, out there; then, in our head and this much later,
-/// whose it was.
+/// A generator breaking, out there and in our head (it changes the match for
+/// all of us, wherever it is); then, this much later, whose it was.
 const BREAK_GAIN: f32 = 1.8;
+const BREAK_HEAD: f32 = 0.45;
 const BREAK: Carry = Carry {
-    near: 45.0,
-    reach: 420.0,
+    near: 70.0,
+    reach: 500.0,
 };
 const WHOSE_GAIN: f32 = 0.5;
 const WHOSE_AFTER_S: f32 = 0.5;
@@ -64,25 +65,28 @@ const OPEN_AFTER_S: f32 = 1.1;
 const HORN_GAIN: f32 = 0.75;
 /// A wave leaving its base, and the least from one of a side's to its next
 /// (three minions are one call).
-const WAVE_GAIN: f32 = 0.9;
+const WAVE_GAIN: f32 = 1.2;
 const WAVE: Carry = Carry {
-    near: 12.0,
-    reach: 70.0,
+    near: 25.0,
+    reach: 80.0,
 };
 const WAVE_REST_S: f32 = 5.0;
 
 /// A tower's needle and a minion's shot, at someone else and at us: ours come
 /// louder and higher, and a little in our head, so neither the distance nor a
 /// wall can hide that we are the one.
-const NEEDLE: Carry = Carry { near: 7.0, reach: 45.0 };
-const NEEDLE_GAIN: f32 = 0.45;
+const NEEDLE: Carry = Carry {
+    near: 10.0,
+    reach: 45.0,
+};
+const NEEDLE_GAIN: f32 = 0.9;
 const AT_US: Carry = Carry {
     near: 15.0,
     reach: 70.0,
 };
-const AT_US_GAIN: f32 = 1.1;
+const AT_US_GAIN: f32 = 1.6;
 const AT_US_RATE: f32 = 1.18;
-const AT_US_HEAD: f32 = 0.22;
+const AT_US_HEAD: f32 = 0.35;
 /// At us, this many a frame at most; the rest, the nearest this many, and no
 /// more than so many a second whoever fires (sixteen minions and eight towers
 /// are fifty).
@@ -172,7 +176,7 @@ pub(super) fn rings(ear: &mut Ear, ears: &Ears, siege: &Siege, dt: f32, playing:
             ear.say(line);
         }
     }
-    alarm(ear, ears, siege, dt);
+    alarm(ear, ears, siege, dt, playing);
     let near = siege
         .rings
         .iter()
@@ -207,6 +211,7 @@ fn changed(ear: &mut Ear, ears: &Ears, siege: &Siege, c: Change) {
             }
             let rate = ear.pitch();
             ear.at_rate(ears, "gen_break_0", pylon(r), BREAK_GAIN, BREAK, 0.0, rate);
+            head_at(ear, "gen_break_0", BREAK_HEAD, rate, 0.0);
             let whose = if r.ours { "siege_lost_0" } else { "siege_won_0" };
             head_at(ear, whose, WHOSE_GAIN, 1.0, WHOSE_AFTER_S);
         }
@@ -221,11 +226,11 @@ fn changed(ear: &mut Ear, ears: &Ears, siege: &Siege, c: Change) {
 
 /// The alarm of our ring nearest to going (a core's before a generator's). One
 /// with a defender in it isn't climbing: it sounds there alone.
-fn alarm(ear: &mut Ear, ears: &Ears, siege: &Siege, dt: f32) {
+fn alarm(ear: &mut Ear, ears: &Ears, siege: &Siege, dt: f32, playing: bool) {
     let worst = siege
         .rings
         .iter()
-        .filter(|r| siege.on && r.ours && r.attacked())
+        .filter(|r| siege.on && playing && r.ours && r.attacked())
         .max_by(|a, b| {
             let k = |r: &Ring| (r.held == NODE_RISING, r.core);
             k(a).cmp(&k(b)).then(a.load.total_cmp(&b.load))
@@ -446,7 +451,7 @@ impl Hands {
 
 /// Our cards, as we predict them: heard as the key goes down. And the hook's
 /// line drawing in.
-pub(super) fn hands(ear: &mut Ear, ears: &Ears, f: &Fighter) {
+pub(super) fn hands(ear: &mut Ear, ears: &Ears, f: &Fighter, playing: bool) {
     let mut now = Hands::of(f);
     if let Some(was) = ear.siege.hands {
         now.since(&was, |did| match did {
@@ -466,7 +471,7 @@ pub(super) fn hands(ear: &mut Ear, ears: &Ears, f: &Fighter) {
         });
     }
     ear.siege.hands = Some(now);
-    let pull = (f.alive && f.hooked > 0).then(|| {
+    let pull = (playing && f.alive && f.hooked > 0).then(|| {
         let far = v(f.hook).distance(ears.at) / GRAPPLE_RANGE;
         (REEL_GAIN, between(REEL_RATE, far))
     });

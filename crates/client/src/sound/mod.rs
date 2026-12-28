@@ -1019,8 +1019,8 @@ pub fn decide(
     if cover.up {
         siege::covered(ear);
     } else {
-        siege::hands(ear, &ears, &f);
         let playing = s.core.phase() == sim::world::Phase::Playing;
+        siege::hands(ear, &ears, &f, playing);
         siege::rings(ear, &ears, &rings, dt, playing);
         // Last: the end it calls is said over nothing still waiting.
         the_match(ear, &s.core, s.core.map.terrain.is_some());

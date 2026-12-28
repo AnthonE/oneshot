@@ -23,7 +23,9 @@ const HZ: u32 = 60;
 #[test]
 #[ignore = "wants a tape: HEAR=<tape>"]
 fn hear() {
-    let path = std::env::var("HEAR").expect("HEAR=<a tape>");
+    let Ok(path) = std::env::var("HEAR") else {
+        return;
+    };
     let tape = client_net::tape::read(&std::fs::read(&path).unwrap()).unwrap();
     let end = tape.end_ms();
     let mut app = App::new();
