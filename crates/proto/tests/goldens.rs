@@ -174,6 +174,7 @@ fn snapshot() -> Snapshot {
     // Siege: red's first generator broken, its second half overloaded and
     // contested, blue's core being wound back.
     s.n_nodes = sim::consts::SIEGE_NODES as u8;
+    s.pushed = [192, 75];
     s.nodes[0] = NodeState {
         broken: true,
         load: NODE_LOAD_MAX,
@@ -779,7 +780,7 @@ fn the_bytes_match_their_goldens() {
     got.push(fnv(&buf[..n]));
     let want: &[u64] = &[
         0xb287_47c7_3c1e_0efc,
-        0x4dc211ca03327704,
+        0x268181322568ac6b,
         0xcc3fd3eb56a6d117,
         0x9dc410f6027600f1,
         0x7ebe_34b8_2c10_f2d0,

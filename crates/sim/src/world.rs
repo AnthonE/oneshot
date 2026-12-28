@@ -502,9 +502,9 @@ pub struct World {
     /// Siege's nodes, as the map's (`Map::siege`): red's generators, red's
     /// core, then blue's; untouched outside that mode.
     pub nodes: [Node; SIEGE_NODES],
-    /// Ticks each side has spent overloading a node of the other's (one or
-    /// more at once is the same), what was wound back after counted too: who
-    /// has been pushing.
+    /// Ticks each side has had someone in a ring of the other's, overloading
+    /// it (one ring or more at once is the same; its minions alone are not
+    /// someone), what was wound back after counted too: who has been pushing.
     pub pushed: [u32; 2],
     /// Siege's minions, red's slots then blue's ([`MINION_SIDE`] each), and
     /// ticks till the next wave.
@@ -3312,6 +3312,7 @@ impl World {
                     }
                 }
             }
+            let someone = theirs > 0;
             // Minions in it count as one more of their side, however many.
             let (mut our_m, mut their_m) = (false, false);
             for m in self.minions.iter().filter(|m| m.alive && in_ring(m.body.pos, ring)) {
@@ -3334,7 +3335,7 @@ impl World {
             let full = Self::node_full(n);
             node.load = load.min(full);
             node.held = held;
-            if held == NODE_RISING && !rose[side ^ 1] {
+            if held == NODE_RISING && someone && !rose[side ^ 1] {
                 rose[side ^ 1] = true;
                 self.pushed[side ^ 1] += 1;
             }
