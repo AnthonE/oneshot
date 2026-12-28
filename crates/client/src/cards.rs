@@ -80,6 +80,8 @@ const HALF_LIT: Color = Color::srgb(0.62, 0.62, 0.62);
 /// what to press (`ui::go`'s).
 const CAP: (Color, Color, Color) = (Color::srgba(0.02, 0.03, 0.05, 0.95), KEY_EDGE, Color::WHITE);
 const TAKE: (Color, Color, Color) = (ui::MARK, ui::MARK, ui::GO_INK);
+/// A pad's D-pad on a cap, but for the arm to press.
+const D_PAD: Color = Color::srgb(0.36, 0.41, 0.48);
 /// The frost bird's: its edge, its glow and its tag.
 const ICE: Color = Color::srgb(0.86, 0.96, 1.0);
 const ICE_GLOW: Color = Color::srgb(0.35, 0.75, 1.0);
@@ -129,9 +131,9 @@ pub fn files() -> impl Iterator<Item = PathBuf> {
 pub fn line(c: u8) -> String {
     match c {
         card::GRAPPLE => format!("Pulls you to where you aim, up to {GRAPPLE_RANGE} m"),
-        card::REWIND => format!("Back to where you were {} s ago, shields too", REWIND_MS / 1000),
+        card::REWIND => format!("Back where you were {} s ago, shields too", REWIND_MS / 1000),
         card::BIRD => "Steer it with your aim. It strips shields".into(),
-        card::LEAP => "Thrown the way you are going, even in the air".into(),
+        card::LEAP => "Throws you the way you go, even in the air".into(),
         card::SHOCK => format!("Throws enemies within {SHOCK_RADIUS} m out of the ring"),
         card::CLOAK => format!("Hidden for {} s. Stand still to vanish", CLOAK_MS / 1000),
         _ => String::new(),
@@ -706,28 +708,30 @@ fn cap(c: &mut ChildSpawnerCommands, key: Key, px: f32, wide: f32, at: &Spots, i
         c.spawn(words::cap(key.word, px, at.ui, inks));
         return;
     };
-    let side = px * 1.7;
-    let (arm, long) = (side * 0.3, side * 0.8);
+    let side = px * 1.9;
+    let (arm, reach) = (side * 0.28, side * 0.29);
+    let lit = if inks == TAKE { ui::MARK } else { Color::WHITE };
+    let edge = (1.0 / at.ui).max(1.0);
     c.spawn((
         Node {
-            width: Val::Px(side),
-            height: Val::Px(side),
+            width: Val::Px(side + 2.0 * edge),
+            height: Val::Px(side + 2.0 * edge),
+            border: UiRect::all(Val::Px(edge)),
             border_radius: BorderRadius::all(Val::Px(3.0)),
             ..default()
         },
-        BackgroundColor(inks.0),
+        BackgroundColor(CAP.0),
+        BorderColor::all(inks.1),
     ))
     .with_children(|c| {
         let mut bar = |mid: Vec2, size: Vec2, ink: Color| {
             let r = Rect::from_center_size(Vec2::splat(side * 0.5) + mid, size);
             c.spawn((placed(r), BackgroundColor(ink)));
         };
-        let dim = inks.2.with_alpha(0.32);
-        bar(Vec2::ZERO, Vec2::new(long, arm), dim);
-        bar(Vec2::ZERO, Vec2::new(arm, long), dim);
-        let reach = (long + arm) * 0.25;
-        let size = Vec2::splat(arm) + way.abs() * (long * 0.5 - arm * 0.5 - arm * 0.25);
-        bar(way * reach, size, inks.2);
+        bar(Vec2::ZERO, Vec2::new(arm + 2.0 * reach, arm), D_PAD);
+        bar(Vec2::ZERO, Vec2::new(arm, arm + 2.0 * reach), D_PAD);
+        let size = Vec2::splat(arm) + way.abs() * (reach - arm);
+        bar(way * (arm + reach) * 0.5, size, lit);
     });
 }
 
@@ -998,7 +1002,7 @@ mod tests {
             assert!((20..=48).contains(&l.len()), "{}: {l:?}", card::name(c));
         }
         assert_eq!(line(card::GRAPPLE), "Pulls you to where you aim, up to 32 m");
-        assert_eq!(line(card::REWIND), "Back to where you were 5 s ago, shields too");
+        assert_eq!(line(card::REWIND), "Back where you were 5 s ago, shields too");
         assert_eq!(line(card::SHOCK), "Throws enemies within 8 m out of the ring");
         assert_eq!(line(card::CLOAK), "Hidden for 15 s. Stand still to vanish");
     }
