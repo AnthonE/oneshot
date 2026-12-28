@@ -37,13 +37,13 @@ use crate::{ui, words};
 /// the gap between, and how far up their foot is, their names under it.
 const SLOT: f32 = 56.0;
 const SLOT_GAP: f32 = 24.0;
-const SLOT_FOOT: f32 = 30.0;
+const SLOT_FOOT: f32 = 36.0;
 const SLOT_NAME: f32 = 11.0;
 /// An offer's card, the gap between the two, how far up their foot is (over
 /// the hands), and the head over them: how tall, and the bar under it.
 const CARD: Vec2 = Vec2::new(322.0, 150.0);
 const CARD_GAP: f32 = 14.0;
-const CARD_FOOT: f32 = 100.0;
+const CARD_FOOT: f32 = 102.0;
 const HEAD: f32 = 24.0;
 const BAR: f32 = 4.0;
 /// The offer's drawing order: over the board and the death card
@@ -74,7 +74,7 @@ const BREATHE_STEPS: f32 = 12.0;
 const GROUND: Color = Color::srgba(0.025, 0.03, 0.042, 0.94);
 const EMPTY: Color = Color::srgba(0.03, 0.05, 0.08, 0.28);
 const EMPTY_EDGE: Color = Color::srgba(0.74, 0.88, 1.0, 0.16);
-const COOLING: Color = Color::srgba(0.0, 0.005, 0.015, 0.74);
+const COOLING: Color = Color::srgba(0.0, 0.005, 0.015, 0.68);
 const HALF_LIT: Color = Color::srgb(0.62, 0.62, 0.62);
 /// A key's cap on a hand's picture, solid; and on an offer's, in the colour of
 /// what to press (`ui::go`'s).
@@ -128,7 +128,7 @@ pub fn files() -> impl Iterator<Item = PathBuf> {
 /// What a card does, in one line.
 pub fn line(c: u8) -> String {
     match c {
-        card::GRAPPLE => format!("Pulls you where you aim, up to {GRAPPLE_RANGE} m away"),
+        card::GRAPPLE => format!("Pulls you to where you aim, up to {GRAPPLE_RANGE} m"),
         card::REWIND => format!("Back to where you were {} s ago, shields too", REWIND_MS / 1000),
         card::BIRD => "Steer it with your aim. It strips shields".into(),
         card::LEAP => "Thrown the way you are going, even in the air".into(),
@@ -836,7 +836,7 @@ fn head(c: &mut ChildSpawnerCommands, b: &BuiltOffer, off: Vec2) {
                 ..default()
             })
             .with_children(|c| {
-                let px = at.type_px(14.0);
+                let px = at.type_px(15.0);
                 c.spawn((Text::new("TAKE A CARD"), ui::bold(px), TextColor(ui::MARK), SHADOW));
                 c.spawn((Bit::Left, Text::new(""), ui::bold(px), TextColor(ui::TITLE), SHADOW));
             });
@@ -906,10 +906,14 @@ fn offered(c: &mut ChildSpawnerCommands, k: usize, b: &BuiltOffer, pictures: &Pi
                 n,
                 ImageNode::new(pictures[card as usize][usize::from(at.thumbs)].clone()),
             ));
-            if !at.thumbs {
-                c.spawn(corner(false, u))
-                    .with_children(|c| cap(c, b.keys[k], 23.0 * u, side, at, TAKE));
-            }
+            // On glass the card is the button.
+            let (key, px) = if at.thumbs {
+                (Key { word: "TAP", way: None }, 10.0)
+            } else {
+                (b.keys[k], 23.0)
+            };
+            c.spawn(corner(false, u))
+                .with_children(|c| cap(c, key, px * u, side, at, TAKE));
             if rare(card) {
                 c.spawn(corner(true, u)).with_child((
                     Node {
@@ -990,7 +994,7 @@ mod tests {
             let l = line(c);
             assert!((20..=48).contains(&l.len()), "{}: {l:?}", card::name(c));
         }
-        assert_eq!(line(card::GRAPPLE), "Pulls you where you aim, up to 32 m away");
+        assert_eq!(line(card::GRAPPLE), "Pulls you to where you aim, up to 32 m");
         assert_eq!(line(card::REWIND), "Back to where you were 5 s ago, shields too");
         assert_eq!(line(card::SHOCK), "Throws enemies within 8 m out of the ring");
         assert_eq!(line(card::CLOAK), "Hidden for 15 s. Stand still to vanish");
