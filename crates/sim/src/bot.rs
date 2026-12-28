@@ -226,9 +226,10 @@ const DROP_M: f32 = 40.0;
 const BAIL_HEALTH: i32 = 4;
 /// On foot this fast (flat), a body is in the air off a launcher.
 const THROWN: f32 = RUN * 2.0;
-/// Siege: each side's order of the enemy's generators to push; gen 0 (the
-/// minions' first, on Dry Fork under two towers) last.
-const PUSH_ORDER: [[usize; SIEGE_GENS]; 2] = [[1, 2, 0], [1, 2, 0]];
+/// Siege: each side's order of the enemy's generators to push, its bots, its
+/// minions and the HUD's mark alike; gen 0 (on Dry Fork under two towers)
+/// last.
+pub const PUSH_ORDER: [[usize; SIEGE_GENS]; 2] = [[1, 2, 0], [1, 2, 0]];
 /// An enemy generator overloaded this far (percent of its full) is
 /// finished first.
 const FINISH_PCT: u32 = 25;
