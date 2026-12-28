@@ -781,7 +781,13 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
             )
                 .chain(),
             look::viewmodel::shimmer,
-            (look::fx::ambient::drive, look::fx::draw, look::fx::tracers::draw).chain(),
+            (
+                look::fx::ambient::drive,
+                (look::fx::siege::drive, look::fx::siege::birds).chain(),
+                look::fx::draw,
+                look::fx::tracers::draw,
+            )
+                .chain(),
             // The HUD is hidden off a match (`front::hud_shown`): nothing
             // to draw into it there.
             hud::draw.run_if(in_match),
@@ -916,7 +922,10 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
         );
     }
     if opts.fxdemo {
-        app.add_systems(Update, look::fx::demo::run.after(happened).before(look::fx::draw));
+        app.add_systems(
+            Update,
+            look::fx::demo::run.after(happened).before(look::fx::siege::drive),
+        );
     }
     app
 }
@@ -2430,16 +2439,7 @@ fn fly(
         &mut parts,
         kit.as_deref(),
     );
-    // Our grapple's line, from a little under the eye to where it bit.
-    let (f, p) = core.own();
-    if f.hooked > 0 && f.alive {
-        let from = Vec3::new(p.x, p.y + f.body.eye_h() - ROPE_DROP_M, p.z);
-        look::fx::flying::rope(&mut fx, from, Vec3::new(f.hook.x, f.hook.y, f.hook.z));
-    }
 }
-
-/// How far under the eye our grapple's line starts: from the hand.
-const ROPE_DROP_M: f32 = 0.35;
 
 #[cfg(target_arch = "wasm32")]
 mod web_start {

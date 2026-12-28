@@ -83,6 +83,8 @@ struct Chip {
     n: Vec3,
     /// The floor's height under the blow (`surface::floor_under`).
     floor: f32,
+    /// How far off a face or the floor its middle rests.
+    half: f32,
     /// Its box, metres: a flake for a chip; a casing's width, width and
     /// length.
     dims: Vec3,
@@ -278,7 +280,59 @@ impl Chips {
                 at,
                 n: away,
                 floor,
+                half: SIZE_M * 0.5,
                 dims: Vec3::new(edge, edge, edge * THIN),
+                shape: Shape::Flake,
+            };
+            self.thrown += 1;
+        }
+    }
+
+    /// Throw `n` parts of a machine every way from `at`, a little up: plates
+    /// and bars of `paint`, `size` metres across, `mps` metres a second, over
+    /// a floor at height `floor`, lying about `life` seconds.
+    #[allow(clippy::too_many_arguments)]
+    pub fn parts(
+        &mut self,
+        at: Vec3,
+        n: usize,
+        paint: Color,
+        floor: f32,
+        size: (f32, f32),
+        mps: (f32, f32),
+        life: f32,
+    ) {
+        let c = paint.to_linear();
+        for _ in 0..n {
+            let d = Vec3::new(self.signed(), self.signed(), self.signed()).normalize_or(Vec3::Y);
+            let dir = (d + Vec3::Y * 0.45).normalize_or(Vec3::Y);
+            let speed = mps.0 + (mps.1 - mps.0) * self.roll();
+            let spin = Vec3::new(self.signed(), self.signed(), self.signed()) * SPIN_RAD_S * 1.4;
+            let rot = Quat::from_euler(
+                EulerRot::YXZ,
+                self.signed() * 3.1,
+                self.signed() * 3.1,
+                self.signed() * 3.1,
+            );
+            let life = life * (0.7 + 0.6 * self.roll());
+            let j = 0.75 + 0.5 * self.roll();
+            let edge = size.0 + (size.1 - size.0) * self.roll() * self.roll();
+            let dims = Vec3::new(edge * (0.5 + self.roll()), edge * (0.3 + 0.7 * self.roll()), edge * 0.3);
+            let i = self.claim();
+            self.slots[i] = Chip {
+                left: life,
+                life,
+                pos: at + d * edge,
+                vel: dir * speed,
+                spin,
+                rot,
+                color: [c.red * j, c.green * j, c.blue * j, 1.0],
+                // No face to bounce off: they came out of the air.
+                at,
+                n: Vec3::ZERO,
+                floor,
+                half: edge * 0.2,
+                dims,
                 shape: Shape::Flake,
             };
             self.thrown += 1;
@@ -320,6 +374,7 @@ impl Chips {
             at: at - out,
             n: out,
             floor,
+            half: SIZE_M * 0.5,
             dims: if shell { SHELL } else { BRASS },
             shape: if shell { Shape::Shell } else { Shape::Brass },
         };
@@ -339,8 +394,8 @@ impl Chips {
             c.left = (c.left - dt).max(0.0);
             c.vel.y -= GRAVITY_MPS2 * dt;
             c.pos += c.vel * dt;
-            let behind = (c.pos - c.at).dot(c.n) - SIZE_M * 0.5;
-            if behind < 0.0 {
+            let behind = (c.pos - c.at).dot(c.n) - c.half;
+            if behind < 0.0 && c.n != Vec3::ZERO {
                 c.pos -= c.n * behind;
                 let into = c.vel.dot(c.n);
                 if into < 0.0 {
@@ -349,7 +404,7 @@ impl Chips {
                     c.spin *= SKID;
                 }
             }
-            let low = c.pos.y - SIZE_M * 0.5 - c.floor;
+            let low = c.pos.y - c.half - c.floor;
             if low < 0.0 {
                 c.pos.y -= low;
                 if c.vel.y < 0.0 {

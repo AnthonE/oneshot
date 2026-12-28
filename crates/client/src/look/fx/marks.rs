@@ -58,6 +58,8 @@ use super::table::{Matter, Weapon};
 pub const LIFE_S: f32 = 30.0;
 /// Blood's life: shorter, so a fight's blood doesn't outlast it.
 pub const BLOOD_LIFE_S: f32 = 20.0;
+/// Rime's: it melts.
+pub const RIME_LIFE_S: f32 = 9.0;
 pub const FADE_S: f32 = 4.0;
 /// Lifted this far off its surface along the normal (with the material's
 /// depth bias): at zero the depth test is a coin toss per pixel.
@@ -111,10 +113,12 @@ pub enum Kind {
     /// A tyre's track, along +u: a truck skidding, braking hard or
     /// landing (`look/truck.rs`).
     Tread,
+    /// The frost bird's: ice grown over the ground (`siege.rs`).
+    Rime,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::HoleSoil,
         Kind::HoleStone,
         Kind::HoleMetal,
@@ -125,6 +129,7 @@ impl Kind {
         Kind::Scorch,
         Kind::Blood,
         Kind::Tread,
+        Kind::Rime,
     ];
 
     /// The first atlas cell and how many variants follow it.
@@ -140,12 +145,14 @@ impl Kind {
             Kind::Scorch => (14, 2),
             Kind::Blood => (16, 4),
             Kind::Tread => (20, 2),
+            Kind::Rime => (22, 2),
         }
     }
 
     fn life(self) -> f32 {
         match self {
             Kind::Blood => BLOOD_LIFE_S,
+            Kind::Rime => RIME_LIFE_S,
             _ => LIFE_S,
         }
     }
@@ -185,6 +192,7 @@ pub fn tint(kind: Kind, matter: Matter) -> Color {
         (Kind::Blood, _) => Color::srgb(0.40, 0.03, 0.03),
         (Kind::Scorch, _) => Color::srgb(0.17, 0.15, 0.13),
         (Kind::Tread, _) => Color::srgb(0.2, 0.16, 0.12),
+        (Kind::Rime, _) => Color::srgb(0.86, 0.95, 1.0),
         (_, Matter::Metal | Matter::Hull) => Color::srgb(0.84, 0.84, 0.86),
         (_, Matter::Dirt) => Color::srgb(0.36, 0.27, 0.19),
         _ => Color::srgb(0.80, 0.78, 0.74),
@@ -810,7 +818,7 @@ fn gates_cell(cell: u32) -> u32 {
         6..=13 => cell + 2,  // chop, chip, dent, scuff
         14 | 15 => cell + 4, // scorch
         16..=19 => cell + 4, // blood
-        20 | 21 => cell + 4, // a tyre's track (ours)
+        20..=23 => cell + 4, // a tyre's track, rime (ours)
         _ => u32::MAX,
     }
 }
@@ -1025,6 +1033,22 @@ fn texel(cell: u32, u: f32, v: f32) -> (f32, f32, f32) {
                 0.32 + 0.3 * lug + 0.15 * (n - 0.5),
                 body * (0.66 + 0.3 * n),
                 (-0.012 + 0.008 * lug) * body,
+            )
+        }
+        // Rime: a crust thick in the middle and ragged out of it, needles of
+        // ice grown past its edge, each with its own finer ones.
+        26 | 27 => {
+            let ragged = 0.62 + 0.5 * (around(a, 3.0, seed) - 0.5) + 0.25 * (n - 0.5);
+            let crust = 1.0 - smooth(0.45, 1.0, r / ragged);
+            let long = spokes(u, v, 23.0, 0.98, 0.34, 0.0, seed ^ 5);
+            let fine = spokes(u * 1.2, v * 1.2, 57.0, 0.95, 0.3, 0.0, seed ^ 9);
+            // Side needles: a comb across each long one.
+            let comb = smooth(0.45, 0.8, (r * 26.0 + 3.0 * n).rem_euclid(1.0)) * fine;
+            let grain = vnoise(u * 38.0, v * 38.0, seed ^ 3);
+            (
+                0.8 + 0.2 * grain,
+                (crust * (0.5 + 0.5 * n + 0.2 * grain)).max(long * 0.9).max(comb * 0.6),
+                0.012 * crust * grain + 0.01 * long,
             )
         }
         _ => (0.0, 0.0, 0.0),

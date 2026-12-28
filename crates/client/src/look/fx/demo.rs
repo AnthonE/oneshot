@@ -9,7 +9,11 @@
 //! charged bolt and the cannon's ball, 10 marks on the face ahead (a round
 //! pillar's, stood in front of with `fxstage=10`): blood sprayed onto it
 //! from a body shot in front of it, a rifle butt's chip or dent, a sword's
-//! gash, rounds' holes, all bent round it and fitted to its facets.
+//! gash, rounds' holes, all bent round it and fitted to its facets, 11 the
+//! frost bird flown at the ground ahead and going off, 12 a grapple, a shock,
+//! a rewind and a leap in turn, 13 a generator overloaded and broken (the
+//! map's own, in Siege), 14 a core's shield falling and the core breaking,
+//! 15 minions coming out and killed.
 
 use bevy::prelude::*;
 use client_net::core::Drawn;
@@ -24,7 +28,7 @@ use crate::LinkRes;
 /// Each stage plays this long, firing every `EVERY_S`.
 const STAGE_S: f32 = 2.5;
 const EVERY_S: f32 = 0.3;
-const STAGES: u32 = 11;
+const STAGES: u32 = 16;
 /// A slot no fighter has: its shots flash like anyone else's.
 const SHOOTER: u8 = 200;
 
@@ -40,6 +44,7 @@ pub fn run(
     time: Res<Time>,
     opts: Res<crate::Opts>,
     mut fx: ResMut<Fx>,
+    mut seen: ResMut<crate::Seen>,
     mut clock: Local<Clock>,
 ) {
     clock.t += time.delta_secs();
@@ -50,6 +55,10 @@ pub fn run(
     }
     if stage == 9 {
         bolts(&link, &mut fx, &mut clock, time.elapsed_secs());
+        return;
+    }
+    if stage >= 11 {
+        siege(&link, &mut fx, &mut seen, &mut clock, stage, time.delta_secs());
         return;
     }
     if clock.t < clock.next {
@@ -304,6 +313,10 @@ fn marks(
 /// for stage 10 alone, in front of a round pillar near the middle, if the
 /// map has one.
 pub fn pose(map: &sim::map::Map, stage: Option<u32>) -> Transform {
+    if let (Some(13 | 14), Some(at)) = (stage, map.siege) {
+        let foot = siege_foot(&at, stage == Some(14));
+        return before_node(map, foot, if stage == Some(14) { 20.0 } else { 12.0 });
+    }
     if stage == Some(10) {
         if let Some(t) = before_pillar(map) {
             return t;
@@ -315,6 +328,103 @@ pub fn pose(map: &sim::map::Map, stage: Option<u32>) -> Transform {
     let eye = Vec3::new(x, floor + 2.2, cz);
     let to = Vec3::new(cx + 4.0, map.floor(cx, cz, 0.3, 50.0) + 0.6, cz);
     Transform::from_translation(eye).looking_at(to, Vec3::Y)
+}
+
+/// The node stages 13 and 14 are about: blue's first generator, or its core.
+fn siege_foot(at: &[V3; sim::consts::SIEGE_NODES], core: bool) -> Vec3 {
+    let p = at[sim::consts::SIEGE_GENS + 1 + if core { sim::consts::SIEGE_GENS } else { 0 }];
+    Vec3::new(p.x, p.y, p.z)
+}
+
+/// `back` metres off a node, a little over it, wherever round it the view of
+/// it is clear.
+fn before_node(map: &sim::map::Map, foot: Vec3, back: f32) -> Transform {
+    let mid = foot + Vec3::Y * 2.0;
+    let eye = |k: usize| {
+        let a = k as f32 / 16.0 * core::f32::consts::TAU;
+        let p = foot + Vec3::new(a.cos(), 0.0, a.sin()) * back;
+        p.with_y(map.floor(p.x, p.z, 0.3, foot.y + 6.0) + 2.4)
+    };
+    let clear = |k: &usize| map.clear(v3(eye(*k)), v3(mid + Vec3::Y * 2.0));
+    let at = eye((0..16).find(clear).unwrap_or(0));
+    Transform::from_translation(at).looking_at(mid, Vec3::Y)
+}
+
+/// Stages 11 to 15: Siege's effects (`siege.rs`) on the map's own ground,
+/// each of a stage's in turn.
+fn siege(link: &LinkRes, fx: &mut Fx, seen: &mut crate::Seen, clock: &mut Clock, stage: u32, dt: f32) {
+    use super::siege::{self as s, Ground};
+    use sim::card::{GRAPPLE, LEAP, REWIND, SHOCK};
+    let core = &link.0.session().core;
+    let ground = Ground::Map(&core.map);
+    let fwd = (fx.cam * Vec3::NEG_Z).with_y(0.0).normalize_or(Vec3::X);
+    let side = Vec3::new(-fwd.z, 0.0, fwd.x);
+    let reach = fx.eye.y - 0.5;
+    let on = |p: Vec3| Vec3::new(p.x, core.map.floor(p.x, p.z, 0.1, reach), p.z);
+    let ahead = on(fx.eye + fwd * 10.0);
+    let node = core.map.siege.map_or(ahead, |at| siege_foot(&at, stage == 14));
+    // How long each thing runs before the next, and whether one begins.
+    let every = [2.4, 1.6, 6.0, 5.0, 1.0][(stage - 11) as usize];
+    let was = clock.next;
+    clock.next = (clock.t / every).fract();
+    let begins = clock.next < was || clock.hits == 0;
+    let turn = clock.hits;
+    clock.hits += u32::from(begins);
+    let u = clock.next;
+    match stage {
+        11 => {
+            const FLIES: f32 = 0.55;
+            let from = ahead - side * 6.0 + Vec3::Y * 4.0 + fwd * 3.0;
+            let to = ahead + Vec3::Y * 0.4;
+            if u < FLIES {
+                seen.projectiles.push(client_net::core::DrawnProj {
+                    id: SHOOTER as u16 + turn as u16 % 8,
+                    kind: super::flying::BIRD,
+                    owner: SHOOTER,
+                    pos: v3(from.lerp(to, u / FLIES)),
+                    vel: v3((to - from).normalize_or(fwd) * sim::consts::BIRD_SPEED),
+                });
+            } else if u - dt / every < FLIES {
+                s::frost(fx, &ground, to);
+            }
+        }
+        12 => {
+            let (c, part) = [(GRAPPLE, 0), (SHOCK, 0), (REWIND, 0), (REWIND, 2), (LEAP, 0)][turn as usize % 5];
+            let bite = ahead + side * 5.0 + Vec3::Y * 7.0;
+            let to = bite - Vec3::Y - ahead;
+            let t = u * every;
+            let (gone, vel) = match c {
+                GRAPPLE => (to * (t / every).min(0.8), to / every),
+                LEAP => (side * 9.0 * t + Vec3::Y * (8.0 * t - 9.0 * t * t).max(0.0), side * 9.0),
+                _ => (Vec3::ZERO, Vec3::ZERO),
+            };
+            fx.siege.staged[0] = Some(Drawn {
+                slot: SHOOTER,
+                alive: true,
+                pos: v3(ahead + gone),
+                vel: v3(vel),
+                ..default()
+            });
+            if begins {
+                s::card(fx, &ground, c, SHOOTER, part, ahead, bite, false);
+            }
+        }
+        13 if u < 0.5 => s::overload(fx, &ground, 0, node, 1, false, u * 2.0, false, dt),
+        13 if u - dt / every < 0.5 => s::broken(fx, &ground, node, 1),
+        14 if begins => s::shield_falls(fx, node, 1),
+        14 if u >= 0.3 && u - dt / every < 0.3 => s::core_breaks(fx, &ground, node, 1),
+        15 if begins => {
+            for k in 0..3 {
+                let at = on(ahead + side * (k as f32 * 2.2 - 2.2));
+                if turn.is_multiple_of(2) {
+                    s::minion_out(fx, at, k as u8 & 1);
+                } else {
+                    s::minion_dies(fx, &ground, at, k as u8 & 1);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Five metres out from the round pillar nearest the map's middle, at its

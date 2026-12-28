@@ -31,6 +31,7 @@
 //!   on the drawn surface, one mesh. `chips`: lit debris, one mesh.
 //! - `shots`: gunfire, ours drawn the frame it breaks; impacts by matter.
 //!   `tracers`: the rounds' lines of light, their own mesh and shader.
+//! - `siege`: Siege's cards, generators, cores, minions and frost bird.
 //! - `blast`: explosions and a wreck's fire. `flying`: rockets and frags.
 //! - `bodies`: shields flaring and breaking, landings, spawns, pickups.
 //! - `hulls`: vehicles' dust, and smoke and fire when hurt.
@@ -51,6 +52,7 @@ pub mod pool;
 pub mod sheets;
 pub mod shell;
 pub mod shots;
+pub mod siege;
 pub mod stage;
 pub mod surface;
 pub mod table;
@@ -238,6 +240,8 @@ pub struct Fx {
     trail: TrailClock,
     /// Rounds' lines of light, their own mesh (`tracers.rs`).
     pub tracers: tracers::Tracers,
+    /// Siege's effects that last (`siege.rs`).
+    pub siege: siege::State,
 }
 
 /// Ticks at [`TRAIL_HZ`] on a frame clock: its carry, and the ticks it
@@ -560,6 +564,7 @@ pub fn setup(
     shell::setup(&mut commands, &mut meshes, &mut shock_mats);
     let mut marks = marks::Marks::new(caps.marks);
     marks::setup(&mut commands, &mut marks, &mut meshes, &mut mats, &mut images);
+    siege::setup(&mut commands, &mut meshes, &mut mats);
     let mut chips = chips::Chips::default();
     chips::setup(&mut commands, &mut chips, &mut meshes, &mut mats);
     commands.insert_resource(Fx {
@@ -599,6 +604,7 @@ pub fn setup(
         swing: (0, None),
         trail: TrailClock::default(),
         tracers: tracers::Tracers::default(),
+        siege: siege::State::default(),
     });
 }
 
@@ -666,6 +672,8 @@ pub fn on_events(fx: &mut Fx, scene: &Scene, events: &[EventState]) {
             k if k == Kind::Minion as u8 && (e.part == 3 || e.part == 4) && e.end != e.pos => {
                 shots::siege_shot(fx, scene, sim::arms::ION_PISTOL, from, to, e.c == 1)
             }
+            k if k == Kind::Minion as u8 => siege::minion(fx, scene, e),
+            k if k == Kind::Card as u8 => siege::played(fx, scene, e),
             k if k == Kind::Hit as u8 => {
                 // A hit on us: the hurt arc and the screen say it, never the
                 // frame (it would throw the crosshair off the aim).
