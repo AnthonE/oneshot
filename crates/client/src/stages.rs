@@ -23,7 +23,7 @@ use sim::vehicle;
 
 use crate::front::{InMatch, LinkGen, BACKDROP};
 use crate::look::{bark, boulders, built, fx::sheets, guns, prewarm, rock, textures};
-use crate::{asset_fetch, level, sound, LinkRes};
+use crate::{asset_fetch, cards, level, sound, LinkRes};
 
 fn def(id: u8) -> Option<&'static Def> {
     sim::maps::ALL.iter().find(|d| d.id == id).copied()
@@ -196,6 +196,10 @@ fn ask(
         if titled {
             files.extend(worn(player.look()));
         }
+        // Siege's cards, for a match that deals them.
+        if !titled && map.is_some() && s.core.rules.siege {
+            files.extend(cards::files());
+        }
         // A picture may be of anything (`pose.rs`).
         if in_match.is_none() {
             files.extend(sim::maps::ALL.into_iter().flat_map(vehicles));
@@ -252,6 +256,7 @@ mod tests {
             assert!(all > 2.0 * title, "{}: {all} MB", d.name);
         }
         megabytes(&later());
+        assert!(megabytes(&cards::files().collect::<Vec<_>>()) < 0.5);
         megabytes(&gear());
     }
 

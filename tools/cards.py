@@ -471,48 +471,64 @@ def scene(name):
         studio(cam, back=0.7, key=150, rim=380, back_at=(0, 1.2))
 
     elif name == "cloak":
-        # A helmeted soldier, solid on one side and blowing away on the other.
-        def body(bm):
-            def sph(at, s, n=4):
-                bmesh.ops.create_icosphere(bm, subdivisions=n, radius=1.0, matrix=Matrix.Translation(at) @ Matrix.Diagonal((*s, 1)))
-            def slab(at, size, bevel):
-                r = bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation(at) @ Matrix.Diagonal((*size, 1)))
-                edges = {e for v in r["verts"] for e in v.link_edges}
-                bmesh.ops.bevel(bm, geom=list(edges), offset=bevel, segments=2, affect="EDGES", profile=0.5)
-            sph((0, 0, 1.02), (0.43, 0.50, 0.50))
-            slab((0, 0.04, 1.48), (0.10, 0.72, 0.12), 0.04)
-            sph((0, -0.16, 0.80), (0.33, 0.37, 0.30))
-            sph((0, 0.02, 0.5), (0.24, 0.24, 0.3))
-            sph((0, 0.05, -0.12), (0.76, 0.40, 0.55))
-            sph((0, 0.05, -0.85), (0.60, 0.36, 0.85))
-            slab((0, -0.20, -0.10), (1.02, 0.46, 0.62), 0.16)
-            slab((0, -0.18, -0.62), (0.80, 0.42, 0.30), 0.12)
-            slab((0, -0.18, -1.02), (0.76, 0.42, 0.30), 0.12)
-            slab((0, 0.02, 0.38), (0.72, 0.60, 0.20), 0.08)
-            for s in (-1, 1):
-                sph((s * 0.82, 0.05, 0.06), (0.34, 0.36, 0.34))
-                slab((s * 0.86, 0.02, 0.20), (0.56, 0.70, 0.24), 0.10)
-                slab((s * 0.96, 0.02, 0.00), (0.40, 0.62, 0.20), 0.07)
-                sph((s * 0.92, 0.04, -0.42), (0.22, 0.24, 0.55))
-                slab((s * 0.95, 0.00, -0.92), (0.36, 0.44, 0.62), 0.11)
+        # A helmeted soldier, solid on one side and blowing away on the other:
+        # plates over a suit, each its own body, cut fine enough to crumble.
+        bm = bmesh.new()
 
-        me = from_bm(body)
-        ob = put(me, None)
-        mod = ob.modifiers.new("r", "REMESH")
-        mod.mode, mod.voxel_size = "VOXEL", 0.028
-        mod = ob.modifiers.new("s", "SMOOTH")
-        mod.iterations = 3
-        bpy.context.view_layer.update()
-        me = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-        bpy.data.objects.remove(ob)
+        def fine(verts):
+            """`verts`' faces cut till no edge is longer than a crumb."""
+            faces = {f for v in verts for f in v.link_faces}
+            for _ in range(7):
+                faces = set(bmesh.ops.triangulate(bm, faces=list(faces))["faces"])
+                long = [e for e in {e for f in faces for e in f.edges} if e.calc_length() > 0.05]
+                if not long:
+                    break
+                near = {f for e in long for f in e.link_faces}
+                new = bmesh.ops.subdivide_edges(bm, edges=long, cuts=1)["geom"]
+                faces = {f for f in faces if f.is_valid} | near | {g for g in new if isinstance(g, bmesh.types.BMFace)}
+                faces = {f for f in faces if f.is_valid}
+
+        def sph(at, s):
+            fine(bmesh.ops.create_icosphere(bm, subdivisions=4, radius=1.0, matrix=Matrix.Translation(at) @ Matrix.Diagonal((*s, 1)))["verts"])
+
+        def plate(at, size, bevel=0.05, tilt=0.0, foot=1.0):
+            """A bevelled block, leaning `tilt` out, its foot that share as wide."""
+            vs = bmesh.ops.create_cube(bm, size=1.0)["verts"]
+            for v in vs:
+                if v.co.z < 0:
+                    v.co.x *= foot
+            m = Matrix.Translation(at) @ Matrix.Rotation(math.radians(tilt), 4, "Y") @ Matrix.Diagonal((*size, 1))
+            bmesh.ops.transform(bm, matrix=m, verts=vs)
+            out = bmesh.ops.bevel(bm, geom=list({e for v in vs for e in v.link_edges}), offset=bevel, segments=2, affect="EDGES", profile=0.6)
+            fine(out["verts"])
+
+        # The helmet: a dome, a brow, a jaw drawn in to the chin, its vents.
+        sph((0, 0.03, 1.06), (0.42, 0.48, 0.47))
+        plate((0, -0.10, 1.24), (0.80, 0.78, 0.10), 0.04, foot=1.06)
+        plate((0, -0.17, 0.78), (0.62, 0.64, 0.26), 0.08, foot=0.62)
+        plate((0, -0.47, 0.72), (0.20, 0.10, 0.18), 0.03)
+        for s in (-1, 1):
+            plate((s * 0.42, 0.02, 0.98), (0.09, 0.30, 0.34), 0.03)
+        # The suit under the plates, the collar, the chest and the belly.
+        sph((0, 0.06, 0.45), (0.25, 0.25, 0.32))
+        sph((0, 0.08, -0.10), (0.74, 0.34, 0.52))
+        sph((0, 0.08, -0.85), (0.50, 0.30, 0.85))
+        plate((0, -0.02, 0.44), (0.76, 0.60, 0.15), 0.05, foot=1.2)
+        for s in (-1, 1):
+            plate((s * 0.29, -0.17, 0.06), (0.54, 0.44, 0.50), 0.09, foot=0.86)
+            plate((s * 0.17, -0.19, -0.42), (0.31, 0.36, 0.24), 0.05, foot=0.92)
+            plate((s * 0.16, -0.18, -0.72), (0.29, 0.36, 0.24), 0.05, foot=0.92)
+            # The shoulder: two plates, one over the other; the arm.
+            plate((s * 0.88, 0.0, 0.22), (0.60, 0.64, 0.20), 0.07, tilt=s * 24, foot=1.12)
+            plate((s * 0.96, 0.0, 0.03), (0.46, 0.56, 0.20), 0.06, tilt=s * 16)
+            sph((s * 0.93, 0.03, -0.25), (0.19, 0.21, 0.42))
+            plate((s * 1.00, -0.03, -0.78), (0.36, 0.42, 0.62), 0.08, foot=0.80)
 
         def gone(p):
             """How far into the going side `p` is: 0 whole, 1 gone."""
             return (p.x + 0.10 + 0.55 * noise.noise(p * 2.3) + 0.22 * noise.noise(p * 7.0) - 0.10 * p.z) / 0.62
 
         cells = []
-        bm = bmesh.new()
-        bm.from_mesh(me)
         lost = []
         for f in bm.faces:
             c = f.calc_center_median()
@@ -523,7 +539,10 @@ def scene(name):
         bmesh.ops.delete(bm, geom=lost, context="FACES")
         # The lip of what is left burns.
         rimv = {v for e in bm.edges if e.is_boundary for v in e.verts}
+        me = bpy.data.meshes.new("body")
         bm.to_mesh(me)
+        me.use_auto_smooth = True
+        me.auto_smooth_angle = math.radians(32)
         lip = [v.co.copy() for v in rimv]
         bm.free()
         suit = worn(mat("suit", (0.15, 0.17, 0.21), metal=0.75, coat=0.4), low=0.25, high=0.5)
@@ -533,7 +552,7 @@ def scene(name):
         lipme = ball(0.017, 1)
         lipme.materials.append(core)
         for p in lip:
-            if rnd.random() < 0.55:
+            if rnd.random() < 0.35:
                 o = bpy.data.objects.new("lip", lipme)
                 sc.collection.objects.link(o)
                 o.location = p
@@ -556,7 +575,7 @@ def scene(name):
             rows = []
             for i in range(25):
                 a = math.radians(-198 + 126 * i / 24)
-                rows.append([bm.verts.new((0.448 * math.cos(a), 0.535 * math.sin(a) - 0.01, z)) for z in (0.90, 1.13)])
+                rows.append([bm.verts.new((0.455 * math.cos(a), 0.535 * math.sin(a), z)) for z in (0.95, 1.17)])
             for p, q in zip(rows, rows[1:]):
                 if gone(p[0].co) < 0.42:
                     bm.faces.new((p[0], q[0], q[1], p[1]))
