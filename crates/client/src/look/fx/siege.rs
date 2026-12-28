@@ -372,7 +372,7 @@ fn dust() -> Recipe {
         drag: 3.0,
         size: (0.2, 0.32),
         grow: 2.4,
-        c0: [1.0, 1.0, 1.0, 0.55],
+        c0: [1.0, 1.0, 1.0, 0.42],
         c1: [1.0, 1.0, 1.0, 0.0],
         ..table::recipe(Layer::Cloud)
     }
@@ -1215,7 +1215,7 @@ fn wave_dust(fx: &mut Fx, ground: &Ground, w: &Wave, from: f32, to: f32) {
         return;
     }
     let lod = table::lod(w.at.distance(fx.eye));
-    let n = ((5.0 + to * 1.3) * w.dust * lod) as usize;
+    let n = ((5.0 + to * 0.9) * w.dust * lod) as usize;
     let tint = table::dust_tint(ground.matter());
     let r = Recipe {
         speed: (2.0, 4.5),
@@ -1231,7 +1231,7 @@ fn wave_dust(fx: &mut Fx, ground: &Ground, w: &Wave, from: f32, to: f32) {
         let y = ground.under(p);
         if (y - w.at.y).abs() < STEP_M * 2.0 {
             let p = p.with_y(y + 0.15);
-            throw(fx, Layer::Cloud, r, 1, p, out + Vec3::Y * 0.1, tint, 1.0 + 0.4 * w.dust);
+            throw(fx, Layer::Cloud, r, 1, p, out + Vec3::Y * 0.1, tint, 2.0 + 0.5 * w.dust);
         }
     }
 }
@@ -1766,7 +1766,12 @@ pub fn minion_dies(fx: &mut Fx, ground: &Ground, feet: Vec3, side: u8) {
         let to = at + d * 0.9;
         bolt(fx, at, to, 0.25, 0.014, 0.1, h);
     }
-    fx.emit_tint(Layer::Cloud, 2, at, Vec3::Y, SMOKE, 0.75);
+    let smoke = Recipe {
+        life: (0.6, 1.1),
+        c0: [0.55, 0.55, 0.55, 0.7],
+        ..table::recipe(Layer::Cloud)
+    };
+    throw(fx, Layer::Cloud, smoke, 2, at, Vec3::Y, SMOKE, 0.7);
 }
 
 /// A minion come out of its base at `feet`: a glint, a ring at its feet.
