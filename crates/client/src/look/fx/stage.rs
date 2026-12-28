@@ -8,6 +8,11 @@
 //! `knobs=Sparks.speed=8,16;…` retunes layers (`table::set_knobs`) and
 //! `seed=N` rolls the pools differently; `window.__fx` says where it stands.
 //! The contract is the shared crate's (`fx::stage`).
+//!
+//! `map=3&eye=…&look=…&ground=x,y,z` stages it once on that map's own
+//! ground instead, seen by the pose's camera, on the same clock
+//! (`node tools/fxstrip.mjs page OUT --serve DIST --query …`): how it sits in
+//! the world. The strip's numbers mean nothing there.
 
 use ::fx::stage::{Clock, Framing, Tick};
 use bevy::prelude::*;
@@ -265,9 +270,44 @@ pub struct Stage {
     pub tick: Tick,
     pub knobs: String,
     pub seed: u32,
+    /// Where on the map's ground it goes off, with no cards.
+    pub ground: Option<Vec3>,
+}
+
+/// Where the stage fires an effect: in the air and on the floor, and the
+/// slot its stand-in body has.
+struct Spot {
+    at: Vec3,
+    foot: Vec3,
+    slot: u8,
 }
 
 impl Stage {
+    /// In front of each card, or once on the map's ground.
+    fn spots(&self) -> [Option<Spot>; 2] {
+        let slot = |i: usize| STAND_IN + i as u8;
+        if let Some(foot) = self.ground {
+            let at = foot + Vec3::Y * GROUND_UP_M;
+            return [
+                Some(Spot {
+                    at,
+                    foot,
+                    slot: slot(0),
+                }),
+                None,
+            ];
+        }
+        let r = self.staged.radius;
+        core::array::from_fn(|i| {
+            let at = ORIGIN + Vec3::from(self.framing.anchors[i]);
+            Some(Spot {
+                at,
+                foot: at + Vec3::new(0.0, -FLOOR_DOWN * r, FLOOR_OUT * r),
+                slot: slot(i),
+            })
+        })
+    }
+
     /// From the page's query (`fx=hit-bullet-metal&knobs=…&seed=3`), if it
     /// names an effect. A bad name or knob is an error on the console.
     pub fn parse(q: &str) -> Option<Stage> {
@@ -303,6 +343,10 @@ impl Stage {
             staged,
             knobs,
             seed: get("seed").and_then(|s| s.parse().ok()).unwrap_or(0),
+            ground: get("ground").and_then(|s| {
+                let v: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
+                (v.len() == 3).then(|| Vec3::from_slice(&v))
+            }),
         })
     }
 }
@@ -377,6 +421,9 @@ fn cards(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    if stage.ground.is_some() {
+        return;
+    }
     let quad = meshes.add(Rectangle::new(1.0, 1.0));
     for (c, g) in stage.framing.cards.iter().zip(CARDS) {
         commands.spawn((
@@ -397,6 +444,9 @@ fn cards(
 
 /// The camera the stage frames, over the pose's.
 fn aim(stage: Res<Stage>, mut cam: Query<(&mut Transform, &mut Projection), With<Eye>>) {
+    if stage.ground.is_some() {
+        return;
+    }
     let f = &stage.framing;
     if let Ok((mut t, mut proj)) = cam.single_mut() {
         *t = Transform::from_translation(ORIGIN + Vec3::from(f.eye)).looking_at(ORIGIN + Vec3::from(f.look), Vec3::Y);
@@ -439,14 +489,17 @@ fn fire(link: NonSend<LinkRes>, stage: Res<Stage>, time: Res<Time>, mut fx: ResM
         arm: sim::arms::NONE,
     };
     let f = &stage.framing;
-    let dir = Vec3::from(f.dir);
+    let dir = if stage.ground.is_some() {
+        Vec3::Y
+    } else {
+        Vec3::from(f.dir)
+    };
     // A blast goes off in the air in front of its card, a quarter of its
     // radius out: on the card's face, what a blast throws every way is
     // half born behind the card and never seen (a wall hides the same in
     // the game, but a blast sits on a floor, not in a wall).
     let standoff = dir * (0.25 * stage.staged.radius);
-    for a in f.anchors {
-        let at = ORIGIN + Vec3::from(a);
+    for Spot { at, foot, slot } in stage.spots().into_iter().flatten() {
         match stage.staged.fire {
             // The mark flat on the card's plane: no map is drawn here.
             Fire::Hit(w, m) => {
@@ -461,11 +514,11 @@ fn fire(link: NonSend<LinkRes>, stage: Res<Stage>, time: Res<Time>, mut fx: ResM
             Fire::Wreck => blast::wreck(&mut fx, &scene, at + standoff - Vec3::Y * 0.8),
             Fire::Pop => bodies::pop(&mut fx, at - Vec3::Y * 1.0),
             Fire::Siege(k) => {
-                let floor = at.y - FLOOR_DOWN * stage.staged.radius;
-                fx.siege.flat = Some(floor);
-                let ground = siege::Ground::Flat(floor);
-                let foot = (at + Vec3::Z * FLOOR_OUT * stage.staged.radius).with_y(floor);
-                let slot = STAND_IN + u8::from(a[0] > 0.0);
+                fx.siege.flat = stage.ground.is_none().then_some(foot.y);
+                let ground = match fx.siege.flat {
+                    Some(y) => siege::Ground::Flat(y),
+                    None => siege::Ground::Map(&core.map),
+                };
                 match k {
                     Siege::Frost => siege::frost(&mut fx, &ground, foot + Vec3::Y * 0.6),
                     Siege::Card(c, part) => {
@@ -488,6 +541,8 @@ fn fire(link: NonSend<LinkRes>, stage: Res<Stage>, time: Res<Time>, mut fx: ResM
 /// and out of their face, of the effect's radius.
 const FLOOR_DOWN: f32 = 0.75;
 const FLOOR_OUT: f32 = 0.6;
+/// A blow or a blast staged on a map's ground is this far over it.
+const GROUND_UP_M: f32 = 0.3;
 /// The first of the two slots its stand-in bodies have (no fighter's), and
 /// where a stand-in's hook bites, off its feet.
 const STAND_IN: u8 = 200;
@@ -495,20 +550,25 @@ const HOOKED: Vec3 = Vec3::new(2.4, 4.2, -0.8);
 
 /// What goes on after an effect of Siege's is fired: its bird flies, its
 /// ring loads up, its stand-in body goes where the card takes it.
-fn lasts(stage: Res<Stage>, mut fx: ResMut<Fx>, mut seen: ResMut<crate::Seen>) {
+fn lasts(link: NonSend<LinkRes>, stage: Res<Stage>, mut fx: ResMut<Fx>, mut seen: ResMut<crate::Seen>) {
     let Fire::Siege(k) = stage.staged.fire else {
         return;
     };
-    let (step, f) = (stage.tick.step, &stage.framing);
+    let step = stage.tick.step;
     if step == 0 {
         return;
     }
     let t = step as f32 * ::fx::stage::DT;
     let r = stage.staged.radius;
     let v3 = |v: Vec3| sim::geom::V3::new(v.x, v.y, v.z);
-    for (i, a) in f.anchors.into_iter().enumerate() {
-        let at = ORIGIN + Vec3::from(a) + Vec3::Z * FLOOR_OUT * r;
-        let foot = at - Vec3::Y * FLOOR_DOWN * r;
+    let map = &link.0.session().core.map;
+    for (i, spot) in stage.spots().into_iter().flatten().enumerate() {
+        let foot = spot.foot;
+        let at = foot + Vec3::Y * FLOOR_DOWN * r;
+        let ground = match stage.ground {
+            Some(_) => siege::Ground::Map(map),
+            None => siege::Ground::Flat(foot.y),
+        };
         match k {
             Siege::Bird => {
                 let turn = 1.0 + t * 1.8;
@@ -523,7 +583,6 @@ fn lasts(stage: Res<Stage>, mut fx: ResMut<Fx>, mut seen: ResMut<crate::Seen>) {
             }
             Siege::Overload(side) => {
                 let load = (t / stage.staged.span_s).min(1.0);
-                let ground = siege::Ground::Flat(foot.y);
                 siege::overload(&mut fx, &ground, i, foot, side, false, load, false, stage.tick.dt);
             }
             Siege::Card(c, _) => {

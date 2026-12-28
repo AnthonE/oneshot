@@ -365,7 +365,7 @@ fn sparks(fx: &mut Fx, n: usize, at: Vec3, dir: Vec3, spray: f32, mps: (f32, f32
         drag: 2.0,
         life,
         size: (0.012, 0.018),
-        c0: a(h.core, 1.6, 1.0),
+        c0: a(h.edge, 2.4, 1.0),
         c1: a(h.edge, 0.4, 0.0),
         bounce: false,
         len_max: 0.5,
