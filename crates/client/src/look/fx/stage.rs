@@ -341,7 +341,8 @@ pub fn install(app: &mut App, stage: Stage) {
             Update,
             (
                 (fire, lasts).chain().after(crate::see).before(siege::drive),
-                aim.after(crate::pose::aim),
+                // Before the lines are written: they are cut at the eye's plane.
+                aim.after(crate::pose::aim).before(siege::drive),
             ),
         );
     #[cfg(target_arch = "wasm32")]

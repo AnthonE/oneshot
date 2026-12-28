@@ -22,7 +22,7 @@ use sim::consts::{MINION_SIDE, NODE_REACH, SHOCK_RADIUS, SIEGE_NODES};
 use sim::map::Map;
 use sim::world::{NODE_CONTESTED, NODE_RISING};
 
-use super::atlas::{GLOW, RING, SHARD, STAR, STREAK};
+use super::atlas::{GLOW, PUFF, RING, SHARD, STAR, STREAK};
 use super::pool::{Orient, Particle};
 use super::sheets::{TONE_FIRE, TONE_PLASMA};
 use super::shell::{self, Shock};
@@ -47,7 +47,7 @@ struct Hue {
 }
 
 const RED: Hue = Hue {
-    core: [14.0, 5.0, 3.2],
+    core: [14.0, 3.4, 1.9],
     edge: [9.0, 0.9, 0.5],
     light: [1.0, 0.32, 0.2],
     paint: Color::srgb(0.72, 0.1, 0.08),
@@ -192,6 +192,14 @@ struct Later {
     live: bool,
 }
 
+/// The light a core breaking stands up over the map.
+#[derive(Clone, Copy, Default)]
+struct Pillar {
+    foot: Vec3,
+    left: f32,
+    side: u8,
+}
+
 /// All that lasts past its first frame, in fixed arrays: the one nearest
 /// done makes way.
 #[derive(Default)]
@@ -202,6 +210,7 @@ pub struct State {
     runs: [Run; 8],
     columns: [Column; SIEGE_NODES],
     laters: [Later; 12],
+    pillars: [Pillar; 2],
     /// Sparks and arcs each ring owes.
     owes: [(f32, f32); SIEGE_NODES],
     /// Whose shield was up last frame.
@@ -343,7 +352,7 @@ fn sparks(fx: &mut Fx, n: usize, at: Vec3, dir: Vec3, spray: f32, mps: (f32, f32
         spray,
         drag: 2.0,
         life,
-        size: (0.009, 0.013),
+        size: (0.012, 0.018),
         c0: a(h.core, 1.6, 1.0),
         c1: a(h.edge, 0.4, 0.0),
         bounce: false,
@@ -353,13 +362,28 @@ fn sparks(fx: &mut Fx, n: usize, at: Vec3, dir: Vec3, spray: f32, mps: (f32, f32
     throw(fx, Layer::Sparks, r, n, at, dir, Color::WHITE, 1.0);
 }
 
-/// A piece of ground's dust thrown out flat round `at`.
+/// The ground's dust, low and thin: the smoke's sheet, whose puffs are round
+/// where the dust's own are fingers this size.
+fn dust() -> Recipe {
+    Recipe {
+        spray: 0.92,
+        up: 0.0,
+        gravity: 0.1,
+        drag: 3.0,
+        size: (0.2, 0.32),
+        grow: 2.4,
+        c0: [1.0, 1.0, 1.0, 0.55],
+        c1: [1.0, 1.0, 1.0, 0.0],
+        ..table::recipe(Layer::Cloud)
+    }
+}
+
+/// `n` puffs of the ground's dust thrown out flat round `at`.
 fn dust_ring(fx: &mut Fx, n: usize, at: Vec3, out_m: f32, mps: (f32, f32), size: f32, tint: Color) {
     let r = Recipe {
         speed: mps,
-        spray: 0.9,
-        life: (0.9, 1.6),
-        ..table::recipe(Layer::DustCloud)
+        life: (0.6, 1.1),
+        ..dust()
     };
     let turn = fx.range(0.0, TAU);
     for k in 0..n {
@@ -367,7 +391,7 @@ fn dust_ring(fx: &mut Fx, n: usize, at: Vec3, out_m: f32, mps: (f32, f32), size:
         let out = Vec3::new(t.cos(), 0.12, t.sin());
         throw(
             fx,
-            Layer::DustCloud,
+            Layer::Cloud,
             r,
             1,
             at + out * out_m + Vec3::Y * 0.15,
@@ -402,7 +426,6 @@ const ICE_S: (f32, f32) = (0.7, 1.4);
 const GLINTS: usize = 26;
 /// The cold rolled out low along the ground.
 const COLD_PUFFS: usize = 14;
-const COLD: Color = Color::srgb(0.8, 0.9, 1.0);
 /// Snow hanging where it went off.
 const FLAKES: usize = 30;
 /// The rime: one patch in the middle, this many round it, metres across.
@@ -446,8 +469,8 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
             drag: 0.5,
             size0: w,
             size1: w * 0.6,
-            c0: [0.62 * k, 0.86 * k, 1.05 * k, 1.0],
-            c1: [0.55 * k, 0.8 * k, k, 0.6],
+            c0: [1.1 * k, 1.55 * k, 2.0 * k, 1.0],
+            c1: [1.0 * k, 1.45 * k, 1.9 * k, 0.6],
             cell: SHARD,
             orient: Orient::Stretch,
             stretch: 0.05,
@@ -501,34 +524,47 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
     let puff = Recipe {
         speed: (0.4, 1.6),
         gravity: 0.5,
-        life: (0.8, 1.4),
-        c0: [0.95, 1.0, 1.05, 0.55],
-        c1: [1.0, 1.0, 1.0, 0.0],
-        ..table::recipe(Layer::DustCloud)
+        life: (0.8, 1.3),
+        ..cold()
     };
-    throw(fx, Layer::DustCloud, puff, some(4, lod), at, Vec3::Y, COLD, 4.0);
+    throw(fx, Layer::Cloud, puff, some(3, lod), at, Vec3::Y, Color::WHITE, 1.0);
     if !low {
         return;
     }
     let base = Vec3::new(at.x, floor, at.z);
     let roll = Recipe {
         speed: (3.0, 6.5),
-        spray: 0.92,
+        spray: 0.95,
         up: 0.0,
-        gravity: 0.15,
+        gravity: 0.1,
         drag: 2.0,
-        life: (1.5, 2.6),
+        life: (1.4, 2.4),
+        size: (0.3, 0.45),
         grow: 2.6,
-        c0: [0.95, 1.0, 1.05, 0.7],
-        c1: [1.0, 1.0, 1.0, 0.0],
-        ..table::recipe(Layer::DustCloud)
+        ..cold()
     };
     let n = some(COLD_PUFFS, lod);
     for k in 0..n {
         let t = TAU * (k as f32 + fx.rand() * 0.6) / n as f32;
         let out = Vec3::new(t.cos(), 0.0, t.sin());
-        let p = base + out * 0.5 + Vec3::Y * 0.18;
-        throw(fx, Layer::DustCloud, roll, 1, p, out, COLD, 2.6);
+        let p = base + out * 0.5 + Vec3::Y * 0.3;
+        throw(fx, Layer::Cloud, roll, 1, p, out, Color::WHITE, 1.0);
+        // The same cold with a light of its own: white in a shadow too.
+        let (life, speed) = (fx.range(0.7, 1.3), fx.range(2.5, 5.5));
+        fx.glow.spawn(Particle {
+            left: life,
+            life,
+            pos: p.into(),
+            vel: (out * speed).into(),
+            drag: 2.0,
+            size0: 0.35,
+            size1: 1.0,
+            c0: [0.1, 0.2, 0.36, 0.8],
+            c1: [0.02, 0.06, 0.14, 0.0],
+            cell: PUFF + (k % 3) as u8,
+            roll: t,
+            ..Particle::default()
+        });
     }
     fx.glow.spawn(Particle {
         left: 0.3,
@@ -553,6 +589,16 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
             RIME_ROUND_M,
             base + Vec3::new(t.cos(), 0.0, t.sin()) * r,
         );
+    }
+}
+
+/// A puff of cold: the smoke's sheet, white, brighter than the light on it.
+fn cold() -> Recipe {
+    Recipe {
+        c0: [1.5, 1.95, 2.5, 0.6],
+        c1: [1.6, 2.0, 2.4, 0.0],
+        tinted: false,
+        ..table::recipe(Layer::Cloud)
     }
 }
 
@@ -887,16 +933,16 @@ const HAND_OUT_M: f32 = 0.35;
 const OWN_HAND: Vec3 = Vec3::new(-0.3, -0.32, -0.6);
 /// The rope: a dark line that shows against the sky, a cold one down its
 /// middle that shows against the ground.
-const ROPE_HALF_M: f32 = 0.018;
+const ROPE_HALF_M: f32 = 0.034;
 const ROPE_DARK: [f32; 4] = [0.03, 0.035, 0.045, 1.0];
-const ROPE_CORE: [f32; 3] = [2.4, 3.2, 3.8];
-const ROPE_EDGE: [f32; 3] = [0.35, 0.8, 1.3];
+const ROPE_CORE: [f32; 3] = [1.5, 2.1, 2.6];
+const ROPE_EDGE: [f32; 3] = [0.08, 0.2, 0.36];
 
 /// How long a rewind's clock runs, and its light: a violet nothing else in
 /// the game is.
 const CLOCK_S: f32 = 0.75;
-const CLOCK_CORE: [f32; 3] = [6.5, 5.0, 13.0];
-const CLOCK_EDGE: [f32; 3] = [2.6, 1.0, 8.0];
+const CLOCK_CORE: [f32; 3] = [4.2, 2.6, 9.5];
+const CLOCK_EDGE: [f32; 3] = [2.2, 0.7, 7.5];
 const CLOCK_FLASH: FlashDef = FlashDef {
     lumens: 380_000.0,
     range: 8.0,
@@ -904,7 +950,8 @@ const CLOCK_FLASH: FlashDef = FlashDef {
     color: [0.68, 0.5, 1.0],
 };
 /// Its face, metres, and how fast its two hands run back, radians a second.
-const CLOCK_R_M: f32 = 1.15;
+const CLOCK_R_M: f32 = 1.05;
+const CLOCK_UP_M: f32 = 1.1;
 const CLOCK_HANDS: (f32, f32) = (26.0, 7.0);
 /// A body's light: motes, over a body this tall and wide.
 const GHOST: usize = 44;
@@ -958,7 +1005,7 @@ pub fn card(fx: &mut Fx, ground: &Ground, c: u8, slot: u8, part: u8, feet: Vec3,
         sim::card::BIRD if !own => {
             let at = feet + Vec3::Y * 1.5;
             flare(fx, at, 0.7, FROST_CORE, FROST_EDGE);
-            fx.emit_tint(Layer::DustCloud, 3, at, Vec3::Y, COLD, 1.6);
+            throw(fx, Layer::Cloud, cold(), 2, at, Vec3::Y, Color::WHITE, 0.6);
         }
         _ => {}
     }
@@ -981,7 +1028,7 @@ fn run(fx: &mut Fx, slot: u8, left: f32, cloak: bool, own: bool) {
 /// A hook biting at `at`: a spark and grit, thrown back toward `from`.
 fn bite(fx: &mut Fx, at: Vec3, from: Vec3) {
     let back = (from - at).normalize_or(Vec3::Y);
-    flare(fx, at + back * 0.05, 0.45, ROPE_CORE, FROST_EDGE);
+    flare(fx, at + back * 0.05, 0.45, FROST_CORE, FROST_EDGE);
     sparks(fx, 14, at, back, 0.45, (2.0, 8.0), (0.15, 0.4), BLUE);
     fx.emit(Layer::Grit, 8, at, back, Matter::Concrete);
     fx.emit(Layer::Dust, 3, at, back, Matter::Concrete);
@@ -1011,8 +1058,8 @@ fn rope(fx: &mut Fx, from: Vec3, to: Vec3, out: f32) {
         ..Particle::default()
     });
     // A line is dark at its tail: one each way is whole.
-    line(fx, from, to, ROPE_HALF_M * 0.6, 1.6, FRAME_S, ROPE_CORE, ROPE_EDGE);
-    line(fx, to, from, ROPE_HALF_M * 0.6, 1.6, FRAME_S, ROPE_CORE, ROPE_EDGE);
+    line(fx, from, to, ROPE_HALF_M * 0.3, 1.2, FRAME_S, ROPE_CORE, ROPE_EDGE);
+    line(fx, to, from, ROPE_HALF_M * 0.3, 1.2, FRAME_S, ROPE_CORE, ROPE_EDGE);
 }
 
 /// Time run back at `feet`: left, a body of light falls in on itself as the
@@ -1049,10 +1096,10 @@ fn rewind(fx: &mut Fx, feet: Vec3, back: bool, own: bool) {
             life,
             pos: from.into(),
             vel: ((to - from) / life).into(),
-            size0: if back { 0.03 } else { 0.075 },
-            size1: if back { 0.09 } else { 0.02 },
+            size0: if back { 0.012 } else { 0.075 },
+            size1: if back { 0.03 } else { 0.02 },
             c0: a(CLOCK_EDGE, if back { 0.35 } else { 0.9 }, 1.0),
-            c1: a(CLOCK_CORE, 0.6, if back { 0.9 } else { 0.2 }),
+            c1: a(CLOCK_CORE, 0.7, if back { 1.0 } else { 0.2 }),
             cell: if back { STREAK } else { GLOW },
             orient: if back { Orient::Stretch } else { Orient::Billboard },
             stretch: 0.05,
@@ -1061,53 +1108,44 @@ fn rewind(fx: &mut Fx, feet: Vec3, back: bool, own: bool) {
         });
     }
     if !back {
-        flare(fx, mid, 0.9, CLOCK_CORE, CLOCK_EDGE);
+        flare(fx, mid, 0.7, CLOCK_CORE, CLOCK_EDGE);
     }
 }
 
-/// A clock's lines this frame.
+/// A clock's lines this frame: its face upright behind the body, turned to
+/// us, its hands running back; a ring on the ground turning the same way.
 fn clock_lines(fx: &mut Fx, c: Clock) {
     let u = 1.0 - c.left / CLOCK_S;
     let fade = (c.left / CLOCK_S * 2.5).min(1.0);
-    let core = CLOCK_CORE.map(|x| x * fade * 0.7);
-    let edge = CLOCK_EDGE.map(|x| x * fade);
-    let foot = c.at + Vec3::Y * 0.07;
-    // Left, its face closes to nothing; come back to, it closes on the feet.
-    let r = CLOCK_R_M * if c.back { 1.5 - 0.8 * u } else { (1.0 - u * u).max(0.05) };
-    let on = |t: f32, r: f32, y: f32| foot + Vec3::new(t.cos() * r, y, t.sin() * r);
-    // From above, a clock's hands go round as this angle grows: back is it
-    // falling.
-    let hands = -u * CLOCK_S * CLOCK_HANDS.0;
-    let slow = -u * CLOCK_S * CLOCK_HANDS.1 - 0.9;
-    hoop(fx, 16, hands * 0.25, -1.0, 0.02, 3.0, (core, edge), |t| on(t, r, 0.0));
+    let h = (CLOCK_CORE.map(|x| x * fade), CLOCK_EDGE.map(|x| x * fade));
+    // Left, its face closes to nothing; come back to, it closes on the body.
+    let r = CLOCK_R_M
+        * if c.back {
+            1.45 - 0.55 * u
+        } else {
+            (1.0 - u * u).max(0.05)
+        };
+    let mid = c.at + Vec3::Y * CLOCK_UP_M;
+    let to = (fx.eye - mid).with_y(0.0).normalize_or(Vec3::Z);
+    let right = Vec3::Y.cross(to);
+    let mid = mid - to * GHOST_R_M;
+    // To the eye it grows the way a clock's hands don't go.
+    let on = |t: f32, r: f32| mid + (right * t.cos() + Vec3::Y * t.sin()) * r;
+    let (quick, slow) = (u * CLOCK_S * CLOCK_HANDS.0 + 1.6, u * CLOCK_S * CLOCK_HANDS.1 + 0.4);
+    hoop(fx, 24, 0.0, 1.0, 0.014, 2.6, h, |t| on(t, r));
     for k in 0..12 {
         let t = TAU * k as f32 / 12.0;
-        let long = if k % 3 == 0 { 0.74 } else { 0.86 };
-        line(
-            fx,
-            on(t, r * long, 0.0),
-            on(t, r * 0.96, 0.0),
-            0.016,
-            2.4,
-            FRAME_S,
-            core,
-            edge,
-        );
+        let long = if k % 3 == 0 { 0.76 } else { 0.87 };
+        line(fx, on(t, r * long), on(t, r * 0.96), 0.014, 2.4, FRAME_S, h.0, h.1);
     }
-    line(fx, foot, on(hands, r * 0.82, 0.0), 0.024, 3.4, FRAME_S, core, edge);
-    line(fx, foot, on(slow, r * 0.5, 0.0), 0.03, 3.8, FRAME_S, core, edge);
-    // Two threads of it wound up the body, unwinding.
-    const TURNS: usize = 9;
-    let tall = GHOST_H_M * if c.back { u.min(0.5) * 2.0 } else { 1.0 - u };
-    for s in 0..2 {
-        let at = |k: usize| {
-            let v = k as f32 / TURNS as f32;
-            on(hands * 0.6 + v * 5.0 + s as f32 * TAU * 0.5, r * 0.42, v * tall)
-        };
-        for k in 0..TURNS {
-            line(fx, at(k), at(k + 1), 0.014, 2.2, FRAME_S, core, edge);
-        }
-    }
+    line(fx, mid, on(quick, r * 0.8), 0.022, 3.4, FRAME_S, h.0, h.1);
+    line(fx, mid, on(slow, r * 0.5), 0.03, 4.0, FRAME_S, h.0, h.1);
+    let foot = c.at + Vec3::Y * 0.07;
+    let ground = (h.0.map(|x| x * 0.6), h.1.map(|x| x * 0.8));
+    // From above, a clock's hands go as this angle grows: back is it falling.
+    hoop(fx, 16, -quick * 0.25, -1.0, 0.02, 3.0, ground, |t| {
+        foot + Vec3::new(t.cos() * r, 0.0, t.sin() * r)
+    });
 }
 
 /// A shock: a ring of force out along the ground as far as it throws
@@ -1169,6 +1207,8 @@ impl Wave {
 
 /// A wave's dust between two frames: a puff every so far, all round.
 const WAVE_PUFF_M: f32 = 1.3;
+/// Past this reach a wave is one ring, not one within another.
+const WAVE_WIDE_M: f32 = 12.0;
 
 fn wave_dust(fx: &mut Fx, ground: &Ground, w: &Wave, from: f32, to: f32) {
     if w.dust <= 0.0 || (from / WAVE_PUFF_M).floor() == (to / WAVE_PUFF_M).floor() {
@@ -1179,12 +1219,9 @@ fn wave_dust(fx: &mut Fx, ground: &Ground, w: &Wave, from: f32, to: f32) {
     let tint = table::dust_tint(ground.matter());
     let r = Recipe {
         speed: (2.0, 4.5),
-        spray: 0.9,
-        up: 0.5,
-        drag: 3.2,
+        up: 0.4,
         life: (0.6, 1.1),
-        c0: [1.0, 1.0, 1.0, 0.6],
-        ..table::recipe(Layer::DustCloud)
+        ..dust()
     };
     let turn = fx.range(0.0, TAU);
     for k in 0..n {
@@ -1194,7 +1231,7 @@ fn wave_dust(fx: &mut Fx, ground: &Ground, w: &Wave, from: f32, to: f32) {
         let y = ground.under(p);
         if (y - w.at.y).abs() < STEP_M * 2.0 {
             let p = p.with_y(y + 0.15);
-            throw(fx, Layer::DustCloud, r, 1, p, out + Vec3::Y * 0.1, tint, 2.4);
+            throw(fx, Layer::Cloud, r, 1, p, out + Vec3::Y * 0.1, tint, 1.0 + 0.4 * w.dust);
         }
     }
 }
@@ -1217,8 +1254,11 @@ fn wave_lines(fx: &mut Fx, ground: &Ground, w: &Wave) {
         }
     };
     hoop(fx, n, 0.0, 1.0, 0.07, 5.0, c, on(r, 0.14));
-    let dim = (c.0.map(|x| x * 0.35), c.1.map(|x| x * 0.5));
-    hoop(fx, n, 0.0, 1.0, 0.05, 3.0, dim, on(r * 0.86, 0.4));
+    // A wide one is ring enough: the lines are shared with the rounds.
+    if w.r1 < WAVE_WIDE_M {
+        let dim = (c.0.map(|x| x * 0.35), c.1.map(|x| x * 0.5));
+        hoop(fx, n, 0.0, 1.0, 0.05, 3.0, dim, on(r * 0.86, 0.4));
+    }
 }
 
 /// The kick a leap leaves: dust off the ground it left, or a ring of air
@@ -1228,9 +1268,8 @@ fn leap(fx: &mut Fx, ground: &Ground, feet: Vec3) {
     if feet.y - floor < 0.6 {
         let tint = table::dust_tint(ground.matter());
         let at = feet.with_y(floor);
-        dust_ring(fx, 10, at, 0.3, (2.0, 4.5), 3.4, tint);
+        dust_ring(fx, 11, at, 0.3, (2.5, 5.0), 0.9, tint);
         fx.emit_tint(Layer::Grit, 14, at + Vec3::Y * 0.05, Vec3::Y, tint, 1.4);
-        fx.emit_tint(Layer::DustCloud, 3, at + Vec3::Y * 0.2, Vec3::Y, tint, 4.0);
     }
     for (size, life) in [(1.5, 0.22), (1.0, 0.3)] {
         fx.glow.spawn(Particle {
@@ -1256,8 +1295,8 @@ const GEN_WORKS: (f32, f32) = (2.2, 0.55);
 const CORE_WORKS: (f32, f32) = (3.4, 1.0);
 /// Bursts of sparks and arcs a second, at the start of an overload and at
 /// its end.
-const LOAD_SPARKS_HZ: (f32, f32) = (1.5, 13.0);
-const LOAD_ARCS_HZ: (f32, f32) = (1.0, 10.0);
+const LOAD_SPARKS_HZ: (f32, f32) = (3.0, 24.0);
+const LOAD_ARCS_HZ: (f32, f32) = (2.5, 20.0);
 /// Held up by a defender, it stutters: this much of either.
 const LOAD_HELD: f32 = 0.4;
 /// Past this load it smokes.
@@ -1321,13 +1360,13 @@ pub fn overload(
             let r = fx.range(1.2, 1.6 + (NODE_REACH - 1.8) * load);
             let to = foot + Vec3::new((t + 0.5).cos(), 0.0, (t + 0.5).sin()) * r;
             let to = to.with_y(ground.under(to) + 0.03);
-            bolt(fx, from, to, 0.13, 0.016, 0.1, h);
+            bolt(fx, from, to, 0.13, 0.018, 0.16, h);
             fx.glow.spawn(blip(to + Vec3::Y * 0.05, 0.2, 0.1, h));
             sparks(fx, 3, to, Vec3::Y, 0.5, (1.0, 3.5), (0.15, 0.35), h);
         } else {
             let t = t + fx.range(0.8, 1.8);
             let to = foot + Vec3::new(t.cos() * wide, fx.range(0.4, tall), t.sin() * wide);
-            bolt(fx, from, to, 0.25, 0.014, 0.08, h);
+            bolt(fx, from, to, 0.25, 0.016, 0.13, h);
         }
         fx.glow.spawn(blip(from, 0.22, 0.08, h));
     }
@@ -1428,19 +1467,23 @@ fn burst(fx: &mut Fx, ground: &Ground, at: Vec3, side: u8, big: f32) {
     let h = hue(side);
     let lod = table::lod_far(at.distance(fx.eye));
     let n = |k: usize| some(k, lod * big.min(1.6));
-    flare(fx, at, 2.6 * big, h.core, h.edge);
+    flare(fx, at, 3.0 * big, h.core, h.edge);
     let fire = Recipe {
         tone: h.tone,
-        life: (0.7, 0.95),
+        glow: 4.5,
+        life: (0.8, 1.05),
         ..table::recipe(Layer::Boom)
     };
-    throw(fx, Layer::Boom, fire, 1, at, Vec3::Y, Color::WHITE, 0.85 * big);
+    // Up out of the top of it, and smaller to an eye right beside it.
+    let up = at + Vec3::Y * 0.8 * big;
+    let fits = near(fx, up, 7.0 * big).max(0.55);
+    throw(fx, Layer::Boom, fire, 1, up, Vec3::Y, Color::WHITE, 1.35 * big * fits);
     let flung = Recipe {
         tone: h.tone,
         life: (0.55, 0.85),
         ..table::recipe(Layer::Fireballs)
     };
-    throw(fx, Layer::Fireballs, flung, n(3), at, Vec3::Y, Color::WHITE, 0.6 * big);
+    throw(fx, Layer::Fireballs, flung, n(4), at, Vec3::Y, Color::WHITE, 0.95 * big);
     let k = big.sqrt();
     sparks(fx, n(44), at, Vec3::Y, 0.22, (5.0 * k, 15.0 * k), (0.35, 0.95), h);
     let embers = Recipe {
@@ -1528,7 +1571,7 @@ pub fn shield_falls(fx: &mut Fx, foot: Vec3, side: u8) {
         let d = Vec3::new(t.cos() * r, y, t.sin() * r);
         let p = mid + d * DOME_R_M * Vec3::new(1.0, DOME_TALL, 1.0);
         let (life, speed) = (fx.range(0.5, 1.15), fx.range(3.0, 9.0));
-        let w = fx.range(0.07, 0.15);
+        let w = fx.range(0.09, 0.2);
         let v = d * speed + fx.unit() * 1.2;
         fx.glow.spawn(Particle {
             left: life,
@@ -1543,8 +1586,8 @@ pub fn shield_falls(fx: &mut Fx, foot: Vec3, side: u8) {
             c1: a(h.edge, 0.12, 0.0),
             cell: SHARD,
             orient: Orient::Stretch,
-            stretch: 0.07,
-            len_max: 0.6,
+            stretch: 0.09,
+            len_max: 0.9,
             ..Particle::default()
         });
         if k % 7 == 0 {
@@ -1596,12 +1639,11 @@ pub fn core_breaks(fx: &mut Fx, ground: &Ground, foot: Vec3, side: u8) {
             ..CORE_FLASH
         },
     );
-    // Brightest at its foot, gone in the sky; wide, and a hard line in it.
-    let top = foot + Vec3::Y * CORE_BEAM_M;
-    let base = foot + Vec3::Y * 0.5;
-    let soft = h.edge.map(|x| x * 0.35);
-    line(fx, top, base, 1.1, 60.0, CORE_BEAM_S, soft, soft);
-    line(fx, top, base, 0.3, 18.0, CORE_BEAM_S * 0.8, h.core, h.edge);
+    *claim(&mut fx.siege.pillars, |p| p.left) = Pillar {
+        foot,
+        left: CORE_BEAM_S,
+        side,
+    };
     burst(fx, ground, at, side, 2.3);
     for (r1, life, k) in [(12.0, 0.45, 1.6), (20.0, 0.8, 0.9)] {
         *shell::claim(&mut fx.shocks) = Shock {
@@ -1613,8 +1655,8 @@ pub fn core_breaks(fx: &mut Fx, ground: &Ground, foot: Vec3, side: u8) {
             color: Vec3::from(h.light) * k,
         };
     }
-    for k in 0..14 {
-        let t = TAU * k as f32 / 14.0 + fx.range(-0.2, 0.2);
+    for k in 0..11 {
+        let t = TAU * k as f32 / 11.0 + fx.range(-0.2, 0.2);
         let r = fx.range(3.5, 9.0);
         let to = foot + Vec3::new(t.cos(), 0.0, t.sin()) * r;
         let to = to.with_y(ground.under(to) + 0.03);
@@ -1637,6 +1679,21 @@ pub fn core_breaks(fx: &mut Fx, ground: &Ground, foot: Vec3, side: u8) {
     };
 }
 
+/// A core's light this frame: wide, and a hard line in it, brightest at its
+/// foot and gone in the sky; drawn anew each frame, so no storm of rounds
+/// takes its place among the lines.
+fn pillar(fx: &mut Fx, p: Pillar) {
+    let h = hue(p.side);
+    let k = (p.left / CORE_BEAM_S).clamp(0.0, 1.0);
+    let bright = k * k.sqrt();
+    let fits = near(fx, p.foot, 16.0);
+    let (top, base) = (p.foot + Vec3::Y * CORE_BEAM_M, p.foot + Vec3::Y * 0.5);
+    let soft = h.edge.map(|x| x * 0.35 * bright);
+    line(fx, top, base, 1.3 * (0.4 + 0.6 * k), 70.0 * fits, FRAME_S, soft, soft);
+    let (core, edge) = (h.core.map(|x| x * bright), h.edge.map(|x| x * bright));
+    line(fx, top, base, 0.4 * k, 22.0 * fits, FRAME_S, core, edge);
+}
+
 /// How long after a thing breaks its column still pours sparks, seconds.
 const POUR_S: f32 = 1.6;
 
@@ -1654,11 +1711,11 @@ fn column(fx: &mut Fx, i: usize, dt: f32) {
         let off = Vec3::new(fx.range(-0.4, 0.4), fx.range(-0.6, 0.2), fx.range(-0.4, 0.4)) * c.big;
         let r = Recipe {
             speed: (0.9, 1.7),
-            spray: 0.92,
-            up: 0.6,
-            gravity: -0.5,
-            drag: 0.6,
-            life: (2.4, 3.8),
+            spray: 0.9,
+            up: 1.0,
+            gravity: -0.6,
+            drag: 0.5,
+            life: (2.6, 4.2),
             ..table::recipe(Layer::Cloud)
         };
         throw(
@@ -1669,7 +1726,7 @@ fn column(fx: &mut Fx, i: usize, dt: f32) {
             c.at + off,
             Vec3::Y,
             SMOKE,
-            (0.7 + 0.7 * fade) * c.big.sqrt(),
+            (1.2 + 0.8 * fade) * c.big.powf(0.8),
         );
         if whole - c.left < POUR_S {
             fx.emit_tint(Layer::Embers, 2, c.at, Vec3::Y, Color::srgb(1.0, 0.5, 0.2), c.big);
@@ -1945,6 +2002,13 @@ fn step(fx: &mut Fx, ground: &Ground, others: &[Drawn], dt: f32) {
             );
         }
     }
+    for i in 0..fx.siege.pillars.len() {
+        fx.siege.pillars[i].left -= dt;
+        let p = fx.siege.pillars[i];
+        if p.left > 0.0 && lit {
+            pillar(fx, p);
+        }
+    }
     for i in 0..fx.siege.columns.len() {
         column(fx, i, dt);
     }
@@ -1964,9 +2028,9 @@ fn streaks(fx: &mut Fx, was: Option<Vec3>, feet: Vec3) {
             feet + off,
             0.03,
             4.0,
-            0.3,
-            [1.6, 1.9, 2.2],
-            [0.5, 0.7, 1.0],
+            0.42,
+            [2.2, 2.6, 3.0],
+            [0.6, 0.85, 1.2],
         );
     }
 }
@@ -1976,19 +2040,19 @@ fn streaks(fx: &mut Fx, was: Option<Vec3>, feet: Vec3) {
 fn shimmer(fx: &mut Fx, feet: Vec3, u: f32, acc: &mut f32, dt: f32) {
     let r_at = |y: f32| 0.3 + 0.14 * (y / GHOST_H_M * core::f32::consts::PI).sin();
     if fx.siege.lit {
-        for (lag, k) in [(0.0, 1.0), (0.12, 0.5), (0.24, 0.25)] {
+        for (lag, k) in [(0.0, 1.0), (0.05, 0.45), (0.1, 0.3), (0.22, 0.6), (0.27, 0.25)] {
             let v = (u - lag) * 1.35;
             if (0.0..1.0).contains(&v) {
                 let y = v * GHOST_H_M;
                 let r = r_at(y);
                 let c = (CLOAK_CORE.map(|x| x * k), CLOAK_EDGE.map(|x| x * k));
-                hoop(fx, 14, u * 9.0, 1.0, 0.018, 3.0, c, |t| {
-                    feet + Vec3::new(t.cos() * r, y + 0.05 * (t * 3.0 + u * 20.0).sin(), t.sin() * r)
+                hoop(fx, 18, u * 9.0, 1.0, 0.01, 1.8, c, |t| {
+                    feet + Vec3::new(t.cos() * r, y, t.sin() * r)
                 });
             }
         }
     }
-    *acc += dt * 70.0;
+    *acc += dt * 110.0;
     while *acc >= 1.0 {
         *acc -= 1.0;
         let y = (u * 1.35).min(1.0) * GHOST_H_M * fx.range(0.75, 1.0);
@@ -2000,9 +2064,9 @@ fn shimmer(fx: &mut Fx, feet: Vec3, u: f32, acc: &mut f32, dt: f32) {
             life,
             pos: (feet + Vec3::new(t.cos() * r, y, t.sin() * r)).into(),
             vel: [0.0, 0.5, 0.0],
-            size0: 0.03,
-            size1: 0.008,
-            c0: a(CLOAK_CORE, 0.7, 1.0),
+            size0: 0.04,
+            size1: 0.01,
+            c0: a(CLOAK_CORE, 0.9, 1.0),
             c1: a(CLOAK_EDGE, 0.2, 0.0),
             cell: GLOW,
             ..Particle::default()
