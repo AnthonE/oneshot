@@ -76,8 +76,10 @@ const EMPTY: Color = Color::srgba(0.03, 0.05, 0.08, 0.28);
 const EMPTY_EDGE: Color = Color::srgba(0.74, 0.88, 1.0, 0.16);
 const COOLING: Color = Color::srgba(0.0, 0.005, 0.015, 0.74);
 const HALF_LIT: Color = Color::srgb(0.62, 0.62, 0.62);
-/// A key's cap on a card: solid, over a picture.
+/// A key's cap on a hand's picture, solid; and on an offer's, in the colour of
+/// what to press (`ui::go`'s).
 const CAP: (Color, Color, Color) = (Color::srgba(0.02, 0.03, 0.05, 0.95), KEY_EDGE, Color::WHITE);
+const TAKE: (Color, Color, Color) = (ui::MARK, ui::MARK, ui::GO_INK);
 /// The frost bird's: its edge, its glow and its tag.
 const ICE: Color = Color::srgb(0.86, 0.96, 1.0);
 const ICE_GLOW: Color = Color::srgb(0.35, 0.75, 1.0);
@@ -126,11 +128,11 @@ pub fn files() -> impl Iterator<Item = PathBuf> {
 /// What a card does, in one line.
 pub fn line(c: u8) -> String {
     match c {
-        card::GRAPPLE => format!("A hook on your aim, {GRAPPLE_RANGE} m: pulls you to it"),
-        card::REWIND => format!("Back where you stood {} s ago, shields too", REWIND_MS / 1000),
+        card::GRAPPLE => format!("Pulls you where you aim, up to {GRAPPLE_RANGE} m away"),
+        card::REWIND => format!("Back to where you were {} s ago, shields too", REWIND_MS / 1000),
         card::BIRD => "Steer it with your aim. It strips shields".into(),
         card::LEAP => "Thrown the way you are going, even in the air".into(),
-        card::SHOCK => format!("Throws every enemy within {SHOCK_RADIUS} m out of the ring"),
+        card::SHOCK => format!("Throws enemies within {SHOCK_RADIUS} m out of the ring"),
         card::CLOAK => format!("Hidden for {} s. Stand still to vanish", CLOAK_MS / 1000),
         _ => String::new(),
     }
@@ -146,7 +148,7 @@ pub fn leaves(f: &Fighter) -> Option<u8> {
 fn cost(c: u8, leaves: Option<u8>) -> (String, bool) {
     match leaves {
         Some(out) => (format!("Replaces {}", card::name(out)), true),
-        None => (format!("Every {} s", card::cool_ms(c) / 1000), false),
+        None => (format!("Ready every {} s", card::cool_ms(c) / 1000), false),
     }
 }
 
@@ -694,11 +696,11 @@ fn over() -> Node {
 
 /// A key on its cap, kept to about `wide`; a way of the D-pad, the cross
 /// with that arm lit.
-fn cap(c: &mut ChildSpawnerCommands, key: Key, px: f32, wide: f32, at: &Spots) {
+fn cap(c: &mut ChildSpawnerCommands, key: Key, px: f32, wide: f32, at: &Spots, inks: (Color, Color, Color)) {
     let Some(way) = key.way else {
         let fits = wide / (key.word.len() as f32 * 0.66 + 1.0);
         let px = words::legible(px.min(fits), at.ui);
-        c.spawn(words::cap(key.word, px, at.ui, CAP));
+        c.spawn(words::cap(key.word, px, at.ui, inks));
         return;
     };
     let side = px * 1.7;
@@ -710,19 +712,19 @@ fn cap(c: &mut ChildSpawnerCommands, key: Key, px: f32, wide: f32, at: &Spots) {
             border_radius: BorderRadius::all(Val::Px(3.0)),
             ..default()
         },
-        BackgroundColor(CAP.0),
+        BackgroundColor(inks.0),
     ))
     .with_children(|c| {
         let mut bar = |mid: Vec2, size: Vec2, ink: Color| {
             let r = Rect::from_center_size(Vec2::splat(side * 0.5) + mid, size);
             c.spawn((placed(r), BackgroundColor(ink)));
         };
-        let dim = Color::srgb(0.36, 0.42, 0.5);
+        let dim = inks.2.with_alpha(0.32);
         bar(Vec2::ZERO, Vec2::new(long, arm), dim);
         bar(Vec2::ZERO, Vec2::new(arm, long), dim);
         let reach = (long + arm) * 0.25;
         let size = Vec2::splat(arm) + way.abs() * (long * 0.5 - arm * 0.5 - arm * 0.25);
-        bar(way * reach, size, Color::WHITE);
+        bar(way * reach, size, inks.2);
     });
 }
 
@@ -786,7 +788,7 @@ fn slot(c: &mut ChildSpawnerCommands, k: usize, b: &BuiltHands, pictures: &Pictu
             return;
         }
         c.spawn(corner(false, u))
-            .with_children(|c| cap(c, b.keys[k], 13.0 * u, SLOT * u, at));
+            .with_children(|c| cap(c, b.keys[k], 13.0 * u, SLOT * u, at, CAP));
         c.spawn(Node {
             position_type: PositionType::Absolute,
             top: Val::Percent(100.0),
@@ -869,7 +871,7 @@ fn offered(c: &mut ChildSpawnerCommands, k: usize, b: &BuiltOffer, pictures: &Pi
     let (pad, side, name, small) = if at.thumbs {
         (5.0 * u, 60.0 * u, 15.0, 11.0)
     } else {
-        (6.0 * u, CARD.y - 2.0 * (6.0 + 2.0), 23.0, 14.0)
+        (6.0 * u, CARD.y - 2.0 * (6.0 + 2.0), 24.0, 15.0)
     };
     let mut xf = UiTransform::from_translation(Val2::px(off.x, off.y));
     xf.scale = Vec2::splat(big);
@@ -906,7 +908,7 @@ fn offered(c: &mut ChildSpawnerCommands, k: usize, b: &BuiltOffer, pictures: &Pi
             ));
             if !at.thumbs {
                 c.spawn(corner(false, u))
-                    .with_children(|c| cap(c, b.keys[k], 19.0 * u, side, at));
+                    .with_children(|c| cap(c, b.keys[k], 23.0 * u, side, at, TAKE));
             }
             if rare(card) {
                 c.spawn(corner(true, u)).with_child((
@@ -988,9 +990,9 @@ mod tests {
             let l = line(c);
             assert!((20..=48).contains(&l.len()), "{}: {l:?}", card::name(c));
         }
-        assert_eq!(line(card::GRAPPLE), "A hook on your aim, 32 m: pulls you to it");
-        assert_eq!(line(card::REWIND), "Back where you stood 5 s ago, shields too");
-        assert_eq!(line(card::SHOCK), "Throws every enemy within 8 m out of the ring");
+        assert_eq!(line(card::GRAPPLE), "Pulls you where you aim, up to 32 m away");
+        assert_eq!(line(card::REWIND), "Back to where you were 5 s ago, shields too");
+        assert_eq!(line(card::SHOCK), "Throws enemies within 8 m out of the ring");
         assert_eq!(line(card::CLOAK), "Hidden for 15 s. Stand still to vanish");
     }
 
@@ -1000,7 +1002,7 @@ mod tests {
     fn an_offer_with_full_hands_says_what_leaves() {
         let mut f = holding([card::NONE, card::LEAP]);
         assert_eq!(leaves(&f), None);
-        assert_eq!(cost(card::SHOCK, leaves(&f)), ("Every 25 s".into(), false));
+        assert_eq!(cost(card::SHOCK, leaves(&f)), ("Ready every 25 s".into(), false));
         f.cards = [card::LEAP, card::BIRD];
         assert_eq!(cost(card::SHOCK, leaves(&f)), ("Replaces LEAP".into(), true));
     }
