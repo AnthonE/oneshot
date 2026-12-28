@@ -61,15 +61,28 @@ const CROWD: (f32, f32) = (0.27, 0.13);
 /// A broken ring's mark stays this long, and how solid, seconds.
 const BROKEN_S: f32 = 5.0;
 const BROKEN_A: f32 = 0.45;
-/// Where a mark out of view waits at the screen's side: how far out and how
-/// high up in NDC (higher on a touchscreen, over its buttons), and how far
-/// under it the next.
-const SIDE_X: f32 = 0.86;
-const SIDE_Y: f32 = 0.06;
-const SIDE_Y_TOUCH: f32 = 0.36;
-const SIDE_NEXT: f32 = 0.2;
-/// And one over or under the view, off the shield and the cards.
-const HIGH: (f32, f32) = (-0.4, 0.6);
+/// Where a mark to go to is held, NDC: no further left or right than `x`, nor
+/// lower or higher than `y`, and at `side` up where it waits out of view.
+#[derive(Clone, Copy)]
+struct Hold {
+    x: (f32, f32),
+    y: (f32, f32),
+    side: f32,
+}
+/// Off the feed, the banner and the cards; on a touchscreen off its buttons
+/// too, all of them to the right.
+const HOLD: Hold = Hold {
+    x: (-0.86, 0.86),
+    y: (-0.4, 0.34),
+    side: 0.06,
+};
+const HOLD_TOUCH: Hold = Hold {
+    x: (-0.6, 0.36),
+    y: (-0.3, 0.34),
+    side: 0.3,
+};
+/// Two marks to go to keep this far apart, across and down.
+const APART: Vec2 = Vec2::new(0.16, 0.26);
 /// A mark moves when it has moved this much, percent of the screen.
 const MOVE: f32 = 0.02;
 /// Solidity is drawn in this many steps, and an arc in the wire's.
@@ -591,7 +604,7 @@ pub fn paint(
             let Ok((part, mut node, turn, arc, disc, letter, pic)) = parts.get_mut(k) else {
                 continue;
             };
-            if let Some(mut t) = turn {
+            if let Some(mut t) = turn.filter(|_| matches!(part, Part::Arc | Part::Disc)) {
                 // A diamond is a square on its corner, a disc's own width.
                 let (rot, by) = if core { (FRAC_PI_4, DIAMOND) } else { (0.0, 1.0) };
                 let want = UiTransform {
@@ -812,23 +825,23 @@ fn clear_of_aim(r: f32, least: f32) -> f32 {
     least + (1.0 - least) * u
 }
 
-/// Where a mark in the view's space `v` goes: its place in NDC, and which
-/// way it is if that is out of view. `spread`: NDC a unit of slope, x and y.
-fn place(v: Vec3, spread: Vec2, side_y: f32) -> (Vec2, Option<f32>) {
-    let behind = v.z > -0.05;
+/// Where a point `v` in the view's space is, NDC, and whether that is in
+/// view. `spread`: NDC a unit of slope, across and up.
+fn seen_at(v: Vec3, spread: Vec2) -> (Vec2, bool) {
     let at = Vec2::new(v.x, v.y) * spread / (-v.z).max(0.05);
-    if behind || at.x.abs() > SIDE_X {
-        let right = v.x >= 0.0;
-        let x = if right { SIDE_X } else { -SIDE_X };
-        return (Vec2::new(x, side_y), Some(if right { 0.0 } else { PI }));
+    (at, v.z < -0.05 && at.abs().max_element() <= 1.0)
+}
+
+/// That for a mark to go to, held where it can be read, and which way it is
+/// if it is out of view.
+fn held_at(v: Vec3, spread: Vec2, hold: &Hold) -> (Vec2, Option<f32>) {
+    let (at, seen) = seen_at(v, spread);
+    if v.z > -0.05 || at.x < hold.x.0 || at.x > hold.x.1 {
+        let (x, way) = if v.x < 0.0 { (hold.x.0, PI) } else { (hold.x.1, 0.0) };
+        return (Vec2::new(x, hold.side), Some(way));
     }
-    if at.y > HIGH.1 {
-        return (Vec2::new(at.x, HIGH.1), Some(-FRAC_PI_2));
-    }
-    if at.y < HIGH.0 {
-        return (Vec2::new(at.x, HIGH.0), Some(FRAC_PI_2));
-    }
-    (at, None)
+    let way = (!seen).then_some(if at.y > 0.0 { -FRAC_PI_2 } else { FRAC_PI_2 });
+    (Vec2::new(at.x, at.y.clamp(hold.y.0, hold.y.1)), way)
 }
 
 /// A mark over each ring, worked out here and drawn below.
@@ -1024,11 +1037,16 @@ fn look(w: &mut Marking, s: &Siege, now: f32, eye: &Transform, pp: &PerspectiveP
         let up = if r.core { OVER_M.1 } else { OVER_M.0 };
         let word = call(s, n, push);
         let v = view.transform_point3(foot + Vec3::Y * up);
-        let (at, arrow) = place(v, spread, if touch { SIDE_Y_TOUCH } else { SIDE_Y });
         // Only the ones to go to are told of out of view.
-        if arrow.is_some() && word.is_none() {
-            continue;
-        }
+        let (at, arrow) = if word.is_some() {
+            held_at(v, spread, if touch { &HOLD_TOUCH } else { &HOLD })
+        } else {
+            let (at, seen) = seen_at(v, spread);
+            if !seen {
+                continue;
+            }
+            (at, None)
+        };
         let (solid, least) = if word.is_some() {
             (BIG_A, NEAR_A.1)
         } else {
@@ -1044,12 +1062,24 @@ fn look(w: &mut Marking, s: &Siege, now: f32, eye: &Transform, pp: &PerspectiveP
             arrow,
         };
     }
-    // Those at one side of the screen, one under the other.
-    for side in [0.0, PI] {
-        let mut k = 0.0;
-        for a in w.at.iter_mut().filter(|a| a.on && a.arrow == Some(side)) {
-            a.at.y -= k * SIDE_NEXT;
-            k += 1.0;
+    // One to go to that waits at a side goes under any other there.
+    for n in 0..SIEGE_NODES {
+        if !w.at[n].on || !w.at[n].arrow.is_some_and(|way| way == 0.0 || way == PI) {
+            continue;
+        }
+        for _ in 0..SIEGE_NODES {
+            let a = w.at[n].at;
+            let waits = |b: &At| b.arrow.is_some_and(|way| way == 0.0 || way == PI);
+            let over = |(m, b): &(usize, &At)| {
+                b.on && b.word.is_some() && (*m < n || !waits(b)) && {
+                    let d = (b.at - a).abs();
+                    d.x < APART.x && d.y < APART.y - 1e-3
+                }
+            };
+            let Some((_, b)) = w.at.iter().enumerate().find(over) else {
+                break;
+            };
+            w.at[n].at.y = b.at.y - APART.y;
         }
     }
     // One behind another gives way to whichever matters more, then the
@@ -1539,11 +1569,32 @@ mod tests {
     #[test]
     fn a_mark_out_of_view_waits_at_its_side() {
         let spread = Vec2::new(0.8, 1.4);
-        let at = |x, y, z| place(Vec3::new(x, y, z), spread, SIDE_Y);
+        let at = |x, y, z| held_at(Vec3::new(x, y, z), spread, &HOLD);
         assert_eq!(at(0.0, 0.0, -10.0), (Vec2::ZERO, None));
-        assert_eq!(at(50.0, 0.0, -10.0), (Vec2::new(SIDE_X, SIDE_Y), Some(0.0)));
-        assert_eq!(at(-1.0, 0.0, 10.0), (Vec2::new(-SIDE_X, SIDE_Y), Some(PI)));
+        assert_eq!(at(50.0, 0.0, -10.0), (Vec2::new(HOLD.x.1, HOLD.side), Some(0.0)));
+        assert_eq!(at(-1.0, 0.0, 10.0), (Vec2::new(HOLD.x.0, HOLD.side), Some(PI)));
         let (up, way) = at(0.0, 30.0, -10.0);
-        assert_eq!((up.y, way), (HIGH.1, Some(-FRAC_PI_2)));
+        assert_eq!((up.y, way), (HOLD.y.1, Some(-FRAC_PI_2)));
+        let (up, way) = at(0.0, 5.0, -10.0);
+        assert_eq!((up.y, way), (HOLD.y.1, None), "seen, but under the banner");
+    }
+
+    /// Two that wait at one side are read one under the other.
+    #[test]
+    fn marks_at_a_side_are_kept_apart() {
+        let mut s = siege();
+        for n in [4, 5] {
+            s.rings[n].held = NODE_RISING;
+        }
+        for r in s.rings.iter_mut() {
+            r.at = sim::geom::V3::new(-40.0, 0.0, 5.0);
+        }
+        let mut w = Marking::default();
+        let (eye, pp) = (Transform::default(), PerspectiveProjection::default());
+        look(&mut w, &s, 0.0, &eye, &pp, false);
+        let mut up: Vec<f32> = w.at.iter().filter(|a| a.on).map(|a| a.at.y).collect();
+        up.sort_by(f32::total_cmp);
+        assert_eq!(up.len(), 3, "the two attacked and the one to push");
+        assert!(up.windows(2).all(|p| p[1] - p[0] >= APART.y - 1e-3), "{up:?}");
     }
 }
