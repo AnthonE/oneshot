@@ -95,6 +95,15 @@ impl Ground<'_> {
         }
     }
 
+    /// The top of what stands over `foot`, if it is under a roof.
+    fn roof(&self, foot: Vec3) -> Option<Vec3> {
+        let Ground::Map(m) = self else {
+            return None;
+        };
+        let top = m.floor(foot.x, foot.z, 0.1, foot.y + ROOF_MAX_M);
+        (top > foot.y + ROOF_MIN_M).then(|| foot.with_y(top))
+    }
+
     fn matter(&self) -> Matter {
         match self {
             Ground::Map(m) if m.terrain.is_some() => Matter::Dirt,
@@ -117,6 +126,9 @@ impl Ground<'_> {
     }
 }
 
+/// A roof is between these over a thing's foot, metres.
+const ROOF_MIN_M: f32 = 2.5;
+const ROOF_MAX_M: f32 = 40.0;
 /// How far over a thing's foot the floor beside it may stand.
 const STEP_M: f32 = 1.2;
 
@@ -934,8 +946,11 @@ const OWN_HAND: Vec3 = Vec3::new(-0.3, -0.32, -0.6);
 /// The rope: a dark line that shows against the sky, a cold one down its
 /// middle that shows against the ground.
 const ROPE_HALF_M: f32 = 0.034;
+/// Its dark is never narrower than this share of its distance: under that
+/// the two lines are one grey one.
+const ROPE_MIN: f32 = 0.0042;
 const ROPE_DARK: [f32; 4] = [0.03, 0.035, 0.045, 1.0];
-const ROPE_CORE: [f32; 3] = [1.5, 2.1, 2.6];
+const ROPE_CORE: [f32; 3] = [2.4, 3.2, 3.9];
 const ROPE_EDGE: [f32; 3] = [0.08, 0.2, 0.36];
 
 /// How long a rewind's clock runs, and its light: a violet nothing else in
@@ -1042,13 +1057,14 @@ fn rope(fx: &mut Fx, from: Vec3, to: Vec3, out: f32) {
     if len < 0.05 {
         return;
     }
+    let half = ROPE_HALF_M.max(from.lerp(to, 0.5).distance(fx.eye) * ROPE_MIN);
     fx.soft.spawn(Particle {
         left: FRAME_S,
         life: FRAME_S,
         pos: to.into(),
         vel: d.into(),
-        size0: ROPE_HALF_M,
-        size1: ROPE_HALF_M,
+        size0: half,
+        size1: half,
         c0: ROPE_DARK,
         c1: ROPE_DARK,
         cell: STREAK,
@@ -1399,7 +1415,7 @@ const GEN_FLASH: FlashDef = FlashDef {
 const GEN_SMOKE_S: f32 = 9.0;
 const CORE_SMOKE_S: f32 = 11.0;
 /// Puffs a second of a column of smoke.
-const SMOKE_HZ: f32 = 4.5;
+const SMOKE_HZ: f32 = 7.0;
 const SMOKE: Color = Color::srgb(0.24, 0.23, 0.23);
 
 /// A generator breaking: a hard flash in its side's colour, lightning out
@@ -1440,7 +1456,8 @@ pub fn broken(fx: &mut Fx, ground: &Ground, foot: Vec3, side: u8) {
     wave(fx, foot, 0.35, NODE_REACH + 1.0, h.core, h.edge, 0.7);
     ground.mark(fx, marks::Kind::Scorch, 3.2, foot);
     *claim(&mut fx.siege.columns, |c| c.left) = Column {
-        at,
+        // Out through the roof, if it is under one.
+        at: ground.roof(foot).unwrap_or(at),
         left: GEN_SMOKE_S,
         big: 1.0,
         acc: 0.0,
@@ -1671,8 +1688,14 @@ pub fn core_breaks(fx: &mut Fx, ground: &Ground, foot: Vec3, side: u8) {
         let up = fx.range(0.6, 3.4);
         later(fx, foot + Vec3::new(t.cos() * out, up, t.sin() * out), in_s, side, big);
     }
+    // Under a roof it comes out through it too: the whole map is to see it.
+    let roof = ground.roof(foot);
+    if let Some(top) = roof {
+        later(fx, top + Vec3::Y * 1.5, 0.1, side, 1.8);
+        later(fx, top + Vec3::Y * 0.5, 0.7, side, 1.2);
+    }
     *claim(&mut fx.siege.columns, |c| c.left) = Column {
-        at,
+        at: roof.unwrap_or(at),
         left: CORE_SMOKE_S,
         big: 2.0,
         acc: 0.0,
@@ -1688,8 +1711,8 @@ fn pillar(fx: &mut Fx, p: Pillar) {
     let bright = k * k.sqrt();
     let fits = near(fx, p.foot, 16.0);
     let (top, base) = (p.foot + Vec3::Y * CORE_BEAM_M, p.foot + Vec3::Y * 0.5);
-    let soft = h.edge.map(|x| x * 0.35 * bright);
-    line(fx, top, base, 1.3 * (0.4 + 0.6 * k), 70.0 * fits, FRAME_S, soft, soft);
+    let soft = h.edge.map(|x| x * 0.13 * bright);
+    line(fx, top, base, 1.3 * (0.4 + 0.6 * k), 60.0 * fits, FRAME_S, soft, soft);
     let (core, edge) = (h.core.map(|x| x * bright), h.edge.map(|x| x * bright));
     line(fx, top, base, 0.4 * k, 22.0 * fits, FRAME_S, core, edge);
 }
@@ -1710,9 +1733,9 @@ fn column(fx: &mut Fx, i: usize, dt: f32) {
         c.acc -= 1.0;
         let off = Vec3::new(fx.range(-0.4, 0.4), fx.range(-0.6, 0.2), fx.range(-0.4, 0.4)) * c.big;
         let r = Recipe {
-            speed: (0.9, 1.7),
-            spray: 0.9,
-            up: 1.0,
+            speed: (0.5, 1.3),
+            spray: 0.8,
+            up: 0.8,
             gravity: -0.6,
             drag: 0.5,
             life: (2.6, 4.2),
