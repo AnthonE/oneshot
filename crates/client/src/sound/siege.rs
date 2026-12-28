@@ -25,18 +25,18 @@ const ALARM_EVERY_S: (f32, f32) = (1.8, 0.7);
 const ALARM_CLIMB: f32 = 0.12;
 const ALARM_CORE_RATE: f32 = 0.8;
 /// How loud in our head wherever we are, and at its ring.
-const ALARM_HEAD: f32 = 0.3;
+const ALARM_HEAD: f32 = 0.45;
 const ALARM_RING: f32 = 0.8;
 /// In our head it drops to this much once it has been heard this long, until
 /// the ring is this far gone: told, not nagged.
-const ALARM_NAG: f32 = 0.45;
+const ALARM_NAG: f32 = 0.5;
 const ALARM_FRESH_S: f32 = 5.0;
 const ALARM_LATE: f32 = 0.6;
 /// A ring left alone this long is a new alarm when it starts again, seconds.
 const ALARM_REST_S: f32 = 8.0;
 const ALARM: Carry = Carry { near: 8.0, reach: 60.0 };
 /// Our side has begun on one of theirs.
-const PUSH_GAIN: f32 = 0.3;
+const PUSH_GAIN: f32 = 0.4;
 /// The overload at its ring, near only: how loud and how high from its start
 /// to its end, and held up by a defender.
 const WHINE_GAIN: (f32, f32) = (0.45, 0.9);
@@ -76,6 +76,10 @@ const WAVE_REST_S: f32 = 5.0;
 /// wall can hide that we are the one.
 const NEEDLE: Carry = Carry { near: 7.0, reach: 45.0 };
 const NEEDLE_GAIN: f32 = 0.45;
+const AT_US: Carry = Carry {
+    near: 15.0,
+    reach: 70.0,
+};
 const AT_US_GAIN: f32 = 1.1;
 const AT_US_RATE: f32 = 1.18;
 const AT_US_HEAD: f32 = 0.22;
@@ -94,8 +98,8 @@ const HIT_MINION: f32 = 0.45;
 /// The hand's own sounds.
 const OFFER_GAIN: f32 = 0.5;
 const TAKE_GAIN: f32 = 0.45;
-const READY_GAIN: f32 = 0.35;
-const WAIT_GAIN: f32 = 0.4;
+const READY_GAIN: f32 = 0.45;
+const WAIT_GAIN: f32 = 0.6;
 /// A card played by us, by someone we see, and by someone only heard.
 const PLAYED_OURS: f32 = 0.75;
 const PLAYED_SEEN: f32 = 1.2;
@@ -276,7 +280,7 @@ pub(super) fn events(ear: &mut Ear, ears: &Ears, list: &[proto::EventState], me:
                     at_us += 1;
                     let n = needle(ear, tower);
                     let rate = AT_US_RATE * ear.pitch();
-                    ear.at_rate(ears, &n, at, AT_US_GAIN, NEEDLE, 0.0, rate);
+                    ear.at_rate(ears, &n, at, AT_US_GAIN, AT_US, 0.0, rate);
                     head_at(ear, &n, AT_US_HEAD, rate, 0.0);
                 }
                 continue;

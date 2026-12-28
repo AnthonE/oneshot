@@ -43,6 +43,8 @@
 
 use bevy::prelude::*;
 
+#[cfg(test)]
+mod hear;
 mod siege;
 
 /// This frame's events, for the ear (`happened` in lib.rs fills it).
@@ -886,7 +888,7 @@ pub fn decide(
     let ear = &mut *ear;
     ear.cues.clear();
     cues.0.clear();
-    ear.filming = film.is_some();
+    ear.filming = film.is_some() || cfg!(test);
     ear.world = settings.effects;
     let volume = if film.is_some() { 0.0 } else { settings.master * LIVE };
     if volume != ear.volume {
