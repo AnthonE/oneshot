@@ -9,7 +9,26 @@
 //! it drops every WebGL workaround it has. This names that set once, so a
 //! downgrade that exists because WebGL2 can't do something is spelled
 //! `cfg(webgl2)` and the WebGPU module takes the desktop's path.
+//!
+//! And the announcer's lines that are recorded: the files in
+//! `assets/sound/voice`, by name, for `src/sound/mod.rs` (`VOICE`), so a line
+//! with no file is never asked for and recording it is all it takes.
+const VOICE: &str = "assets/sound/voice";
+
+fn voice() {
+    println!("cargo::rerun-if-changed={VOICE}");
+    let mut lines: Vec<String> = std::fs::read_dir(VOICE)
+        .expect(VOICE)
+        .flatten()
+        .filter_map(|f| Some(f.file_name().to_str()?.strip_suffix(".ogg")?.to_string()))
+        .collect();
+    lines.sort();
+    let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("voice.rs");
+    std::fs::write(out, format!("const VOICE: [&str; {}] = {lines:?};\n", lines.len())).unwrap();
+}
+
 fn main() {
+    voice();
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rustc-check-cfg=cfg(webgl2)");
     let wasm = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "wasm32");
