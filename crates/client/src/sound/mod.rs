@@ -2512,7 +2512,7 @@ pub mod on {
 mod tests {
     use core::cmp::Ordering;
 
-    use super::{flag_line, lead_line, mode_line, queue, recorded, voices, Ear, VOICE_WAIT};
+    use super::{flag_line, lead_line, mode_line, names, queue, recorded, voices, Ear, VOICE_WAIT};
     use sim::world::Rules;
 
     #[test]
@@ -2542,10 +2542,11 @@ mod tests {
         assert_eq!(said, [None, taken, None, tied, lost, None, None, tied, taken]);
     }
 
-    /// A line whose file isn't in the build is never fetched and never waits.
+    /// Every cut asked for is there, and a line whose file isn't in the build is
+    /// never fetched and never waits.
     #[test]
     fn a_line_not_recorded_is_never_asked_for() {
-        for n in voices() {
+        for n in names().into_iter().chain(voices()) {
             assert!(std::path::Path::new(&format!("assets/sound/{n}.ogg")).exists(), "{n}");
         }
         assert!(recorded("slayer") && voices().any(|n| n == "voice/slayer"));
