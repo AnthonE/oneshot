@@ -5,8 +5,8 @@
 //! which draws a tenth of it. So that is all it waits for: its backdrop's
 //! own, Triple T and what he holds, the menus' sounds. Behind it comes what
 //! any match draws (every gun, our hands, the effects, the sounds), then what
-//! PLAY opens on (Big Team's vehicles and both its maps), then the rest of
-//! the photographs and rocks. Gear comes when somebody wears it or the armory
+//! PLAY opens on (Big Team's vehicles, both its maps, Siege's machines), then
+//! the rest of the photographs and rocks. Gear comes when somebody wears it or the armory
 //! shows it (`guns::Models::head_scene`), and an arena's built things with
 //! their arena (`look/built.rs`), as they always have.
 //!
@@ -23,7 +23,7 @@ use sim::vehicle;
 
 use crate::front::{InMatch, LinkGen, BACKDROP};
 use crate::look::{bark, boulders, built, fx::sheets, guns, prewarm, rock, textures};
-use crate::{asset_fetch, level, sound, LinkRes};
+use crate::{asset_fetch, level, nodes, sound, LinkRes};
 
 fn def(id: u8) -> Option<&'static Def> {
     sim::maps::ALL.iter().find(|d| d.id == id).copied()
@@ -85,6 +85,7 @@ fn later() -> Vec<PathBuf> {
     let mut files = kit();
     files.extend(big().flat_map(vehicles));
     files.extend(big().flat_map(level::files));
+    files.extend(nodes::files());
     files.extend(textures::photographed().flat_map(textures::files));
     files.push(textures::GRASS_CARD.into());
     files.extend(boulders::GLB.iter().chain(&rock::PIECE_GLB).map(PathBuf::from));
@@ -193,12 +194,16 @@ fn ask(
             Some(_) if titled => title(),
             Some(id) => a_match(id),
         };
+        if s.core.rules.siege && !titled {
+            files.extend(nodes::files());
+        }
         if titled {
             files.extend(worn(player.look()));
         }
         // A picture may be of anything (`pose.rs`).
         if in_match.is_none() {
             files.extend(sim::maps::ALL.into_iter().flat_map(vehicles));
+            files.extend(nodes::files());
         }
         files.sort_unstable();
         files.dedup();
