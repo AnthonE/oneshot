@@ -2236,6 +2236,7 @@ fn expose(
     party: Option<Res<party::PartyView>>,
     ear: Res<sound::Ear>,
     real: Res<Time<Real>>,
+    siege: Res<siege::Siege>,
     (look, touch, pad, again): (Res<Look>, Res<touch::Touch>, Res<pad::Pad>, Option<Res<front::Again>>),
     (mut frames, mut described, mut wrote): (Local<u32>, Local<Option<String>>, Local<f64>),
 ) {
@@ -2316,6 +2317,35 @@ fn expose(
     set(&o, "in_match", matched.into());
     // The next match on its way, as the report says it (`front::Again`).
     set(&o, "next", again.map_or_else(String::new, |a| a.line.clone()).into());
+    // Siege: each ring as the HUD reads it, [ours, load, state, x, y, z]; our
+    // two cards and their cools, the offer open and its ticks left.
+    if siege.on {
+        let so = js_sys::Object::new();
+        let rings = js_sys::Array::new();
+        for r in &siege.rings {
+            let state = match (r.broken, r.shielded, r.attacked()) {
+                (true, ..) => "broken",
+                (_, true, _) => "shielded",
+                (.., true) => "attacked",
+                _ => "whole",
+            };
+            let row = js_sys::Array::of3(&r.ours.into(), &r.load.into(), &state.into());
+            for x in [r.at.x, r.at.y, r.at.z] {
+                row.push(&x.into());
+            }
+            rings.push(&row);
+        }
+        set(&so, "rings", rings.into());
+        let hand = |k: usize| js_sys::Array::of2(&f.cards[k].into(), &f.card_cool[k].into());
+        set(&so, "hands", js_sys::Array::of2(&hand(0), &hand(1)).into());
+        let [a, b] = f.offer;
+        set(
+            &so,
+            "offer",
+            js_sys::Array::of3(&a.into(), &b.into(), &f.offer_left.into()).into(),
+        );
+        set(&o, "siege", so.into());
+    }
     // Watching one (`MODE_WATCH`), in nobody's seat.
     set(&o, "watching", (matched && s.watch).into());
     // The party as this page sees it (ci/party.mjs).
