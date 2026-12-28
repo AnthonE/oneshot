@@ -551,6 +551,9 @@ pub fn draw(
                     EMPTY_EDGE
                 } else if shaking {
                     ui::BAD
+                } else if k == 0 && leaves(f).is_some() && f.offer_left > 0 {
+                    // The one an offer's would replace.
+                    ui::MARK
                 } else if h.cool > 0 || idle {
                     accent(h.card).with_alpha(0.35)
                 } else if rare(h.card) {
