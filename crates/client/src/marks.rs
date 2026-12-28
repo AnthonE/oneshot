@@ -110,6 +110,8 @@ const BAR_UP_PX: f32 = 150.0;
 const BAR_OVER_OFFER_PX: f32 = 290.0;
 const BAR_TOUCH_PX: f32 = 152.0;
 const BAR_TOUCH_OFFER_PX: f32 = 440.0;
+/// It comes down once an offer has slid away, seconds after it closed.
+const OFFER_GOES_S: f32 = 0.35;
 /// Its height in all: what a hint keeps clear of (`hints.rs`).
 const BAR_ROOM_PX: f32 = 52.0;
 /// The least time a pace is told by, seconds ([`Pace`]).
@@ -1234,7 +1236,7 @@ pub fn bar(
     mut badges: Query<&mut Badge, With<BarBadge>>,
     mut texts: Query<(&mut Text, &mut TextColor), With<BarText>>,
     mut fill: Query<(&mut Node, &mut BackgroundColor), (With<BarFill>, Without<BarRoot>)>,
-    (mut pace, mut built, mut said): (Local<Pace>, Local<Option<u32>>, Local<Option<Said>>),
+    (mut pace, mut built, mut said, mut offered): (Local<Pace>, Local<Option<u32>>, Local<Option<Said>>, Local<f32>),
 ) {
     let Ok((root, mut node, mut vis)) = root.single_mut() else {
         return;
@@ -1246,7 +1248,11 @@ pub fn bar(
         *pace = Pace::default();
         return;
     };
-    let bottom = Val::Px(foot(core.own().0.offer_left > 0, touch.on, false));
+    let now = time.elapsed_secs();
+    if core.own().0.offer_left > 0 {
+        *offered = now;
+    }
+    let bottom = Val::Px(foot(now - *offered < OFFER_GOES_S, touch.on, false));
     if node.bottom != bottom {
         node.bottom = bottom;
     }
@@ -1299,14 +1305,14 @@ pub fn bar(
         return;
     }
     vis.set_if_neq(Visibility::Inherited);
-    let secs = pace.secs(n, r, time.elapsed_secs());
+    let secs = pace.secs(n, r, now);
     for mut b in &mut badges {
         show(&mut b, Face::of(n, r, 1.0));
     }
     // Written when it changes, not a fresh line a frame.
-    let now = Some((n, r.held, r.shielded, left(&siege, r.ours), secs));
-    if *said != now {
-        *said = now;
+    let of = Some((n, r.held, r.shielded, left(&siege, r.ours), secs));
+    if *said != of {
+        *said = of;
         let (line, tone) = ring_says(&siege, n, secs);
         for (mut t, mut ink) in &mut texts {
             set_text(&mut t, &line);
