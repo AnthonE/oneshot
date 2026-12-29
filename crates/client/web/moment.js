@@ -1348,8 +1348,6 @@ function flying(st, r, v, t) {
 
 /* ── the shot, the cameras and the picture ─────────────────────────── */
 
-const wide = (tall, aspect) => 2 * Math.atan(Math.tan(tall / 2) * aspect);
-
 class Film {
   constructor(canvas, kill) {
     this.kill = kill;
@@ -1525,10 +1523,10 @@ class Film {
         own = null;
         const f = norm([cam.fwd[0], 0, cam.fwd[2]]);
         const h = this.hullOf(killer, t);
-        const o = add(h ? [h[0], h[1], h[2]] : cam.b.p, [0, 3.1, 0]);
-        const w = this.map.ray(o, f.map((q) => -q), 7.6);
+        const o = add(h ? [h[0], h[1], h[2]] : cam.b.p, [0, 3.9, 0]);
+        const w = this.map.ray(o, f.map((q) => -q), 8.6);
         const e = add(o, f, 0.4 - w);
-        cam = { ...this.basis(e, norm(sub(add(o, f, 9), add(e, [0, 1.9, 0]))), [0, 1, 0], cam.b, null) };
+        cam = { ...this.basis(e, norm(sub(add(o, f, 9), add(e, [0, 2.4, 0]))), [0, 1, 0], cam.b, null) };
       } else if (!cam.down) {
         const tall = 1.8 / (2 * Math.tan(base / 2) * d);
         const zoom = GUNS[arm]?.[4] ?? 1;
@@ -1968,7 +1966,8 @@ export function openMoment(o) {
     if (!film || film.st.gl.isContextLost()) return;
     const r = film.frame(t, camera, turn);
     root.style.setProperty('--cy', `${r.cy * 100}%`);
-    root.style.setProperty('--r', `${round(r.upright ? root.clientWidth * 0.46 : root.clientHeight * 0.45)}px`);
+    const scopeR = round(r.upright ? root.clientWidth * 0.46 : root.clientHeight * 0.45);
+    root.style.setProperty('--r', `${scopeR}px`);
     scope.style.display = r.scope ? 'block' : 'none';
     dot.style.display = r.aim && !r.scope ? 'block' : 'none';
     hurt.style.opacity = r.hurt === null ? 0 : clamp(1 - r.hurt / 700, 0.25, 1);
@@ -1981,7 +1980,8 @@ export function openMoment(o) {
         names.append(e);
         labels.set(l.s, e);
       }
-      const show = l.xy && !l.gone && l.xy[1] > 110;
+      const show = l.xy && !l.gone && l.xy[1] > 110
+        && !(r.scope && hypot(l.xy[0] - root.clientWidth / 2, l.xy[1] - root.clientHeight * r.cy) > scopeR);
       e.style.display = show ? '' : 'none';
       if (show) e.style.transform = `translate(${l.xy[0].toFixed(1)}px, ${l.xy[1].toFixed(1)}px) translate(-50%, -100%)`;
     }
