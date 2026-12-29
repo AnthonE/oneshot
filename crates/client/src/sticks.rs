@@ -101,6 +101,9 @@ fn place(a: Action) -> (Option<GamepadButton>, [&'static str; 3]) {
         Action::Reload => (B::West, ["X", "SQUARE", "Y"]),
         Action::Use => (B::West, ["HOLD X", "HOLD SQUARE", "HOLD Y"]),
         Action::Swap => (B::North, ["Y", "TRIANGLE", "X"]),
+        // The report's, where nothing reloads and no gun is changed.
+        Action::CopyLink => (B::West, ["X", "SQUARE", "Y"]),
+        Action::WatchKill => (B::North, ["Y", "TRIANGLE", "X"]),
         Action::Crouch => (B::LeftThumb, ["CLICK LEFT STICK", "L3", "CLICK LEFT STICK"]),
         Action::Zoom => (B::RightThumb, ["CLICK RIGHT STICK", "R3", "CLICK RIGHT STICK"]),
         Action::GrenSwitch => (B::LeftTrigger, ["LB", "L1", "L"]),
@@ -422,7 +425,7 @@ pub(crate) fn read(
     if f.used && touch.on {
         touch.off();
     }
-    let playing = *screen.get() == Screen::Playing && crate::in_match(in_match);
+    let playing = *screen.get() == Screen::Playing && crate::in_match(in_match) && !crate::moments::over();
     let core = &link.0.session().core;
     let usable = f.down & bit(Action::Use) != 0 && crate::items::usable(core, &seen.vehicles);
     let dt = time.delta_secs();
@@ -580,8 +583,8 @@ mod tests {
             (B::LeftTrigger2, bit(Action::Grenade) | bit(Action::FireLeft)),
             (B::South, bit(Action::Jump)),
             (B::East, bit(Action::Melee)),
-            (B::West, X_BITS),
-            (B::North, bit(Action::Swap)),
+            (B::West, X_BITS | bit(Action::CopyLink)),
+            (B::North, bit(Action::Swap) | bit(Action::WatchKill)),
             (B::LeftThumb, bit(Action::Crouch)),
             (B::RightThumb, bit(Action::Zoom)),
             (B::LeftTrigger, bit(Action::GrenSwitch)),

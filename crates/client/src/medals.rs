@@ -312,6 +312,7 @@ pub fn carnage(
     link: NonSend<crate::LinkRes>,
     st: Res<HudState>,
     panel: Query<Entity, With<CarnagePanel>>,
+    touch: Res<crate::touch::Touch>,
     mut shown: Local<usize>,
 ) {
     let s = link.0.session();
@@ -337,9 +338,13 @@ pub fn carnage(
         let worth = if siege { l.worth() } else { l.kills as u32 };
         (side, std::cmp::Reverse(worth), l.deaths, l.slot)
     });
+    let width: f32 = cols.iter().map(|c| c.1).sum();
+    // Sixteen seats over a finger's boxes fill a phone from edge to edge: the
+    // table stays, what heads it and repeats it goes.
+    let tight = touch.on && lines.len() > 8;
     let mine = lines
         .iter()
-        .find(|l| l.slot == me)
+        .find(|l| l.slot == me && !tight)
         .map(|l| listed(&l.medals, usize::MAX));
     commands
         .spawn((
@@ -366,6 +371,8 @@ pub fn carnage(
             .with_children(|p| {
                 p.spawn((
                     crate::hud::ReportText,
+                    // A finger on what comes next goes to it.
+                    crate::touch::Tap(crate::touch::Pad::NextMatch),
                     Text::default(),
                     ui::display(24.0),
                     TextColor(ui::TITLE),
@@ -376,7 +383,10 @@ pub fn carnage(
                         ..default()
                     },
                 ));
-                p.spawn((Text::new("CARNAGE REPORT"), ui::display(20.0), TextColor(ui::TITLE)));
+                p.spawn(crate::moments::line(width));
+                if !tight {
+                    p.spawn((Text::new("CARNAGE REPORT"), ui::display(20.0), TextColor(ui::TITLE)));
+                }
                 p.spawn(Node::default()).with_children(|r| {
                     for (h, w) in cols {
                         r.spawn(cell(h.to_string(), *w, ui::semibold(12.0), ui::DIM));
@@ -429,7 +439,7 @@ pub fn carnage(
                 if let Some(m) = mine.filter(|m| !m.is_empty()) {
                     p.spawn((
                         Node {
-                            max_width: Val::Px(cols.iter().map(|c| c.1).sum()),
+                            max_width: Val::Px(width),
                             margin: UiRect::top(Val::Px(6.0)),
                             ..default()
                         },

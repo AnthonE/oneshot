@@ -80,6 +80,8 @@ rustls-native-certs = "0.8"
 # A match night in the player's own time (night.rs): what the system says
 # the time is here. A browser says it itself.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# A kill's link onto the clipboard (moments.rs). A browser's is the page's.
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 # The window's icon (window_icon.rs): the winit Bevy already builds.
 winit = { version = "0.30", default-features = false }
 

@@ -105,6 +105,12 @@ fn moved_to(m: &Msg) -> Option<(String, String)> {
     }
 }
 
+/// The word that the match is on another server than `home`, kept for the
+/// game: its kills have no links here (`moments.rs`).
+fn elsewhere(m: &Msg, home: &str) -> Option<Msg> {
+    matches!(m, Msg::Moved { addr, .. } if addr.as_str() != home).then_some(*m)
+}
+
 pub(crate) const MATCHED: &str = "Matched: joining the match's server...";
 
 /// The menu's session as the game holds it (`party.rs`): the party's
@@ -138,7 +144,7 @@ mod desktop {
     use client_net::native::NativeClient;
     use client_net::session::Session;
 
-    use super::{moved_to, moving, Ask, News, SignIn, MATCHED, MOVING};
+    use super::{elsewhere, moved_to, moving, Ask, News, SignIn, MATCHED, MOVING};
     use crate::link::Native;
 
     /// Where the desktop client plays unless told otherwise (ops/README.md).
@@ -327,6 +333,7 @@ mod desktop {
         let mut moved = false;
         // A match Elo Pros' queue put on another server: its id.
         let mut queued: Option<proto::QueueMatch> = None;
+        let mut away: Option<proto::Msg> = None;
         'connect: loop {
             // The lobby's ticket, if it has one: who we are to the party.
             let pass = proto::Pass::new(&ask.pass).unwrap_or(proto::Pass::NONE);
@@ -337,7 +344,7 @@ mod desktop {
             let mut c = rt
                 .block_on(NativeClient::connect(&addr, hash, hello))
                 .map_err(|e| format!("{addr}: {e}"))?;
-            let mut early = Vec::new();
+            let mut early: Vec<proto::Msg> = away.into_iter().collect();
             let mut refused = String::new();
             loop {
                 if cancel.load(Ordering::Relaxed) {
@@ -353,6 +360,7 @@ mod desktop {
                         if queued.is_none() {
                             say(MATCHED.into());
                             c.close();
+                            away = elsewhere(&m, &addr);
                             // A server of the game's own list: its
                             // certificate is a CA's, never pinned.
                             (addr, hash, queued) = (to, None, proto::QueueMatch::new(&id));
@@ -397,6 +405,7 @@ mod desktop {
     /// The game server `server.json` names, and the certificate it pins.
     fn where_is(server: &str) -> Result<(String, Option<[u8; 32]>), String> {
         let body = fetch::server_json(server)?;
+        crate::moments::set_links(crate::moments::links_of(server, &body));
         parse_server_json(&body).ok_or_else(|| format!("{server}: server.json doesn't name a game server"))
     }
 
@@ -426,6 +435,11 @@ mod desktop {
     /// One GET over HTTPS or HTTP: the body (`fetch::get`).
     pub fn http_get(url: &str) -> Result<String, String> {
         fetch::get(url)
+    }
+
+    /// One GET: whatever its status, and the body.
+    pub fn http_status(url: &str) -> Result<(u16, String), String> {
+        fetch::request(url, "GET", b"")
     }
 
     /// One POST of `body` (as text) over HTTPS or HTTP: the status.
@@ -551,7 +565,7 @@ mod web {
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::{spawn_local, JsFuture};
 
-    use super::{moved_to, moving, Ask, News, Pass, SignIn, MATCHED, MOVING};
+    use super::{elsewhere, moved_to, moving, Ask, News, Pass, SignIn, MATCHED, MOVING};
 
     /// What the page gave: the game server (from `server.json`), how to
     /// find the live one (`follow`), and how to sign in (`signin`, or none).
@@ -835,6 +849,7 @@ mod web {
                         let next = (to, String::new());
                         c = connect_for(next, id).await?;
                         early.clear();
+                        early.extend(elsewhere(&m, &at.borrow().0));
                         continue 'wait;
                     }
                 }
