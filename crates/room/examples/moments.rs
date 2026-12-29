@@ -162,7 +162,7 @@ fn best(n: u64, of: impl Fn(u64) -> Match, good: impl Fn(&Value) -> Option<f64>)
     for seed in 1..=n {
         for m in sketches(&of(seed)) {
             let v: Value = serde_json::from_slice(&m.sketch).expect("JSON");
-            if let Some(g) = good(&v) {
+            if let Some(g) = good(&v).filter(|_| lives(&v)) {
                 if best.as_ref().is_none_or(|b| g > b.0) {
                     println!("  seed {seed}: {g:.0} {} {} cm", v["kill"]["line"], v["kill"]["dist"]);
                     best = Some((g, m.sketch));
@@ -175,6 +175,21 @@ fn best(n: u64, of: impl Fn(u64) -> Match, good: impl Fn(&Value) -> Option<f64>)
 
 fn n(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
+}
+
+/// The killer is on its feet from before the chain to a while after: eyes
+/// anyone can look out of.
+fn lives(v: &Value) -> bool {
+    let (from, to) = (n(&v["kill"]["chain"][0]) - 1_500.0, 1_500.0);
+    let mine = |r: &&Value| r["s"] == v["kill"]["killer"];
+    v["bodies"].as_array().is_some_and(|b| {
+        b.iter().filter(mine).any(|r| {
+            let p = r["p"].as_array().expect("frames");
+            let ms = |i: usize| n(&r["t"]) + i as f64 * 1000.0 / n(&r["hz"]);
+            let dead = |(i, f): (usize, &[Value])| ms(i) >= from && ms(i) <= to && f[5] == 32;
+            ms(0) <= from && ms(p.len() / 6) > to && !p.chunks(6).enumerate().any(dead)
+        })
+    })
 }
 
 fn has(v: &Value, medal: &str) -> bool {
@@ -209,7 +224,7 @@ fn samples(dir: &str, only: Option<&str>) {
     });
     keep("triple", &|| {
         best(
-            40,
+            120,
             |s| play("4v4 Slayer", 6, Rules::team_slayer(), s, None),
             |v| {
                 let me = &v["kill"]["killer"];
@@ -218,9 +233,9 @@ fn samples(dir: &str, only: Option<&str>) {
                     let c = k[3].as_u64().unwrap_or(0) as u16;
                     k[1] == *me && n(&k[0]) <= 0.0 && (c == Cause::Grenade as u16 || c == Cause::Sticky as u16)
                 });
-                // The killer on its feet, the last of them shot.
-                let up = !has(v, "Kill from the Grave") && cause(v) < arms::COUNT as u16;
-                (has(v, "Triple Kill") && chain == 3 && nade && up).then(|| n(&v["kill"]["dist"]) + 1.0)
+                // The last of them shot.
+                let shot = cause(v) < arms::COUNT as u16;
+                (has(v, "Triple Kill") && chain == 3 && nade && shot).then(|| n(&v["kill"]["dist"]) + 1.0)
             },
         )
     });

@@ -105,12 +105,12 @@ impl Match {
                 continue;
             };
             let id = moment::id(&self.room.salt_commit(), tick, killer, victim);
-            if fell.front().is_some_and(|f| f.id == id) {
+            if let Some(f) = fell.pop_front_if(|f| f.id == id) {
                 let k = &w.fighters[killer as usize];
                 let lag = w.lag();
                 self.was.push(Was {
                     tick,
-                    fell: fell.pop_front().expect("one"),
+                    fell: f,
                     killer: (killer, k.body.pos, k.yaw),
                     victim: (victim, w.fighters[victim as usize].body.pos),
                     depth: lag.seen[killer as usize].depth(lag.depth_q8[killer as usize], victim as usize),
@@ -228,7 +228,7 @@ fn the_kills_cut_are_the_kills_told_and_read_as_the_world_was() {
         let cause = was.fell.cause;
         if cause < 16 && arm(cause as u8).kind.ray() {
             let hit = |s: &&Value| s[0] == 0 && s[1] == killer && int(&s[9]) > 0;
-            let last = list(&v["shots"]).iter().filter(hit).next_back().expect("its shot");
+            let last = list(&v["shots"]).iter().rfind(hit).expect("its shot");
             let end = [6, 7, 8].map(|i| int(&last[i]) as f32);
             let off = |b: &[i64]| (end[0] - b[0] as f32).hypot(end[2] - b[2] as f32);
             let up = end[1] - seen[1] as f32;
