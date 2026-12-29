@@ -298,6 +298,13 @@ class Shapes {
     this.v = null;
     this.count = this.data.length / V;
     this.bounds = this.boxesOf(this.data);
+    this.all = Uint32Array.from({ length: this.bounds.length / 6 }, (_, i) => i * 6);
+  }
+
+  // The runs within `far` of any of `spots`.
+  near(spots, far) {
+    const b = this.bounds;
+    return this.all.filter((j) => spots.some((p) => [0, 1, 2].every((c) => p[c] > b[j + c] - far && p[c] < b[j + c + 3] + far)));
   }
 
   quad(a, b, c, d, size, kind, tint, normals) {
@@ -414,14 +421,15 @@ class Shapes {
   }
 
   // How far along `d` (unit) from `o` the first thing is, up to `far`. The
-  // triangles come in runs of `RUN` that lie together, each with its box.
-  ray(o, d, far) {
+  // triangles come in runs of `RUN` that lie together, each with its box;
+  // `among` is which of them to ask (`near`), all if none is said.
+  ray(o, d, far, among = this.all) {
     const t = this.data;
     const b = this.bounds;
     const [ox, oy, oz] = o;
     const [dx, dy, dz] = d.map((v) => v || 1e-9);
     let best = far;
-    for (let j = 0; j < b.length; j += 6) {
+    for (const j of among) {
       const [p, q] = [(b[j] - ox) / dx, (b[j + 3] - ox) / dx];
       const [p1, q1] = [(b[j + 1] - oy) / dy, (b[j + 4] - oy) / dy];
       const [p2, q2] = [(b[j + 2] - oz) / dz, (b[j + 5] - oz) / dz];
@@ -1430,11 +1438,11 @@ class Film {
 
   // How far back there is room for, from `at` out along `out`, up to `far`,
   // with some to either side.
-  room(at, out, far, sides = SIDES) {
+  room(at, out, far, sides = SIDES, among = undefined) {
     const flat = norm(cross(out, [0, 1, 0]));
     const over = cross(flat, out);
     let room = far;
-    for (const [x, y] of sides) room = min(room, this.map.ray(at, norm(add(add(out, flat, x), over, y)), far + 0.35) - 0.3);
+    for (const [x, y] of sides) room = min(room, this.map.ray(at, norm(add(add(out, flat, x), over, y)), far + 0.35, among) - 0.3);
     return room;
   }
 
@@ -1451,23 +1459,24 @@ class Film {
     // What it must have room for most is the kill and the fall, then the rest.
     const at = [0, -300, -150, 100, 200, 300, 500, 800, -500, -800, -1100, -1400, 1200].map((q) => clamp(t + q, max(leg.from, this.kill.start), leg.to));
     const on = at.map((q) => this.aimed(q, leg));
+    const about = this.map.near(on, AROUND + 1);
     const ways = [];
-    const score = (way, sides) => {
+    const score = (way, sides, n) => {
       const [o, p] = way;
-      const rooms = on.map((q, i) => this.room(q, facing(back + o + swung(at[i]) - swung(t), p), AROUND, sides));
+      const rooms = on.slice(0, n).map((q, i) => this.room(q, facing(back + o + swung(at[i]) - swung(t), p), AROUND, sides, about));
       const mean = (a) => a.reduce((x, y) => x + min(y, 4.5), 0) / a.length;
-      const room = min(...rooms.slice(0, 8)) * 0.5 + mean(rooms.slice(0, 8)) * 0.25 + mean(rooms.slice(8)) * 0.25;
+      const room = min(...rooms.slice(0, 8)) * 0.5 + mean(rooms.slice(0, 8)) * 0.25 + (n > 8 ? mean(rooms.slice(8)) * 0.25 : 1);
       const eye = add(on[0], facing(back + o, p), rooms[0] * 0.9);
       const sees = this.map.ray(eye, norm(sub(add(k, [0, 1.3, 0]), eye)), min(far, 8)) >= min(far, 8) * 0.9 ? 1 : 0;
       let cars = 0;
-      at.forEach((q, i) => { if (i < 8 && this.parked(add(on[i], facing(back + o, p), max(0.7, rooms[i])), on[i], q, s)) cars += 0.6; });
+      at.forEach((q, i) => { if (i < min(n, 8) && this.parked(add(on[i], facing(back + o, p), max(0.7, rooms[i])), on[i], q, s)) cars += 0.6; });
       way[2] = room * 1.6 - abs(abs(o) - off) * 1.3 - abs(p - 0.24) * 1.6 + sees * 0.8 - cars;
     };
     for (const o of [off, -off, off * 1.5, -off * 1.5, off * 2.2, -off * 2.2, PI, 1, -1, 2.4, -2.4, 0.5, -0.5]) for (const p of [0.24, 0.05, 0.5, 0.95]) ways.push([o, p, 0]);
     // All of them looked at once over, then the best few with care.
-    for (const w of ways) score(w, SIDES.slice(0, 1));
+    for (const w of ways) score(w, SIDES.slice(0, 1), 8);
     ways.sort((a, b) => b[2] - a[2]).length = 6;
-    for (const w of ways) score(w, SIDES);
+    for (const w of ways) score(w, SIDES.slice(0, 4), on.length);
     const [o, p] = ways.reduce((a, w) => (w[2] > a[2] ? w : a));
     leg.yaw = back + o;
     leg.pitch = p;
@@ -1476,7 +1485,9 @@ class Film {
     const a = max(leg.from, this.kill.start - 200);
     const step = max(25, (leg.to + 200 - a) / 140);
     const n = Math.ceil((leg.to + 200 - a) / step) + 1;
-    const raw = Array.from({ length: n }, (_, i) => { const q = a + i * step; return this.room(this.aimed(q, leg), facing(leg.yaw + this.swing(q, leg), leg.pitch), 9); });
+    const path = Array.from({ length: n }, (_, i) => this.aimed(a + i * step, leg));
+    const along = this.map.near(path, 9.5);
+    const raw = path.map((p, i) => this.room(p, facing(leg.yaw + this.swing(a + i * step, leg), leg.pitch), 9, SIDES, along));
     const by = round(300 / step);
     const over = (rows, how) => rows.map((_, i) => how(rows.slice(max(0, i - by), i + by + 1)));
     leg.rooms = { a, step, rows: over(over(raw, (w) => min(...w)), (w) => w.reduce((x, y) => x + y, 0) / w.length) };
