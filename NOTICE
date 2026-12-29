@@ -60,6 +60,10 @@ plan (Starter, 2026-11-04 and 2026-11-06) and cut by tools/voice.sh.
 The theme (crates/client/assets/sound/music) is ours: made with ElevenLabs'
 music model on a paid plan (Starter, 2026-11-04).
 
+Siege's card pictures (crates/client/assets/cards) are ours: built and
+rendered by rule in tools/cards.py, with no mesh, photograph or font of
+anybody's in them.
+
 Fonts (crates/client/assets/fonts, FONTS.md), CC0 1.0:
   - Unitblock, by GGBotNet (ggbot.net, github.com/ggbotnet/fonts-cc0)
   - Aileron, by Sora Sagano (dotcolon.net/fonts/aileron), "No Rights

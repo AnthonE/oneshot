@@ -889,7 +889,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
                 scores::setup,
                 scope::setup.after(hud::setup),
                 visor::setup.after(hud::setup),
-                cards::setup.after(hud::setup),
+                cards::setup.after(hud::setup).after(scores::setup),
                 words::setup.after(hud::setup),
                 hints::setup.after(hud::setup),
                 marks::setup.after(visor::setup),
