@@ -49,9 +49,6 @@ const REWIND: u32 = (MAX_DEPTH_Q8 >> 8) + 1;
 const SHIELD_STEP: i32 = 5;
 /// Minions kept, the nearest.
 const MINIONS: usize = 8;
-/// How long before the chain's first kill the killer's own view of those they
-/// kill begins: further back everyone is where they were.
-const SEEN_MS: u32 = 2_000;
 /// How much of the way to lying as its ground does a hull rocks each frame.
 const ROCK: f32 = 0.35;
 /// How often the killer's way there is looked at, for the map round it.
@@ -421,29 +418,39 @@ impl<'a> Sketch<'a> {
         })
     }
 
-    /// Those the killer kills, where the killer saw them.
+    /// Those the killer kills, where the killer saw them, all through: each
+    /// life of theirs as late as at the kill that ended it, one the killer had
+    /// no part in as at their last.
     fn seen(&self, j: &mut Json, own: &[(&Frame, &Event)]) {
-        let first = own.first().map_or(self.k.tick, |(f, _)| f.tick);
-        let from = first.saturating_sub(ticks(SEEN_MS));
+        let mut who: Vec<usize> = own.iter().map(|(_, e)| e.b as usize).collect();
+        who.sort_unstable();
+        who.dedup();
         j.list("seen");
-        for (dies, e) in own {
-            let (q, run) = (e.b as usize, dies.men[e.b as usize].run);
-            let depth = self.depth(dies.tick, q);
-            let Some(last) = self.seen_at(dies.tick, q, depth) else {
+        for q in who {
+            // Each death by the killer: the life it ended, its tick, how late
+            // they saw it, and where they saw it last.
+            let ends: Vec<(u16, u32, u32, Man, f32)> = own
+                .iter()
+                .filter(|(_, e)| e.b as usize == q)
+                .filter_map(|(f, _)| {
+                    let depth = self.depth(f.tick, q);
+                    let last = self.seen_at(f.tick, q, depth)?;
+                    Some((f.men[q].run, f.tick, depth, last, drop_under(&self.w.map, last.pos)))
+                })
+                .collect();
+            let Some(&(_, _, late, ..)) = ends.last() else {
                 continue;
             };
-            let drop = drop_under(&self.w.map, last.pos);
             let runs = self.runs(CLOSE, |f| {
-                if f.men[q].run != run || f.tick < from {
-                    return None;
-                }
-                if f.tick >= dies.tick {
+                let run = f.men[q].run;
+                let end = ends.iter().find(|e| e.0 == run);
+                if let Some(&(_, dies, _, last, drop)) = end.filter(|e| f.tick >= e.1) {
                     let mut m = Man { f: DEAD, ..last };
-                    m.pos.y -= fallen(secs(f.tick - dies.tick), drop);
-                    return Some(((), m));
+                    m.pos.y -= fallen(secs(f.tick - dies), drop);
+                    return Some((run, m));
                 }
-                let m = self.seen_at(f.tick, q, depth).filter(|m| m.run == run)?;
-                Some(((), m))
+                let m = self.seen_at(f.tick, q, end.map_or(late, |e| e.2))?;
+                (m.seated && m.run == run).then_some((run, m))
             });
             for (t, _, men) in runs {
                 j.open(b'{');

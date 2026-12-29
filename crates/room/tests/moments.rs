@@ -223,6 +223,15 @@ fn the_kills_cut_are_the_kills_told_and_read_as_the_world_was() {
         assert!(near(&body, was.victim.1, 1.0));
         let seen = at(&v["seen"], victim, 0.0, 6).expect("the victim as seen");
 
+        // In the killer's eyes all along, but for the moment a new life takes
+        // to reach them.
+        let (mut all, mut gone) = (0, 0);
+        for k in 0..=((2_500 - int(&v["from"])) * 32 / 1000) {
+            all += 1;
+            gone += at(&v["seen"], victim, int(&v["from"]) as f64 + k as f64 * 31.25, 6).is_none() as u32;
+        }
+        assert!(gone * 20 < all, "{gone} of {all} frames without them");
+
         // The round that killed ends on them as the killer saw them, who may
         // have run on since.
         let cause = was.fell.cause;
