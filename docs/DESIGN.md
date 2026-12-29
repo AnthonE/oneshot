@@ -722,7 +722,7 @@ its base. Casual.
 - **Bots** in Siege's seats aim worse than elsewhere, so people decide it.
 - **Longer than Halo's:** 25 minutes, then two minutes of sudden death with
   every core open, then the side that broke more wins; level on that, the side
-  that spent longer in the other's rings (operator, 2026-12-29). Respawn starts at
+  that spent longer overloading the other's (operator, 2026-12-29). Respawn starts at
   Halo's 3 s and grows a second every 4 minutes played, to 9 s, and is 9 s
   in sudden death (`World::respawn_ticks`), so a late push can be answered.
 - No motion tracker and no minimap, as every mode (§1).

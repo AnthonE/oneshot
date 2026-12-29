@@ -149,10 +149,11 @@ pub fn tip(r: &Rules) -> Option<&'static str> {
         .then_some("Generators shoot back: go in behind your minions, play your cards")
 }
 
-/// What settles it if it ends level, where something does (`World::end`).
+/// What settles it if the clock ends it level, where something does
+/// (`World::end`).
 pub fn level(r: &Rules) -> Option<&'static str> {
-    r.siege
-        .then_some("Level on generators at the end? The side longer in the other's rings wins")
+    (r.siege && r.time_limit_ms > 0)
+        .then_some("Level on generators at the end? The side that spent more time breaking them wins")
 }
 
 fn counted(n: u32, what: &str) -> String {

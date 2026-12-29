@@ -41,9 +41,14 @@ const FEED_ROWS: usize = FEED_LINES + 2;
 const FEED_PARTS: usize = 3;
 /// The USE prompt: how far down the screen, a share, and its key's cap.
 const PROMPT_TOP_PCT: f32 = 58.0;
-/// On a touchscreen Siege's offer has that place (`cards.rs`): then it is
-/// over the crosshair, under the ring's bar (`marks::foot`).
-const PROMPT_OVER_PCT: f32 = 41.0;
+/// On a touchscreen Siege's offer has that place (`cards.rs`): then its top
+/// is this far over the middle, over the crosshair and under the ring's bar
+/// (`marks::BAR_OVER_PX`).
+const PROMPT_OVER_PX: f32 = 66.0;
+/// The middle's line: how far down the screen, a share, and in the countdown,
+/// under the opening banner's three lines (`words::BANNER_TOP_PCT`).
+const CENTER_TOP_PCT: f32 = 30.0;
+const CENTER_COUNT_PCT: f32 = 34.0;
 pub const KEY_BG: Color = Color::srgba(0.02, 0.05, 0.1, 0.45);
 pub const KEY_EDGE: Color = Color::srgba(0.74, 0.88, 1.0, 0.55);
 const HIT_S: f32 = 0.22;
@@ -469,9 +474,9 @@ pub struct ScoreNum(pub u8);
 pub struct ScoreSwatch(pub u8);
 #[derive(Component)]
 pub struct ScoreFill(pub u8);
-/// In Siege, the side's time in the other's rings, over its bar.
+/// In Siege, the side's time breaking the other's rings, over its bar.
 #[derive(Component)]
-pub struct ScoreRings(pub u8);
+pub struct ScoreBreaking(pub u8);
 #[derive(Component)]
 pub struct ScoreMine(pub u8);
 #[derive(Component)]
@@ -481,16 +486,20 @@ pub struct FeedText;
 pub struct FeedPart(pub usize);
 #[derive(Component)]
 pub struct CenterText;
+#[derive(Component)]
+pub struct CenterRow;
 /// The middle's lines on the end report (`medals::carnage`), which lies over
 /// the middle: who won, and the next match.
 #[derive(Component)]
 pub struct ReportText;
 #[derive(Component)]
 pub struct NetText;
-/// What USE would take here (`items::offer`): the row, the key on its
-/// cap, the verb, and the gun.
+/// What USE would take here (`items::offer`): the row and its place on the
+/// screen, the key on its cap, the verb, and the gun.
 #[derive(Component)]
 pub struct PromptRow;
+#[derive(Component)]
+pub struct PromptPlace;
 #[derive(Component)]
 pub struct PromptKey;
 #[derive(Component)]
@@ -726,7 +735,7 @@ fn score_row(c: &mut ChildSpawnerCommands, i: u8) {
                         ..default()
                     },
                     children![(
-                        ScoreRings(i),
+                        ScoreBreaking(i),
                         tinted(crate::ui::bold(WHOSE_PX), INK),
                         TextLayout::new_with_no_wrap(),
                     )],
@@ -993,10 +1002,11 @@ pub fn setup(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             width: Val::Percent(100.0),
-            top: Val::Percent(30.0),
+            top: Val::Percent(CENTER_TOP_PCT),
             justify_content: JustifyContent::Center,
             ..default()
         },
+        CenterRow,
         children![(CenterText, text(crate::ui::display(26.0)))],
     ));
     // Under the crosshair: what USE would take, small: the key on a cap,
@@ -1010,6 +1020,7 @@ pub fn setup(mut commands: Commands) {
             justify_content: JustifyContent::Center,
             ..default()
         },
+        PromptPlace,
         children![(
             PromptRow,
             Node {
@@ -1534,6 +1545,7 @@ pub fn draw(
     time: Res<Time>,
     st: Res<HudState>,
     mut arc: Query<(&mut Node, &mut UiTransform, &mut BackgroundColor), With<HurtArc>>,
+    mut middle: Query<&mut Node, (With<CenterRow>, Without<HurtArc>)>,
     mut texts: Query<(&mut Text, Option<&CenterText>, Option<&NetText>, Option<&ReportText>)>,
     mut reticle: Query<&mut Visibility, With<Reticle>>,
     mut hitmark: Query<(&mut Visibility, &mut UiTransform), (With<HitMark>, Without<Reticle>, Without<HurtArc>)>,
@@ -1567,6 +1579,13 @@ pub fn draw(
     // Dead: who did it, then (with the scoreboard up) the count.
     let snap = core.latest();
     let clock = snap.clock as f32 / TICK_HZ as f32;
+    if let Ok(mut n) = middle.single_mut() {
+        let count = core.phase() == Phase::Countdown;
+        let top = Val::Percent(if count { CENTER_COUNT_PCT } else { CENTER_TOP_PCT });
+        if n.top != top {
+            n.top = top;
+        }
+    }
     center.clear();
     match core.phase() {
         // Held at its start: someone is still loading (`room::LOAD_WAIT_MS`).
@@ -2173,17 +2192,17 @@ pub struct CornerText {
     rung: Option<(i32, i32)>,
     /// Each row's score, and whose it is.
     rows: [Option<(i32, &'static str)>; 2],
-    /// Siege: each row's seconds in the other side's rings, and whether they
-    /// are what has it ahead, the two level on what they broke (`World::end`).
-    rings: [Option<(u16, bool)>; 2],
+    /// Siege: each row's seconds breaking the other side's rings, from the
+    /// first of anybody's, and whether they are what has it ahead.
+    breaking: [Option<(u16, bool)>; 2],
     scale: u32,
 }
 
 /// Bottom right: the clock while the match runs, the map (and in gun game
 /// the rung and the gun next), and two score rows. On sides: ours and
-/// theirs, said so, the leader on top (in Siege with its time in the other's
-/// rings, which settles a match level on what was broken). Alone: the leader
-/// on top, and us under it (or whoever's second, when the leader is us).
+/// theirs, said so, the leader on top (in Siege with its time breaking the
+/// other's rings, which settles a match level on what was broken). Alone: the
+/// leader on top, and us under it (or whoever's second, when the leader is us).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn corner(
     link: NonSend<crate::LinkRes>,
@@ -2196,9 +2215,9 @@ pub fn corner(
             Option<&ScoreNum>,
             Option<&ScoreWhose>,
         ),
-        Without<ScoreRings>,
+        Without<ScoreBreaking>,
     >,
-    mut times: Query<(&ScoreRings, &mut Text, &mut TextFont, &mut TextColor)>,
+    mut times: Query<(&ScoreBreaking, &mut Text, &mut TextFont, &mut TextColor)>,
     mut rows: Query<(&ScoreRow, &mut Node), Without<ScoreFill>>,
     mut swatches: Query<(&ScoreSwatch, &mut ImageNode), Without<ScoreFill>>,
     mut fills: Query<(&ScoreFill, &mut Node, &mut ImageNode), (Without<ScoreRow>, Without<ScoreSwatch>)>,
@@ -2256,12 +2275,23 @@ pub fn corner(
         (false, true) => "YOU",
         (false, false) => "",
     };
+    // Siege's time breaking the other side's rings: what puts a side ahead
+    // when the clock ends it level (`World::end`), so not with no clock, nor
+    // once a core's fall has. What has ended it, the end says.
+    let secs = |ours: bool| siege.on.then(|| siege.pushed[(siege.team ^ !ours as u8) as usize & 1]);
+    let settles = timed && !siege.rings.iter().any(|r| r.core && r.broken);
+    let won = |ours: bool| {
+        let over = siege.on && core.phase() == Phase::Over;
+        over && snap.winner == (core.team & 1) ^ !ours as u8
+    };
     // The leader on top.
     let shown = &mut rows_at[..n_shown];
-    let in_rings = |ours: bool| siege.on.then(|| siege.pushed[(siege.team ^ !ours as u8) as usize & 1]);
-    shown.sort_by_key(|&(v, _, me)| (-v, in_rings(me).map(core::cmp::Reverse), !me));
+    shown.sort_by_key(|&(v, _, me)| {
+        let longer = secs(me).filter(|_| settles).map(core::cmp::Reverse);
+        (-v, !won(me), longer, !me)
+    });
     let shown = &*shown;
-    let level = shown.len() == 2 && shown[0].0 == shown[1].0;
+    let level = settles && shown.len() == 2 && shown[0].0 == shown[1].0;
     let text = CornerText {
         clock: (playing && timed).then(|| clock.max(0.0) as u32),
         sudden: if siege.on && siege.sudden {
@@ -2272,10 +2302,10 @@ pub fn corner(
         map: s.map_id,
         rung: core.rules.gun_game.then(|| (score(core.slot), limit)),
         rows: [0, 1].map(|k| shown.get(k).map(|r| (r.0, word(r.2)))),
-        rings: [0, 1].map(|k| {
+        breaking: [0, 1].map(|k| {
             let ours = shown.get(k)?.2;
-            let secs = in_rings(ours)?;
-            Some((secs, level && Some(secs) > in_rings(!ours)))
+            let (a, b) = (secs(ours)?, secs(!ours)?);
+            (a.max(b) > 0).then_some((a, level && a > b))
         }),
         scale: scale.0.to_bits(),
     };
@@ -2314,8 +2344,8 @@ pub fn corner(
             set_text(&mut t, v);
         }
         for (r, mut t, mut font, mut ink) in &mut times {
-            let of = text.rings[r.0 as usize & 1];
-            let v = of.map_or_else(String::new, |(secs, _)| format!("{} IN RINGS", mmss(secs as f32)));
+            let of = text.breaking[r.0 as usize & 1];
+            let v = of.map_or_else(String::new, |(secs, _)| format!("{} BREAKING", mmss(secs as f32)));
             set_text(&mut t, v);
             font.font_size = crate::words::legible(WHOSE_PX, scale.0);
             let ahead = of.is_some_and(|(_, ahead)| ahead);
@@ -2472,12 +2502,13 @@ pub fn prompt(
     link: NonSend<crate::LinkRes>,
     (binds, touch): (Res<crate::binds::Binds>, Res<crate::touch::Touch>),
     seen: Res<crate::Seen>,
-    mut row: Query<(&mut Visibility, &mut Node), With<PromptRow>>,
+    mut row: Query<&mut Visibility, With<PromptRow>>,
+    mut place: Query<&mut Node, With<PromptPlace>>,
     mut q: Query<
         (&mut Text, &mut Node, Option<&PromptKey>, Option<&PromptVerb>),
         (
             Or<(With<PromptKey>, With<PromptVerb>, With<PromptText>)>,
-            Without<PromptRow>,
+            Without<PromptPlace>,
         ),
     >,
     mut said: Local<Option<(&'static str, crate::items::Offer)>>,
@@ -2489,11 +2520,16 @@ pub fn prompt(
         .then(|| crate::items::offer(&s.core, &seen.vehicles))
         .flatten()
         .map(|what| (key, what));
-    if let Ok((_, mut n)) = row.single_mut() {
+    if let Ok(mut n) = place.single_mut() {
         let over = touch.on && s.core.own().0.offer_left > 0;
-        let top = Val::Percent(if over { PROMPT_OVER_PCT } else { PROMPT_TOP_PCT });
-        if n.top != top {
-            n.top = top;
+        let (top, up) = if over {
+            (50.0, -PROMPT_OVER_PX)
+        } else {
+            (PROMPT_TOP_PCT, 0.0)
+        };
+        let (top, up) = (Val::Percent(top), Val::Px(up));
+        if (n.top, n.margin.top) != (top, up) {
+            (n.top, n.margin.top) = (top, up);
         }
     }
     // Written when it changes, not a fresh line a frame.
@@ -2501,7 +2537,7 @@ pub fn prompt(
         return;
     }
     *said = offer;
-    if let Ok((mut v, _)) = row.single_mut() {
+    if let Ok(mut v) = row.single_mut() {
         v.set_if_neq(if offer.is_some() {
             Visibility::Inherited
         } else {

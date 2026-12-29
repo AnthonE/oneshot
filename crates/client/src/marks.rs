@@ -281,17 +281,22 @@ pub fn ended(snap: &proto::Snapshot, team: u8, won: Option<bool>) -> String {
         None if broke == 0 => "time ran out, no generator broken".into(),
         None => format!("time ran out, level: {broke} broken each"),
         Some(_) if most > least => format!("time ran out, generators broken {most} to {least}"),
-        // Level on what was broken: the side longer in the other's rings
-        // (`World::end`), told in whole seconds.
-        Some(_) => {
+        // Level on what was broken: the side longer breaking the other's
+        // rings (`World::end`), told in whole seconds.
+        Some(we) => {
             let t = |s: u16| format!("{}:{:02}", s / 60, s % 60);
+            let who = if we {
+                "you spent longer breaking theirs"
+            } else {
+                "they spent longer breaking yours"
+            };
             let (a, b) = (snap.pushed[0].max(snap.pushed[1]), snap.pushed[0].min(snap.pushed[1]));
             let by = if a == b {
                 "by under a second".into()
             } else {
                 format!("{} to {}", t(a), t(b))
             };
-            format!("level on generators, longer in their rings wins: {by}")
+            format!("level on generators, {who}, {by}")
         }
     }
 }
@@ -1636,12 +1641,12 @@ mod tests {
         x.pushed = [125, 61];
         assert_eq!(
             ended(&x, 0, Some(true)),
-            "level on generators, longer in their rings wins: 2:05 to 1:01"
+            "level on generators, you spent longer breaking theirs, 2:05 to 1:01"
         );
         x.pushed = [61, 61];
         assert_eq!(
             ended(&x, 1, Some(false)),
-            "level on generators, longer in their rings wins: by under a second"
+            "level on generators, they spent longer breaking yours, by under a second"
         );
         x.nodes[7].broken = true;
         assert_eq!(ended(&x, 0, Some(true)), "their core is broken");
