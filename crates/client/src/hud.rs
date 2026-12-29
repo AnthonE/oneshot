@@ -1438,6 +1438,7 @@ pub fn on_events(
                 victim,
                 cause,
                 head,
+                ..
             } => {
                 let me = if st.awaited { NOBODY } else { me };
                 let how = crate::tally::how(*cause);
