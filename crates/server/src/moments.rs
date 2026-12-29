@@ -506,6 +506,11 @@ pub fn start(
     caps: Caps,
 ) -> Result<(Arc<Moments>, Queue, mpsc::Sender<Note>), String> {
     let (m, queue, notes, work) = made(dir, page, links, caps)?;
+    for d in [m.new_dir(), m.kept_dir()] {
+        if let Err(e) = std::fs::create_dir_all(&d) {
+            eprintln!("oneshot: moments: {}: {e}: no links", d.display());
+        }
+    }
     let on = m.clone();
     std::thread::Builder::new()
         .name("moments".into())
@@ -560,11 +565,6 @@ fn made(
         queued_bytes: AtomicU64::new(0),
         cards: Mutex::new(VecDeque::new()),
     });
-    for d in [m.new_dir(), m.kept_dir()] {
-        if let Err(e) = std::fs::create_dir_all(&d) {
-            eprintln!("oneshot: moments: {}: {e}: no links", d.display());
-        }
-    }
     Ok((m.clone(), Queue { m, tx }, note, work))
 }
 
@@ -1043,8 +1043,13 @@ mod tests {
         assert!(m.waiting(0, true).is_none(), "past the last {most}: never cut");
         assert!(matches!(m.waiting(1, false), Some((_, false))));
         assert!(matches!(m.waiting(2, true), Some((_, false))));
+        // While it plays: what the feed told everybody, no metres, and none of
+        // the killer's own medals.
+        let title = |id| m.waiting(id, false).unwrap().0.title;
+        assert_eq!(title(1), format!("{ODD}'s Triple Kill, Sniper Rifle"));
         notes.send(Note::Over("a".into())).unwrap();
         assert!(matches!(m.waiting(1, false), Some((_, true))));
+        assert_eq!(title(1), format!("{ODD}'s Triple Kill, Sniper Rifle, 84 m"));
         assert!(matches!(m.waiting(9_000, false), Some((_, false))));
         assert_eq!(m.board().forget("a"), Some(vec![2]), "whose link was opened");
         assert!(m.waiting(2, false).is_none());

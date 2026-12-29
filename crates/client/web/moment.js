@@ -2202,11 +2202,13 @@ export function openMoment(o) {
     if (closed) return;
     let res = null;
     let body = null;
+    // The page's own first ask, once: if it failed, so has what it said.
+    const first = o.first;
+    o.first = null;
     try {
       // A network that never answers is one that failed.
-      const asked = (failed === 0 && o.first) || o.src.then((at) => fetch(at));
+      const asked = first || o.src.then((at) => fetch(at));
       res = await Promise.race([asked, new Promise((_, no) => { setTimeout(no, 12000); })]);
-      o.first = null;
       body = res.status === 200 || res.status === 202 ? await res.json() : null;
     } catch { res = null; }
     if (closed || kill) return;

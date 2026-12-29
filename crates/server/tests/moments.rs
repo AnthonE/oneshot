@@ -281,12 +281,9 @@ async fn a_kill_has_its_link_from_the_moment_it_falls() {
     assert_eq!(p.kills.len(), 2);
     let g = get(&h, &file).await;
     assert_eq!((g.code, g.body.as_str()), (202, r#"{"wait":"cut"}"#));
-    // While it played the card said no more than the feed: how far off the
-    // killer stood is for afterwards.
+    // Whole now: how far off the killer stood was not for those still in it
+    // (`moments.rs`'s own test).
     let card = get(&h, &link).await.body;
-    let (then, now) = (title(&first.body), title(&card));
-    let far = |t: &str| t.split(' ').any(|w| w.trim_end_matches(',') == "m");
-    assert!(!far(&then) && far(&now), "{then} / {now}");
 
     // Ready, and its card is the one the chats have.
     GATE.store(true, Relaxed);
