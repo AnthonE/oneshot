@@ -24,7 +24,7 @@ use sim::world::{Phase, ProjKind, World};
 
 use super::film::{drop_under, fallen, secs, Film, Frame, Hull, Man, CROUCHED, DEAD};
 use super::json::Json;
-use super::place::{self, cm};
+use super::place::{self, cm, Round};
 use super::{enemys, seats, Info, Moment};
 use crate::medals::{Medals, MULTI_MS};
 use crate::replay::{Cursor, Next};
@@ -52,6 +52,8 @@ const MINIONS: usize = 8;
 /// How long before the chain's first kill the killer's own view of those they
 /// kill begins: further back everyone is where they were.
 const SEEN_MS: u32 = 2_000;
+/// How much of the way to lying as its ground does a hull rocks each frame.
+const ROCK: f32 = 0.35;
 /// How often the killer's way there is looked at, for the map round it.
 const PATH: u32 = TICK_HZ / 2;
 
@@ -120,9 +122,8 @@ pub fn cut(replay: &[u8], log: &[u8], info: &Info, each: &mut dyn FnMut(Moment))
         film.see(&w, w.tick >= from, played);
         while let Some((k, _)) = left.next_if(|(k, _)| k.to() == w.tick) {
             let id = named::id(&commit, k.tick, k.killer as u8, k.victim as u8);
-            let sketch = Sketch { k, film: &film, w: &w }
-                .write(id, info)
-                .ok_or("a kill with no film")?;
+            let sketch = Sketch::new(k, &film, &w).and_then(|s| s.write(id, info));
+            let sketch = sketch.ok_or("a kill with no film")?;
             each(Moment { id, sketch });
         }
     }
@@ -248,9 +249,21 @@ struct Sketch<'a> {
     k: &'a Kill,
     film: &'a Film,
     w: &'a World,
+    /// What of the map is in it. What never comes there is left out.
+    near: Round,
 }
 
-impl Sketch<'_> {
+impl<'a> Sketch<'a> {
+    fn new(k: &'a Kill, film: &'a Film, w: &'a World) -> Option<Sketch<'a>> {
+        let at = film.at(k.tick)?;
+        let path: Vec<V3> = (k.from()..=k.to())
+            .step_by(PATH as usize)
+            .filter_map(|t| Some(film.at(t)?.men[k.killer].pos))
+            .collect();
+        let near = Round::new(&w.map, [at.men[k.killer].pos, at.men[k.victim].pos], &path);
+        Some(Sketch { k, film, w, near })
+    }
+
     fn write(&self, id: u64, info: &Info) -> Option<Vec<u8>> {
         let k = self.k;
         let at = self.film.at(k.tick)?;
@@ -283,13 +296,8 @@ impl Sketch<'_> {
         self.rounds(&mut j);
         self.hulls(&mut j);
         self.siege(&mut j, at);
-        let path: Vec<V3> = (k.from()..=k.to())
-            .step_by(PATH as usize)
-            .filter_map(|t| Some(self.film.at(t)?.men[k.killer].pos))
-            .collect();
         j.key("map");
-        let two = [at.men[k.killer].pos, at.men[k.victim].pos];
-        place::write(&mut j, &self.w.map, two, &path);
+        place::write(&mut j, &self.w.map, &self.near);
         j.close(b'}');
         Some(j.0)
     }
@@ -371,6 +379,9 @@ impl Sketch<'_> {
         for s in 0..MAX_FIGHTERS {
             let step = if close(s) { CLOSE } else { REST };
             for (t, _, men) in self.runs(step, |f| f.men[s].seated.then(|| (f.men[s].run, f.men[s]))) {
+                if !men.iter().any(|m| self.near.holds(m.pos)) {
+                    continue;
+                }
                 j.open(b'{');
                 j.key_num("s", s as i32);
                 self.head_of_run(j, step, t);
@@ -494,6 +505,9 @@ impl Sketch<'_> {
                 // What flies is in `rounds`: here it only leaves the gun.
                 let ray = e.c as usize >= arms::COUNT || arm(e.c as u8).kind.ray();
                 let end = if ray { e.end } else { e.pos };
+                if !self.near.holds(e.pos) && !self.near.holds(end) {
+                    continue;
+                }
                 // Whom it hurt is told right after it.
                 let hit = match f.events.get(i + 1) {
                     Some(h) if ray && h.kind == Ev::Hit && h.a == e.a => 1 + (h.part >= 2) as i32,
@@ -508,7 +522,10 @@ impl Sketch<'_> {
         }
         j.close(b']');
         j.list("blasts");
-        for (f, e) in self.events().filter(|(_, e)| e.kind == Ev::Blast) {
+        for (f, e) in self
+            .events()
+            .filter(|(_, e)| e.kind == Ev::Blast && self.near.holds(e.pos))
+        {
             let (kind, r) = blast(e.c);
             j.open(b'[');
             j.num(self.k.ms(f.tick));
@@ -556,6 +573,9 @@ impl Sketch<'_> {
                 Some(((f.tick - p.age as u32, p.kind as u8, p.owner), (p.kind, p.pos)))
             });
             for (t, (_, _, owner), ps) in runs {
+                if !ps.iter().any(|(_, p)| self.near.holds(*p)) {
+                    continue;
+                }
                 j.open(b'{');
                 j.key_text("kind", shell(ps[0].0));
                 j.key_num("s", owner as i32);
@@ -575,6 +595,9 @@ impl Sketch<'_> {
                 let h = f.hulls[i];
                 h.on.then_some(((h.driver, h.team), h))
             }) {
+                if !hulls.iter().any(|h| self.near.holds(h.pos)) {
+                    continue;
+                }
                 let h = hulls[0];
                 let still = hulls.iter().all(|x| x.pos == h.pos && x.yaw == h.yaw);
                 j.open(b'{');
@@ -593,15 +616,20 @@ impl Sketch<'_> {
                 let b = spec(h.kind);
                 j.key("size");
                 j.row([cm(b.half_l), cm(b.h * 0.5), cm(b.half_w)]);
+                let mut lean = lean(&self.w.map, &h);
                 if still {
                     // One frame a second, to the end of it.
                     let secs = (hulls.len() as u32 * REST).div_ceil(STILL) as usize;
                     self.head_of_run(j, STILL, t);
-                    let f = lie(&self.w.map, &h);
-                    (0..=secs).for_each(|_| j.nums(f));
+                    (0..=secs).for_each(|_| hull(j, &h, lean));
                 } else {
                     self.head_of_run(j, REST, t);
-                    hulls.iter().for_each(|h| j.nums(lie(&self.w.map, h)));
+                    for h in &hulls {
+                        // It rocks over a bump, never snaps.
+                        let to = self::lean(&self.w.map, h);
+                        lean = [0, 1].map(|i| lean[i] + (to[i] - lean[i]) * ROCK);
+                        hull(j, h, lean);
+                    }
                 }
                 j.close(b']');
                 j.close(b'}');
@@ -616,7 +644,7 @@ impl Sketch<'_> {
         let two = [at.men[self.k.killer].pos, at.men[self.k.victim].pos];
         let mut near = Vec::new();
         for i in 0..at.minions.len() {
-            for r in self.runs(MINION, |f| f.minions[i].on.then_some((f.minions[i].team, f.minions[i]))) {
+            for r in self.runs(MINION, |f| f.minions[i].on.then_some((f.minions[i].run, f.minions[i]))) {
                 let d =
                     r.2.iter()
                         .flat_map(|m| two.map(|p| (m.pos - p).len()))
@@ -627,9 +655,9 @@ impl Sketch<'_> {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(MINIONS);
         j.list("minions");
-        for (_, (t, team, ms)) in near {
+        for (_, (t, _, ms)) in near {
             j.open(b'{');
-            j.key_num("team", team as i32);
+            j.key_num("team", ms[0].team as i32);
             self.head_of_run(j, MINION, t);
             j.nums(
                 ms.iter()
@@ -664,26 +692,29 @@ fn man(j: &mut Json, m: &Man) {
     j.nums([cm(m.pos.x), cm(m.pos.y), cm(m.pos.z), turns(m.yaw), tilt(m.pitch), m.f]);
 }
 
-/// A hull's frame. How it lies on the ground is nobody's in the sim (its
-/// hitbox stands upright): read here off the floor under its ends and sides.
-fn lie(m: &Map, h: &Hull) -> [i32; 6] {
-    let (mut pitch, mut roll) = (tilt(h.pitch), 0);
-    if h.grounded && h.kind != FLIER {
-        let b = spec(h.kind);
-        let (sn, cs) = sim::geom::yaw_sincos(h.yaw);
-        let (ahead, right) = (V3::new(cs, 0.0, sn), V3::new(-sn, 0.0, cs));
-        // The rise a metre between two places as far off either way; a step
-        // up is a wall to it, not a slope.
-        let slope = |to: V3, off: f32| {
-            let y = |p: V3| m.floor(p.x, p.z, 0.0, h.pos.y + off * 0.7);
-            let rise = y(h.pos + to * off) - y(h.pos + to * -off);
-            let deg = (rise / (2.0 * off)).atan().to_degrees();
-            (deg.clamp(-35.0, 35.0) * 100.0).round() as i32
-        };
-        pitch = slope(ahead, b.half_l * 0.7);
-        roll = -slope(right, b.half_w * 0.8);
+/// How a hull lies on the ground, its nose up and its right side down, in
+/// degrees. Nobody's in the sim (its hitbox stands upright): read here off
+/// the floor under its ends and sides.
+fn lean(m: &Map, h: &Hull) -> [f32; 2] {
+    if !h.grounded || h.kind == FLIER {
+        return [0.0; 2];
     }
-    [cm(h.pos.x), cm(h.pos.y), cm(h.pos.z), turns(h.yaw), pitch, roll]
+    let b = spec(h.kind);
+    let (sn, cs) = sim::geom::yaw_sincos(h.yaw);
+    // The rise a metre between two places `off` either way; up onto a wall
+    // is no slope.
+    let slope = |x: f32, z: f32, off: f32| {
+        let y = |k: f32| m.floor(h.pos.x + x * k, h.pos.z + z * k, 0.0, h.pos.y + off * 0.7);
+        let rise = (y(off) - y(-off)).clamp(-off, off);
+        (rise / (2.0 * off)).atan().to_degrees()
+    };
+    [slope(cs, sn, b.half_l * 0.7), -slope(-sn, cs, b.half_w * 0.8)]
+}
+
+fn hull(j: &mut Json, h: &Hull, lean: [f32; 2]) {
+    let [nose, side] = lean.map(|d| (d * 100.0).round() as i32);
+    let pitch = if h.kind == FLIER { tilt(h.pitch) } else { nose };
+    j.nums([cm(h.pos.x), cm(h.pos.y), cm(h.pos.z), turns(h.yaw), pitch, side]);
 }
 
 fn shell(k: ProjKind) -> &'static str {

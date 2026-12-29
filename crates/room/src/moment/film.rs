@@ -23,6 +23,8 @@ pub const HIDDEN: i32 = 64;
 
 /// How far under a body its floor is looked for, m.
 const DROP_M: f32 = 40.0;
+/// Further than this in a tick no minion goes, m.
+const STRIDE_M: f32 = 1.0;
 
 #[derive(Clone, Copy, Default)]
 pub struct Man {
@@ -66,6 +68,8 @@ pub struct Hull {
 #[derive(Clone, Copy, Default)]
 pub struct Walker {
     pub on: bool,
+    /// One more for each that takes this slot.
+    pub run: u16,
     pub team: u8,
     pub pos: V3,
     pub yaw: u16,
@@ -110,6 +114,7 @@ pub struct Film {
     /// Each dead body's tick of death and drop. The world leaves it where it
     /// died, in the air too; here it falls.
     down: [Option<(u32, f32)>; MAX_FIGHTERS],
+    walkers: [Walker; MAX_MINIONS],
 }
 
 impl Film {
@@ -123,6 +128,18 @@ impl Film {
         }
         for (s, r) in self.runs.iter_mut().enumerate() {
             *r += (w.jumped[s] == w.tick) as u16;
+        }
+        for (was, m) in self.walkers.iter_mut().zip(&w.minions) {
+            // Nobody says so when one falls and another takes its slot at
+            // once: it is somewhere else.
+            let same = m.alive && was.on && (m.body.pos - was.pos).len() < STRIDE_M;
+            *was = Walker {
+                on: m.alive,
+                run: was.run.wrapping_add(!same as u16),
+                team: m.team,
+                pos: m.body.pos,
+                yaw: m.yaw,
+            };
         }
         if !keep {
             self.down = [None; MAX_FIGHTERS];
@@ -142,15 +159,7 @@ impl Film {
             men,
             shells: w.proj.live().map(shell).collect(),
             hulls: core::array::from_fn(|i| hull(w, i)),
-            minions: w.minions[..walkers]
-                .iter()
-                .map(|m| Walker {
-                    on: m.alive,
-                    team: m.team,
-                    pos: m.body.pos,
-                    yaw: m.yaw,
-                })
-                .collect(),
+            minions: self.walkers[..walkers].to_vec(),
             broken: w.nodes.iter().enumerate().map(|(n, x)| (x.broken as u16) << n).sum(),
             lag: *w.lag(),
             events: w
@@ -185,7 +194,11 @@ impl Film {
             (IN_AIR, !f.body.grounded && f.ride == 0),
             (
                 SCOPED,
-                f.last_buttons & ZOOM != 0 && f.gun().arm != NONE && arm(f.gun().arm).zoom > 1 && f.reload == 0,
+                f.ride == 0
+                    && f.last_buttons & ZOOM != 0
+                    && f.gun().arm != NONE
+                    && arm(f.gun().arm).zoom > 1
+                    && f.reload == 0,
             ),
             (RELOADING, f.reload > 0 || f.left_reload > 0),
             (RIDING, f.ride != 0),

@@ -230,7 +230,7 @@ fn samples(dir: &str, only: Option<&str>) {
         best(40, of, |v| {
             let c = cause(v);
             let ok = c == Cause::Melee as u16 || c == Cause::Behind as u16;
-            (ok && v["kill"]["victim"] == rude).then(|| 1.0 + (c == Cause::Behind as u16) as u8 as f64)
+            (ok && v["kill"]["victim"] == rude).then_some(1.0 + (c == Cause::Behind as u16) as u8 as f64)
         })
     };
     keep("melee", &|| (0..8).find_map(struck));

@@ -32,10 +32,22 @@ fn bearing(x: f32, z: f32) -> i32 {
     ((z.atan2(x).to_degrees() * 100.0).round() as i32).rem_euclid(36_000)
 }
 
-/// What is kept: discs in x and z.
-struct Round(Vec<(V3, f32)>);
+/// The part of the map kept: discs in x and z.
+pub struct Round(Vec<(V3, f32)>);
 
 impl Round {
+    /// Round `two`, and round the killer's `path` to there.
+    pub fn new(m: &Map, two: [V3; 2], path: &[V3]) -> Round {
+        let r = if m.big() { ROUND_BIG_M } else { ROUND_M };
+        let two = two.iter().map(|&p| (p, r));
+        Round(two.chain(path.iter().map(|&p| (p, PATH_M))).collect())
+    }
+
+    /// Whether `p` is over it: who isn't has nothing under their feet.
+    pub fn holds(&self, p: V3) -> bool {
+        self.0.iter().any(|&(c, r)| (p - c).flat().len() <= r)
+    }
+
     fn touches(&self, b: &Aabb) -> bool {
         self.0.iter().any(|&(c, r)| {
             let dx = c.x - c.x.clamp(b.min.x, b.max.x);
@@ -60,15 +72,8 @@ impl Round {
     }
 }
 
-/// `m` round `two`, and round the killer's `path` there.
-pub fn write(j: &mut Json, m: &Map, two: [V3; 2], path: &[V3]) {
-    let r = if m.big() { ROUND_BIG_M } else { ROUND_M };
-    let near = Round(
-        two.iter()
-            .map(|&p| (p, r))
-            .chain(path.iter().map(|&p| (p, PATH_M)))
-            .collect(),
-    );
+/// The map, as much of it as `near` keeps.
+pub fn write(j: &mut Json, m: &Map, near: &Round) {
     j.open(b'{');
     j.key_num("id", m.id as i32);
     j.key_text("name", m.name);
@@ -126,7 +131,7 @@ pub fn write(j: &mut Json, m: &Map, two: [V3; 2], path: &[V3]) {
     }
     j.close(b']');
     j.key("ground");
-    ground(j, m, &near);
+    ground(j, m, near);
     j.close(b'}');
 }
 
@@ -311,7 +316,7 @@ mod tests {
             let out = s + (c - s) * (30.0 / (c - s).len()).min(1.0);
             for two in [[c, c], [s, out]] {
                 let mut j = Json::default();
-                write(&mut j, &m, two, &[]);
+                write(&mut j, &m, &Round::new(&m, two, &[]));
                 let v: Value = serde_json::from_slice(&j.0).expect("JSON");
                 assert_eq!(v["void"].is_null(), m.void == f32::NEG_INFINITY);
                 let step = v["ground"]["step"].as_f64().map_or(0.0, |s| s as f32 / 100.0);
