@@ -940,7 +940,7 @@ mod tests {
         });
         assert_eq!(Card::read(sketch.to_string().as_bytes()), Some(card.clone()));
         assert_eq!(Card::read(b"{}"), None);
-        let (m, ..) = made(dir("card"), Some("https://game.example/play"), None, Caps::default()).unwrap();
+        let (m, ..) = made(PathBuf::new(), Some("https://game.example/play"), None, Caps::default()).unwrap();
         let page = m.page_of("028t5cy4tqkff", Some(&card));
         assert!(!page.contains("<img"), "{page}");
         for said in [
@@ -977,7 +977,7 @@ mod tests {
 
     #[test]
     fn the_board_keeps_what_will_be_cut_and_lets_a_match_go_whole() {
-        let (m, _queue, notes, _work) = made(dir("board"), None, None, Caps::default()).unwrap();
+        let (m, _queue, notes, _work) = made(PathBuf::new(), None, None, Caps::default()).unwrap();
         let most = moment::KEPT as u64;
         for id in 0..most + 1 {
             notes.send(note("a", id)).unwrap();
@@ -1000,7 +1000,7 @@ mod tests {
 
     #[test]
     fn past_the_queues_caps_a_match_gets_no_links_and_its_ids_go() {
-        let (m, queue, notes, work) = made(dir("queue"), None, None, Caps::default()).unwrap();
+        let (m, queue, notes, work) = made(PathBuf::new(), None, None, Caps::default()).unwrap();
         for i in 0..QUEUE_MATCHES + 1 {
             notes.send(note(&i.to_string(), i)).unwrap();
             queue.push(job(&i.to_string(), 10));
@@ -1008,7 +1008,7 @@ mod tests {
         assert_eq!((work.try_iter().count() as u64, m.counts().refused), (QUEUE_MATCHES, 1));
         assert!(m.waiting(0, false).is_some() && m.waiting(QUEUE_MATCHES, false).is_none());
 
-        let (m, queue, notes, work) = made(dir("queue"), None, None, Caps::default()).unwrap();
+        let (m, queue, notes, work) = made(PathBuf::new(), None, None, Caps::default()).unwrap();
         for (i, bytes) in [QUEUE_BYTES as usize - 5, 10, 5, 0].into_iter().enumerate() {
             notes.send(note(&i.to_string(), i as u64)).unwrap();
             queue.push(job(&i.to_string(), bytes));
