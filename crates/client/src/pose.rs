@@ -40,6 +40,15 @@
 //! at its controls, looking the way it points. `craftfly=` puts it under
 //! way along its nose, metres a second, and `craftturn=` turns it, radians
 //! a second (`fly`): its lean, its engines' flames at speed, its trails.
+//!
+//! `siege=1` stands Siege's machines where the map has them (`nodes.rs`),
+//! whole; or a letter each says how it is, red's three generators and core,
+//! then blue's: `w` whole (a core: behind its shield), `a` attacked, `c`
+//! contested, `f` wound back, `b` broken, `o` a core laid open, as in
+//! `siege=wabowcfw`; `siegeload=` how far those are overloaded (0 to 1, 0.6).
+//! `siegerow=x,0,z` stands all eight in a row from there instead,
+//! `siegestep=x,0,z` apart (9 m along x). `minions=x,0,z` stands three of
+//! each side's minions abreast there, facing `minionyaw=`.
 
 use bevy::prelude::*;
 use client_net::core::Drawn;
@@ -104,6 +113,8 @@ pub struct View {
     /// It is under way: how fast along its nose, m/s, and how fast it turns,
     /// rad/s (`craftfly=`, `craftturn=`), from when the screen is there.
     pub craft_fly: (f32, f32),
+    /// Siege's nodes and minions (`siege=`, `minions=`).
+    pub siege: Option<crate::nodes::Posed>,
 }
 
 /// A ball of plasma for the picture (`look/fx/plasma.rs`), standing at `look`:
@@ -134,6 +145,9 @@ pub fn stand_orb(
 const CIRCLE_M: f32 = 8.0;
 /// What `craftcam` looks at with no `craftaim`: the craft's middle.
 const CRAFT_AIM: Vec3 = Vec3::new(0.0, 0.8, 0.0);
+
+/// How far apart Siege's nodes stand in a row (`siegerow=`).
+const SIEGE_STEP: Vec3 = Vec3::new(9.0, 0.0, 0.0);
 
 impl View {
     /// The camera's eye and what it looks at: as given, or in the craft's
@@ -259,6 +273,16 @@ impl Pose {
             craft_cam: vec("craftcam").map(|c| (c, vec("craftaim").unwrap_or(CRAFT_AIM))),
             craft_chase: get("craftchase", 0.0) != 0.0,
             craft_fly: (get("craftfly", 0.0), get("craftturn", 0.0)),
+            siege: q
+                .trim_start_matches('?')
+                .split('&')
+                .filter_map(|kv| kv.split_once('='))
+                .find(|(k, _)| *k == "siege")
+                .map(|(_, states)| crate::nodes::Posed {
+                    row: vec("siegerow").map(|at| (at, vec("siegestep").unwrap_or(SIEGE_STEP))),
+                    wave: vec("minions").map(|at| (at, get("minionyaw", 0.0))),
+                    ..crate::nodes::Posed::parse(states, get("siegeload", 0.6))
+                }),
         };
         // A rider stands where the sim mounts one.
         let mount = view.truck.zip(view.seat).map(|((at, yaw), seat)| {

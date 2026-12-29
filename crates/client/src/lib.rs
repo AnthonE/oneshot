@@ -561,8 +561,6 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     .init_resource::<items::Items>()
     .init_resource::<flags::Flags>()
     .init_resource::<siege::Siege>()
-    .init_resource::<nodes::Nodes>()
-    .init_resource::<nodes::Minions>()
     .init_resource::<challenges::Challenges>()
     .init_resource::<look::rag::Blows>()
     .init_resource::<look::rag::OwnRag>()
@@ -603,6 +601,8 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     .add_plugins(look::truck::plugin)
     .add_plugins(look::turret::plugin)
     .add_plugins(look::craft::plugin)
+    // Siege's generators, cores and minions (`nodes.rs`).
+    .add_plugins(nodes::plugin)
     .add_plugins(look::cloud_sea::plugin)
     .add_plugins(look::isle_stone::plugin)
     .add_plugins(look::snow_stone::plugin)
