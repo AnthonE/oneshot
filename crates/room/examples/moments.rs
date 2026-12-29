@@ -164,7 +164,7 @@ fn best(n: u64, of: impl Fn(u64) -> Match, good: impl Fn(&Value) -> Option<f64>)
             let v: Value = serde_json::from_slice(&m.sketch).expect("JSON");
             if let Some(g) = good(&v) {
                 if best.as_ref().is_none_or(|b| g > b.0) {
-                    println!("  seed {seed}: {g:.0} {} {} m", v["kill"]["line"], v["kill"]["dist"]);
+                    println!("  seed {seed}: {g:.0} {} {} cm", v["kill"]["line"], v["kill"]["dist"]);
                     best = Some((g, m.sketch));
                 }
             }
@@ -183,15 +183,20 @@ fn has(v: &Value, medal: &str) -> bool {
         .is_some_and(|a| a.iter().any(|m| m == medal))
 }
 
-fn samples(dir: &str) {
-    let keep = |name: &str, s: Option<Vec<u8>>| match s {
-        Some(s) => {
-            let to = format!("{dir}/{name}.json");
-            std::fs::write(format!("{to}.part"), &s).expect("write");
-            std::fs::rename(format!("{to}.part"), &to).expect("rename");
-            println!("{to}: {} B", s.len());
+fn samples(dir: &str, only: Option<&str>) {
+    let keep = |name: &str, s: &dyn Fn() -> Option<Vec<u8>>| {
+        if only.is_some_and(|o| o != name) {
+            return;
         }
-        None => println!("{name}: none found"),
+        match s() {
+            Some(s) => {
+                let to = format!("{dir}/{name}.json");
+                std::fs::write(format!("{to}.part"), &s).expect("write");
+                std::fs::rename(format!("{to}.part"), &to).expect("rename");
+                println!("{to}: {} B", s.len());
+            }
+            None => println!("{name}: none found"),
+        }
     };
     let cause = |v: &Value| v["kill"]["cause"].as_u64().unwrap_or(0) as u16;
     let far_head = |v: &Value| {
@@ -199,12 +204,10 @@ fn samples(dir: &str) {
         let ok = cause(v) == arms::SNIPER as u16 && k["head"] == true;
         ok.then(|| n(&k["dist"]))
     };
-    keep(
-        "sniper",
-        best(8, |s| play("Big Team Slayer", 3, Rules::big_team(), s, None), far_head),
-    );
-    keep(
-        "triple",
+    keep("sniper", &|| {
+        best(8, |s| play("Big Team Slayer", 3, Rules::big_team(), s, None), far_head)
+    });
+    keep("triple", &|| {
         best(
             40,
             |s| play("4v4 Slayer", 6, Rules::team_slayer(), s, None),
@@ -219,23 +222,19 @@ fn samples(dir: &str) {
                 let up = !has(v, "Kill from the Grave") && cause(v) < arms::COUNT as u16;
                 (has(v, "Triple Kill") && chain == 3 && nade && up).then(|| n(&v["kill"]["dist"]) + 1.0)
             },
-        ),
-    );
-    keep(
-        "melee",
-        best(
-            30,
-            |s| play("4v4 Slayer", 0, Rules::team_slayer(), s, Some(4)),
-            |v| {
-                let c = cause(v);
-                let ok = c == Cause::Melee as u16 || c == Cause::Behind as u16;
-                // Of the one with the rude name, for the page to say.
-                (ok && v["kill"]["victim"] == 4).then(|| 1.0 + (c == Cause::Behind as u16) as u8 as f64)
-            },
-        ),
-    );
-    keep(
-        "truck",
+        )
+    });
+    // Of the one with the rude name, for the page to say it.
+    let struck = |rude: usize| {
+        let of = |s| play("4v4 Slayer", 2, Rules::team_slayer(), s, Some(rude));
+        best(40, of, |v| {
+            let c = cause(v);
+            let ok = c == Cause::Melee as u16 || c == Cause::Behind as u16;
+            (ok && v["kill"]["victim"] == rude).then(|| 1.0 + (c == Cause::Behind as u16) as u8 as f64)
+        })
+    };
+    keep("melee", &|| (0..8).find_map(struck));
+    keep("truck", &|| {
         best(
             4,
             |s| play("Big Team Slayer", 3, Rules::big_team(), s, None),
@@ -244,16 +243,15 @@ fn samples(dir: &str) {
                 c if c == Cause::Minigun as u16 => Some(1.0),
                 _ => None,
             },
-        ),
-    );
-    keep(
-        "siege",
+        )
+    });
+    keep("siege", &|| {
         best(
             1,
             |s| play("Siege", 9, Rules::siege(), s, None),
             |v| Some(v["minions"].as_array()?.len() as f64 * 10.0 + v["kill"]["medals"].as_array()?.len() as f64),
-        ),
-    );
+        )
+    });
 }
 
 fn cost() {
@@ -289,7 +287,8 @@ fn cost() {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["samples", dir] => samples(dir),
+        ["samples", dir] => samples(dir, None),
+        ["samples", dir, only] => samples(dir, Some(only)),
         _ => cost(),
     }
 }
