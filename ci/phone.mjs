@@ -70,11 +70,14 @@ try {
   // The stick pushed a while: we walk. Forward, back, left and right, each
   // the way it was pushed (forward is where we face: 0 is +x, growing toward
   // +z; right a quarter turn on). A spawn boxed in walks nowhere far, but
-  // still the right way.
+  // still the right way; a page drawing slowly is pushed for longer than we
+  // ask, so one that goes far must have had the time to (RUN is 6.86 m/s).
   let walked = 0;
+  let pace = 0;
   let right = 0;
   for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
     const a = await st();
+    const t = Date.now();
     await down([[STICK[0], STICK[1], 1]]);
     for (let i = 1; i <= 6; i++) { await move([[STICK[0] + 10 * i * dx, STICK[1] + 10 * i * dy, 1]]); await page.waitForTimeout(50); }
     await page.waitForTimeout(1000);
@@ -87,12 +90,13 @@ try {
     const [mx, mz] = [b.pos[0] - a.pos[0], b.pos[2] - a.pos[2]];
     if (a.alive && b.alive && Math.abs(b.yaw - a.yaw) < 0.2) {
       walked = Math.max(walked, Math.hypot(mx, mz));
+      pace = Math.max(pace, (Math.hypot(mx, mz) * 1000) / (Date.now() - t));
       if (mx * way[0] + mz * way[1] > 0.005) right++;
     }
     if (process.env.PHONE_DEBUG) console.log('stick', dx, dy, JSON.stringify(a), JSON.stringify(b));
   }
-  check(`the stick walked us ${walked.toFixed(2)} m at most, ${right} of 4 pushes the way pushed`,
-    walked < 20 && (right === 4 || walked > 1.5));
+  check(`the stick walked us ${walked.toFixed(2)} m at most, ${pace.toFixed(1)} m/s, ${right} of 4 pushes the way pushed`,
+    (walked < 20 || pace < 7) && (right === 4 || walked > 1.5));
   // 100 px across the right half: about 40 degrees at the default speed.
   await page.waitForTimeout(500);
   const c = await st();
