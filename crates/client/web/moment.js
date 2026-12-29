@@ -28,6 +28,8 @@ const FLARE = 260;
 // Round the kill: how far off, and how fast it turns by itself (rad/s).
 const AROUND = 5.2;
 const TURN = 0.14;
+// The fastest a pair of eyes turns (rad/ms).
+const WHIP = 0.013;
 // Two kills this near are looked round as one, metres.
 const NEAR = 6;
 // The eye over the feet, metres.
@@ -1374,10 +1376,12 @@ class Film {
     this.targets = [...kill.kills, ...(kill.kills.some((x) => x[1] === killer && abs(x[0]) < 2) ? [] : [[0, killer, victim]])].filter((x) => x[1] === killer && kill.chain.some((c) => abs(c - x[0]) < 2))
       .map((x) => ({ t: x[0], s: x[2], p: (kill.body(x[2], x[0]) ?? this.deadAt).p }))
       .sort((a, b) => a.t - b.t || (a.s === victim) - (b.s === victim));
-    // When each has been looked at long enough: well before the next falls.
+    // When each has been looked at long enough: once the next is there to be
+    // seen, and well before he falls.
     this.targets.forEach((x, i) => {
       const next = this.targets[i + 1];
-      x.till = next ? max(min(x.t + 700, next.t - 600), min(x.t, next.t - 350)) : 1e9;
+      const there = next ? this.life(next.s, next.t)?.t ?? -1e9 : 0;
+      x.till = next ? max(min(max(x.t + 700, there + 60), next.t - 600), min(x.t, next.t - 350)) : 1e9;
     });
     this.far = len(sub(v, k));
     this.light(v, k);
@@ -1407,7 +1411,8 @@ class Film {
     this.legsOf = [];
     this.targets.forEach((x, i) => {
       const last = this.targets[i - 1];
-      if (last && len(sub(x.p, last.p)) <= NEAR) { this.legsOf[this.legsOf.length - 1].of.push(x); return; }
+      const then = last && Kill.read(this.life(x.s, x.t) ?? { count: 0 }, last.t + 250);
+      if (last && then && len(sub(x.p, last.p)) <= NEAR && hypot(then[0] - last.p[0], then[2] - last.p[2]) <= NEAR) { this.legsOf[this.legsOf.length - 1].of.push(x); return; }
       this.legsOf.push({ from: last ? last.till : -1e9, of: [x] });
     });
     this.legsOf.forEach((leg, i) => {
@@ -1441,28 +1446,44 @@ class Film {
     const far = len(sub(v, k));
     const back = atan2(k[2] - v[2], k[0] - v[0]);
     const off = mix(1.35, 0.62, ease((far - 2) / 12));
-    const at = [-600, -300, 0, 300, 700, 1200].map((q) => clamp(t + q, max(leg.from, this.kill.start), leg.to));
+    // What it must have room for most is the kill and the fall, then the rest.
+    const at = [0, -300, -150, 100, 200, 300, 500, 800, -500, -800, -1100, -1400, 1200].map((q) => clamp(t + q, max(leg.from, this.kill.start), leg.to));
     const on = at.map((q) => this.aimed(q, leg));
-    let best = -1e9;
-    leg.yaw = back + off;
-    leg.pitch = 0.24;
-    for (const o of [off, -off, off * 1.5, -off * 1.5, off * 2.2, -off * 2.2, PI]) for (const p of [0.24, 0.5, 0.95]) {
-      const rooms = on.map((q, i) => this.room(q, facing(back + o + swung(at[i]) - swung(t), p), AROUND, SIDES.slice(1, 4)));
-      const room = min(...rooms) * 0.7 + rooms.reduce((a, r) => a + r, 0) / rooms.length * 0.3;
-      const eye = add(on[2], facing(back + o, p), room * 0.9);
+    const ways = [];
+    const score = (way, sides) => {
+      const [o, p] = way;
+      const rooms = on.map((q, i) => this.room(q, facing(back + o + swung(at[i]) - swung(t), p), AROUND, sides));
+      const mean = (a) => a.reduce((x, y) => x + min(y, 4.5), 0) / a.length;
+      const room = min(...rooms.slice(0, 8)) * 0.5 + mean(rooms.slice(0, 8)) * 0.25 + mean(rooms.slice(8)) * 0.25;
+      const eye = add(on[0], facing(back + o, p), rooms[0] * 0.9);
       const sees = this.map.ray(eye, norm(sub(add(k, [0, 1.3, 0]), eye)), min(far, 8)) >= min(far, 8) * 0.9 ? 1 : 0;
       let cars = 0;
-      at.forEach((q, i) => { if (this.parked(add(on[i], facing(back + o, p), max(0.7, rooms[i])), on[i], q, s)) cars += 1.2; });
-      const score = room * 1.4 - abs(abs(o) - off) * 1.3 - p * 1.5 + sees * 0.8 - cars;
-      if (score > best) { best = score; leg.yaw = back + o; leg.pitch = p; }
-    }
+      at.forEach((q, i) => { if (i < 8 && this.parked(add(on[i], facing(back + o, p), max(0.7, rooms[i])), on[i], q, s)) cars += 0.6; });
+      way[2] = room * 1.6 - abs(abs(o) - off) * 1.3 - abs(p - 0.24) * 1.6 + sees * 0.8 - cars;
+    };
+    for (const o of [off, -off, off * 1.5, -off * 1.5, off * 2.2, -off * 2.2, PI]) for (const p of [0.24, 0.05, 0.5, 0.95]) ways.push([o, p, 0]);
+    // All of them looked at once over, then the best few with care.
+    for (const w of ways) score(w, SIDES.slice(0, 1));
+    ways.sort((a, b) => b[2] - a[2]).length = 6;
+    for (const w of ways) score(w, SIDES);
+    const [o, p] = ways.reduce((a, w) => (w[2] > a[2] ? w : a));
+    leg.yaw = back + o;
+    leg.pitch = p;
     // The room there is all the way along, the least of what is near in time
     // and then smoothed: a pillar passing behind it is no jolt.
-    const [a, b] = [max(leg.from, this.kill.start - 200), leg.to + 200];
-    const n = Math.ceil((b - a) / 100) + 1;
-    const raw = Array.from({ length: n }, (_, i) => { const q = a + i * 100; return this.room(this.aimed(q, leg), facing(leg.yaw + this.swing(q, leg), leg.pitch), 9); });
-    const over = (rows, how) => rows.map((_, i) => how(rows.slice(max(0, i - 3), i + 4)));
-    leg.rooms = { a, rows: over(over(raw, (w) => min(...w)), (w) => w.reduce((x, y) => x + y, 0) / w.length) };
+    const a = max(leg.from, this.kill.start - 200);
+    const step = max(25, (leg.to + 200 - a) / 140);
+    const n = Math.ceil((leg.to + 200 - a) / step) + 1;
+    const raw = Array.from({ length: n }, (_, i) => { const q = a + i * step; return this.room(this.aimed(q, leg), facing(leg.yaw + this.swing(q, leg), leg.pitch), 9); });
+    const by = round(300 / step);
+    const over = (rows, how) => rows.map((_, i) => how(rows.slice(max(0, i - by), i + by + 1)));
+    leg.rooms = { a, step, rows: over(over(raw, (w) => min(...w)), (w) => w.reduce((x, y) => x + y, 0) / w.length) };
+  }
+
+  // The room there is at `t` for the way it goes by itself.
+  roomy(t, { rooms: { a, step, rows } }) {
+    const q = clamp((t - a) / step, 0, rows.length - 1.001);
+    return mix(rows[floor(q)], rows[floor(q) + 1], q - floor(q));
   }
 
   // Whether something driven (but by `but`) stands between `a` and `b` at `t`.
@@ -1485,9 +1506,13 @@ class Film {
   // How seat `s` lies, `null` standing: the way it was thrown and how far a
   // wall lets it go, worked out once.
   fall(s, t, seen) {
-    const k = this.kill.death(s, t);
     const b = this.kill.body(s, t, seen);
-    if (!b || !(b.f & DEAD || k)) return null;
+    if (!b) return null;
+    // Its frames say so a blink before the kill does; and not by what felled
+    // him in the life before.
+    let k = this.kill.death(s, b.f & DEAD ? t + 35 : t);
+    if (k && k[0] < (this.life(s, t)?.t ?? -1e9) - 40) k = null;
+    if (!(b.f & DEAD || k)) return null;
     if (!k) return { age: 1e5, dir: [1, 0, 0], tilt: 0, p: b.p, floor: b.p[1] };
     if (!(b.f & DEAD) && t - k[0] > 200) return null;
     const key = `${s} ${k[0]} ${seen ? 1 : 0}`;
@@ -1545,7 +1570,17 @@ class Film {
     for (let i = 0; i < 6; i++) low += (this.kill.body(s, t - i * 30)?.f ?? b.f) & CROUCHED ? 1 / 6 : 0;
     const eye = add(b.p, [0, mix(EYE, EYE_LOW, low), 0]);
     const down = stood ? null : this.fall(s, t);
-    let fwd = facing(b.yaw ?? 0, b.pitch ?? 0);
+    // A turn no neck could make is made in a tenth of a second, but where he
+    // aims as he shoots is just where he aims.
+    const still = this.kill.kills.reduce((a, k) => (k[1] === s ? min(a, max(k[0] === 0 ? 0 : 35, abs(k[0] - t) / 2)) : a), 90);
+    let [yaw, sum, tilt, n] = [null, 0, 0, 0];
+    for (let i = -3; i <= 3; i++) {
+      const q = this.kill.body(s, s === this.kill.killer && t <= 0 ? min(t + i * still / 3, 0) : t + i * still / 3);
+      if (!q || len(sub(q.p, b.p)) > 3) continue;
+      yaw = yaw === null ? q.yaw : yaw + wrap(q.yaw - yaw);
+      sum += yaw; tilt += q.pitch; n++;
+    }
+    let fwd = n ? facing(sum / n, tilt / n) : facing(b.yaw ?? 0, b.pitch ?? 0);
     let up = [0, 1, 0];
     if (down) {
       const k = clamp(down.age / FALL, 0, 1);
@@ -1563,7 +1598,7 @@ class Film {
       // He may turn away the next instant: the eye stays with who fell.
       const shot = this.kill.body(s, 0) ?? b;
       const fallen = this.fall(this.kill.victim, now, true);
-      const to = fallen ? norm(sub(add(add(fallen.p, fallen.dir, 0.5 * ease(fallen.age / FALL)), [0, mix(1.3, 0.4, ease(fallen.age / FALL)), 0]), eye)) : fwd;
+      const to = fallen ? norm(sub(this.middle(fallen), eye)) : fwd;
       fwd = norm(lerp3(facing(shot.yaw, shot.pitch), to, 0.85 * ease(now / 700)));
     }
     return this.basis(eye, fwd, up, b, null);
@@ -1574,20 +1609,27 @@ class Film {
   // dies.
   stop(t) {
     const { kill } = this;
+    const by = (far, q) => far * (1 - exp(-q / far));
     if (this.steps === undefined) {
       const next = kill.kills.find((k) => k[2] === kill.killer && k[0] > 0);
-      const f = this.fall(kill.victim, 800, true) ?? this.fall(kill.victim, 100, true);
-      const lies = f && add([f.p[0], f.floor + 0.35 + sin(f.tilt), f.p[2]], f.dir, 1);
-      const clear = (at) => {
-        const e = lies && kill.body(kill.killer, at);
-        if (!e) return false;
-        const d = sub(lies, add(e.p, [0, EYE, 0]));
-        return this.map.ray(add(e.p, [0, EYE, 0]), norm(d), len(d)) > len(d) - 0.3;
-      };
-      this.steps = [280, 120, 30].find(clear) ?? 280;
       this.dies = next ? next[0] - 20 : 1e9;
+      const hid = (far) => [50, 120, 250, 450, 800].filter((q) => {
+        const f = this.fall(kill.victim, q, true);
+        const e = kill.body(kill.killer, by(far, q));
+        if (!f || !e) return false;
+        const eye = add(e.p, [0, EYE, 0]);
+        const d = sub(this.middle(f), eye);
+        return this.map.ray(eye, norm(d), len(d)) < len(d) - 0.3;
+      }).length;
+      this.steps = [280, 120, 30, 5].reduce((a, far) => (hid(far) < hid(a) ? far : a), 280);
     }
-    return min(this.steps * (1 - exp(-t / this.steps)), this.dies);
+    return min(by(this.steps, t), this.dies);
+  }
+
+  // The middle of somebody falling or fallen (`fall`).
+  middle(f) {
+    const k = ease(f.age / FALL);
+    return add(add(f.p, f.dir, 0.9 * k), [0, mix(1.2, 0.35 + 0.9 * sin(f.tilt), k), 0]);
   }
 
   // The camera turned toward `p`, only as far as has it well in the picture:
@@ -1610,6 +1652,18 @@ class Film {
       if (fits(this.basis(cam.eye, norm(lerp3(cam.fwd, to, m)), [0, 1, 0]))) b = m; else a = m;
     }
     return { ...cam, ...this.basis(cam.eye, norm(lerp3(cam.fwd, to, b * k)), [0, 1, 0], cam.b, cam.down) };
+  }
+
+  // The eyes turned no faster than can be followed, from where they were.
+  steady(cam, t) {
+    const { at, cut, fwd } = this.eyed ?? { at: 1e9 };
+    const dt = abs(t - at);
+    if (dt < 100 && cut === this.cut) {
+      const [most, turned] = [WHIP * max(dt, 1), Math.acos(clamp(dot(fwd, cam.fwd), -1, 1))];
+      if (turned > most) cam = { ...cam, ...this.basis(cam.eye, norm(lerp3(fwd, cam.fwd, most / turned)), cam.down ? cam.up : [0, 1, 0], cam.b, cam.down) };
+    }
+    this.eyed = { at: t, cut: this.cut, fwd: cam.fwd };
+    return cam;
   }
 
   // At the wheel: from behind and over what seat `s` drives.
@@ -1676,11 +1730,13 @@ class Film {
       cam = this.eyes(killer, t);
       own = killer;
       // Who he is after: each of the chain in turn.
-      const x = this.targets.find((q) => q.till === 1e9 || t < min(q.t + 300, q.till));
+      const n = this.targets.findIndex((q) => q.till === 1e9 || t < min(q.t + 300, q.till));
+      const [was, x] = [this.targets[n - 1], this.targets[n]];
+      const since = was ? min(was.t + 300, was.till) : -1e9;
       const last = x.till === 1e9;
       const them = kill.body(x.s, min(t, x.t), true) ?? kill.body(x.s, x.t, true) ?? this.deadAt;
       const d = max(1, len(sub(them.p, cam.eye)));
-      const near = (from, long) => ease((t - x.t + from) / long) * (last ? 1 : 1 - ease((t - min(x.t + 60, x.till - 240)) / 240));
+      const near = (from, long) => min(ease((t - x.t + from) / long), ease((t - since) / 300)) * (last ? 1 : 1 - ease((t - min(x.t + 60, x.till - 240)) / 240));
       if (cam.b.f & RIDING && !cam.down) {
         own = null;
         cam = this.chase(cam, killer, t > 0 ? this.stop(t) : t);
@@ -1697,7 +1753,7 @@ class Film {
       }
       if (!cam.down) {
         const lies = t >= x.t && this.fall(x.s, t, true);
-        const p = lies ? add(add(lies.p, lies.dir, 0.8 * ease(lies.age / FALL)), [0, mix(1.2, 0.3 + sin(lies.tilt), ease(lies.age / FALL)), 0]) : add(them.p, [0, 1.2, 0]);
+        const p = lies ? this.middle(lies) : add(them.p, [0, 1.2, 0]);
         cam = this.bring(cam, p, fov, cy, near(720, 400));
       }
       if (scope || d > 26) focus = them.p;
@@ -1723,19 +1779,16 @@ class Film {
       // Upright it stands further off a kill hand to hand, to have both in.
       const want = clamp(AROUND * big * turn.zoom * (upright ? mix(1.6, 1.12, ease((this.far - 2) / 4)) : 1), 1.6, 16);
       // Pulled in by a wall behind it: as was worked out for the way it goes
-      // by itself, and by what is there.
-      let room = this.room(target, out, want);
-      if (!turn.held) {
-        const q = clamp((t - leg.rooms.a) / 100, 0, leg.rooms.rows.length - 1.001);
-        room = min(room, mix(leg.rooms.rows[floor(q)], leg.rooms.rows[floor(q) + 1], q - floor(q)));
-      }
+      // by itself, or by what is there.
+      let room = turn.held || turn.pitch || turn.zoom !== 1 ? this.room(target, out, want) : min(want, this.roomy(t, leg));
       const dt = abs(t - (this.roomAt ?? 1e9));
       if (dt < 100 && this.cut === i) room = mix(this.pulled, room, 1 - exp(-max(dt, 4) / (room < this.pulled ? 50 : 160)));
       [this.pulled, this.roomAt, this.cut] = [room, t, i];
-      cam = this.basis(add(target, out, max(0.7, room)), out.map((q) => -q), [0, 1, 0], null, null);
+      cam = this.basis(add(target, out, max(0.4, room)), out.map((q) => -q), [0, 1, 0], null, null);
       // Close to, it takes in more.
       fov = base * mix(1.3, 0.82, ease((this.pulled - 1) / 3));
     }
+    if (camera !== 'around') cam = this.steady(cam, t);
     return { ...cam, fov, cy, upright, own, scope, haze, focus, reach };
   }
 
@@ -1824,7 +1877,7 @@ class Film {
     const cam = this.view(t, camera, { yaw: 0, pitch: 0, zoom: 1, held: false });
     st.look(cam);
     const f = this.fall(s, t, eyes);
-    const p = f ? add(add(f.p, f.dir, 1.0 * ease(f.age / FALL)), [0, mix(1.2, 0.35 + sin(f.tilt), ease(f.age / FALL)), 0]) : add(b.p, [0, b.f & CROUCHED ? 0.8 : 1.3, 0]);
+    const p = f ? this.middle(f) : add(b.p, [0, b.f & CROUCHED ? 0.8 : 1.3, 0]);
     const q = st.screen(p);
     const { clientWidth: w, clientHeight: h } = st.canvas;
     if (!q || q[0] < 0 || q[0] > w || q[1] < 0 || q[1] > h * 0.66 || 1.8 / (2 * st.ty * q[2]) < 1 / 40) return false;
@@ -1849,7 +1902,8 @@ class Film {
     const own = camera === 'eyes' ? kill.killer : camera === 'victim' ? kill.victim : null;
     const first = camera === 'victim' ? 0 : kill.chain[0];
     const start = max(kill.start, this.life(own ?? this.targets[0].s, first)?.t ?? kill.start);
-    for (let t = start; t < first - 200; t += 100) {
+    for (let t = start; t < first - 400; t += 100) {
+      if (camera === 'around' && this.roomy(t, this.legsOf[0]) < 2) continue;
       for (const s of kill.runs.keys()) if (s !== own && this.sees(t, camera, s)) return max(start, t - 300);
     }
     return max(start, first - 500);
