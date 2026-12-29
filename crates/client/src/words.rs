@@ -149,6 +149,12 @@ pub fn tip(r: &Rules) -> Option<&'static str> {
         .then_some("Generators shoot back: go in behind your minions, play your cards")
 }
 
+/// What settles it if it ends level, where something does (`World::end`).
+pub fn level(r: &Rules) -> Option<&'static str> {
+    r.siege
+        .then_some("Level on generators at the end? The side longer in the other's rings wins")
+}
+
 fn counted(n: u32, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
@@ -249,7 +255,7 @@ pub fn brief(p: &mut ChildSpawnerCommands, s: &Session, hands: &Hands, scale: f3
         ));
     }
     p.spawn(ui::strong(goal(r), legible(GOAL_PX, scale), ui::TEXT_COLOR));
-    if let Some(t) = tip(r) {
+    for t in [tip(r), level(r)].into_iter().flatten() {
         p.spawn(ui::strong(t, legible(KEY_PX, scale), ui::DIM));
     }
     if s.watch {

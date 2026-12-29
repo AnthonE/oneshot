@@ -228,14 +228,19 @@ fn time_runs_out_and_it_is_sudden_death_with_every_core_open() {
     assert_eq!(w.winner, 0);
 
     // Nobody settles it: over at the end of sudden death, the side that
-    // broke more ahead. Blue loaded red's generator a little; nobody broke
-    // one: a draw.
-    let mut w = quiet_with(rules);
-    for _ in 0..ticks(2_000) + ticks(SIEGE_SUDDEN_DEATH_MS) + 2 {
-        idle(&mut w);
+    // broke more ahead; level, the side that spent longer in the other's
+    // rings; nobody in any, a draw.
+    for (reds, blues, want) in [(0, 0, NO_WINNER), (900, 600, 0), (300, 600, 1)] {
+        let mut w = quiet_with(rules);
+        for t in 0..ticks(2_000) + ticks(SIEGE_SUDDEN_DEATH_MS) + 2 {
+            w.fighters[0].body.pos = if t < reds { at[BLUE_CORE - 1] } else { AWAY };
+            w.fighters[1].body.pos = if t < blues { at[0] } else { AWAY };
+            idle(&mut w);
+        }
+        assert_eq!(w.phase, Phase::Over);
+        assert_eq!(w.score[..2], [0, 0], "nothing broken");
+        assert_eq!(w.winner, want, "red pushed {reds} ticks, blue {blues}: {:?}", w.pushed);
     }
-    assert_eq!(w.phase, Phase::Over);
-    assert_eq!(w.winner, NO_WINNER);
 }
 
 #[test]

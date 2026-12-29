@@ -469,6 +469,9 @@ pub struct ScoreNum(pub u8);
 pub struct ScoreSwatch(pub u8);
 #[derive(Component)]
 pub struct ScoreFill(pub u8);
+/// In Siege, the side's time in the other's rings, over its bar.
+#[derive(Component)]
+pub struct ScoreRings(pub u8);
 #[derive(Component)]
 pub struct ScoreMine(pub u8);
 #[derive(Component)]
@@ -710,7 +713,24 @@ fn score_row(c: &mut ChildSpawnerCommands, i: u8) {
                         ..default()
                     },
                     plate::image(plate::FILL, OTHER),
-                )
+                ),
+                (
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::ZERO,
+                        top: Val::ZERO,
+                        width: Val::Percent(100.0),
+                        height: Val::Percent(100.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    children![(
+                        ScoreRings(i),
+                        tinted(crate::ui::bold(WHOSE_PX), INK),
+                        TextLayout::new_with_no_wrap(),
+                    )],
+                ),
             ],
         ));
         // Ours: a notch pointing at the row.
@@ -2153,23 +2173,32 @@ pub struct CornerText {
     rung: Option<(i32, i32)>,
     /// Each row's score, and whose it is.
     rows: [Option<(i32, &'static str)>; 2],
+    /// Siege: each row's seconds in the other side's rings, and whether they
+    /// are what has it ahead, the two level on what they broke (`World::end`).
+    rings: [Option<(u16, bool)>; 2],
+    scale: u32,
 }
 
 /// Bottom right: the clock while the match runs, the map (and in gun game
 /// the rung and the gun next), and two score rows. On sides: ours and
-/// theirs, said so, the leader on top. Alone: the leader on top, and us
-/// under it (or whoever's second, when the leader is us).
+/// theirs, said so, the leader on top (in Siege with its time in the other's
+/// rings, which settles a match level on what was broken). Alone: the leader
+/// on top, and us under it (or whoever's second, when the leader is us).
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn corner(
     link: NonSend<crate::LinkRes>,
-    (st, siege): (Res<HudState>, Res<crate::siege::Siege>),
-    mut texts: Query<(
-        &mut Text,
-        Option<&ClockText>,
-        Option<&ModeText>,
-        Option<&ScoreNum>,
-        Option<&ScoreWhose>,
-    )>,
+    (st, siege, scale): (Res<HudState>, Res<crate::siege::Siege>, Res<UiScale>),
+    mut texts: Query<
+        (
+            &mut Text,
+            Option<&ClockText>,
+            Option<&ModeText>,
+            Option<&ScoreNum>,
+            Option<&ScoreWhose>,
+        ),
+        Without<ScoreRings>,
+    >,
+    mut times: Query<(&ScoreRings, &mut Text, &mut TextFont, &mut TextColor)>,
     mut rows: Query<(&ScoreRow, &mut Node), Without<ScoreFill>>,
     mut swatches: Query<(&ScoreSwatch, &mut ImageNode), Without<ScoreFill>>,
     mut fills: Query<(&ScoreFill, &mut Node, &mut ImageNode), (Without<ScoreRow>, Without<ScoreSwatch>)>,
@@ -2229,8 +2258,10 @@ pub fn corner(
     };
     // The leader on top.
     let shown = &mut rows_at[..n_shown];
-    shown.sort_by_key(|&(v, _, me)| (-v, !me));
+    let in_rings = |ours: bool| siege.on.then(|| siege.pushed[(siege.team ^ !ours as u8) as usize & 1]);
+    shown.sort_by_key(|&(v, _, me)| (-v, in_rings(me).map(core::cmp::Reverse), !me));
     let shown = &*shown;
+    let level = shown.len() == 2 && shown[0].0 == shown[1].0;
     let text = CornerText {
         clock: (playing && timed).then(|| clock.max(0.0) as u32),
         sudden: if siege.on && siege.sudden {
@@ -2241,6 +2272,12 @@ pub fn corner(
         map: s.map_id,
         rung: core.rules.gun_game.then(|| (score(core.slot), limit)),
         rows: [0, 1].map(|k| shown.get(k).map(|r| (r.0, word(r.2)))),
+        rings: [0, 1].map(|k| {
+            let ours = shown.get(k)?.2;
+            let secs = in_rings(ours)?;
+            Some((secs, level && Some(secs) > in_rings(!ours)))
+        }),
+        scale: scale.0.to_bits(),
     };
     if *said != Some(text) {
         *said = Some(text);
@@ -2275,6 +2312,14 @@ pub fn corner(
                 continue;
             };
             set_text(&mut t, v);
+        }
+        for (r, mut t, mut font, mut ink) in &mut times {
+            let of = text.rings[r.0 as usize & 1];
+            let v = of.map_or_else(String::new, |(secs, _)| format!("{} IN RINGS", mmss(secs as f32)));
+            set_text(&mut t, v);
+            font.font_size = crate::words::legible(WHOSE_PX, scale.0);
+            let ahead = of.is_some_and(|(_, ahead)| ahead);
+            ink.0 = if ahead { crate::ui::GOLD } else { INK };
         }
     }
     for (r, mut n) in rows.iter_mut() {

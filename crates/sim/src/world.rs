@@ -3723,6 +3723,10 @@ impl World {
                 who = NO_WINNER;
             }
         }
+        // Siege level on what was broken: the side that spent longer pushing.
+        if who == NO_WINNER && self.siege_on() && self.pushed[0] != self.pushed[1] {
+            who = (self.pushed[1] > self.pushed[0]) as u8;
+        }
         self.winner = who;
     }
 
