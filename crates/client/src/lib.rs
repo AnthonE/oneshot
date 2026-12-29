@@ -2442,11 +2442,10 @@ fn expose(
     // What the stream last said, and whether it's over; off a match, the
     // title's line (looking for one, or why not), and whether it is bad news.
     let line = front.as_ref().filter(|_| !matched);
-    // Under the page's player a report says how the next match comes.
-    let next = again.as_ref().map(|a| a.line.as_str());
-    let next = next.filter(|l| matched && moments::over() && !l.is_empty());
-    let line_now = next.or(line.map(|f| f.says())).unwrap_or(&st.status);
-    set(&o, "status", line_now.into());
+    // Under the page's player, the next match on its way.
+    let next = again.as_ref().filter(|a| matched && a.asking());
+    let words = next.map(|a| a.line.as_str()).or(line.map(|f| f.says()));
+    set(&o, "status", words.unwrap_or(&st.status).into());
     set(&o, "bad", line.is_some_and(|f| f.refused().is_some()).into());
     // The report's kill: its link, which of how many, and whether it is held.
     if let Some((url, at, of, held)) = kill.now(real.elapsed_secs()) {

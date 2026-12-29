@@ -463,11 +463,18 @@ impl Copied {
     }
 
     /// What the button for `id` says, in what ink. COPIED only once it is.
-    fn says(&self, id: u64, now: f32) -> (&'static str, Color) {
+    /// Under a thumb (`thumbs`) it is the phone's own sheet that opens, and
+    /// where it went from there nobody tells us.
+    fn says(&self, id: u64, now: f32, thumbs: bool) -> (&'static str, Color) {
+        let [ask, yes, no] = if thumbs {
+            [Pad::Share.label(), "DONE", "NOT SHARED"]
+        } else {
+            ["COPY LINK", "COPIED", "NOT COPIED"]
+        };
         match self.0 {
-            Some((of, How::Yes, at)) if of == id && now - at < SAID_S => ("COPIED", ui::GOOD),
-            Some((of, How::No, at)) if of == id && now - at < SAID_S => ("NOT COPIED", ui::BAD),
-            _ => ("COPY LINK", ui::TEXT_COLOR),
+            Some((of, How::Yes, at)) if of == id && now - at < SAID_S => (yes, ui::GOOD),
+            Some((of, How::No, at)) if of == id && now - at < SAID_S => (no, ui::BAD),
+            _ => (ask, ui::TEXT_COLOR),
         }
     }
 
@@ -711,7 +718,7 @@ fn said(report: &Report, kills: &Kills, copied: &Copied, hands: (&Binds, &Touch)
         rest,
         address: copied.address(k.id),
         at: (report.pick + 1, offered.len()),
-        copy: copied.says(k.id, now),
+        copy: copied.says(k.id, now, touch.on),
         watch: page::watches(),
         caps: (
             key(Action::CopyLink),
@@ -809,6 +816,8 @@ fn caps(p: &mut ChildSpawnerCommands, l: &Line, ui: f32) {
     let grown = |stacked: bool| Node {
         flex_grow: 1.0,
         flex_basis: if stacked { Val::Auto } else { Val::Px(0.0) },
+        // An address is a smaller type than a shout: the table stays put.
+        min_height: Val::Px(SHOUT_PX * k * 1.25),
         align_items: AlignItems::Center,
         column_gap: Val::Px(10.0),
         overflow: Overflow::clip(),
@@ -901,12 +910,7 @@ fn boxes(p: &mut ChildSpawnerCommands, l: &Line, ui: f32) {
         ))
         .with_child((ui::strong(what, px, ink), one));
     };
-    // The page shares it, on a phone; what came of that is said as elsewhere.
-    let (what, ink) = match l.copy {
-        ("COPY LINK", ink) => (Pad::Share.label(), ink),
-        said => said,
-    };
-    put(Pad::Share, what, ink);
+    put(Pad::Share, l.copy.0, l.copy.1);
     if l.watch {
         put(Pad::Watch, Pad::Watch.label(), ui::TEXT_COLOR);
     }
@@ -1048,7 +1052,7 @@ fn list(
     let offered = kills.offered();
     let says = offered
         .iter()
-        .map(|k| (k.id, copied.says(k.id, now).0, copied.address(k.id).is_some()))
+        .map(|k| (k.id, copied.says(k.id, now, touch.on).0, copied.address(k.id).is_some()))
         .collect();
     if list.drawn.as_ref() == Some(&says) {
         return;
@@ -1099,7 +1103,7 @@ fn list(
             ))
             .with_children(|pane| {
                 for k in &offered {
-                    entry(pane, k, (&copied, now), list.stand, (tall, px));
+                    entry(pane, k, &copied, (now, touch.on), list.stand, (tall, px));
                 }
             });
             root.spawn(Node {
@@ -1137,7 +1141,8 @@ fn tall_button(w: f32, h: f32) -> Node {
 fn entry(
     pane: &mut ChildSpawnerCommands,
     k: &Kill,
-    (copied, now): (&Copied, f32),
+    copied: &Copied,
+    (now, thumbs): (f32, bool),
     stand: Stand,
     (tall, px): (f32, f32),
 ) {
@@ -1200,7 +1205,7 @@ fn entry(
             .insert(tall_button(92.0 * grow, tall))
             .with_child(ui::strong("WATCH", px, ui::TITLE));
         }
-        let (what, ink) = copied.says(k.id, now);
+        let (what, ink) = copied.says(k.id, now, thumbs);
         r.spawn((ui::button(0.0, false), Hit::Copy(k.id), crate::front::Tag("kill-copy")))
             .insert(tall_button(124.0 * grow, tall))
             .with_child(ui::strong(what, px, ink));
@@ -1560,14 +1565,19 @@ mod tests {
         let k = id(1_000, 5);
         let mut c = Copied(Some((k, How::Asked, 1.0)));
         c.step(0, 2.0);
-        assert_eq!((c.says(k, 2.0).0, c.address(k)), ("COPY LINK", None), "no word yet");
+        assert_eq!(
+            (c.says(k, 2.0, false).0, c.address(k)),
+            ("COPY LINK", None),
+            "no word yet"
+        );
         c.step(1, 5.0);
-        assert_eq!(c.says(k, 5.0).0, "COPIED");
-        assert_eq!(c.says(id(9_000, 7), 5.0).0, "COPY LINK", "not that one");
-        assert_eq!(c.says(k, 5.0 + SAID_S).0, "COPY LINK");
+        assert_eq!(c.says(k, 5.0, false).0, "COPIED");
+        assert_eq!(c.says(k, 5.0, true).0, "DONE");
+        assert_eq!(c.says(id(9_000, 7), 5.0, false).0, "COPY LINK", "not that one");
+        assert_eq!(c.says(k, 5.0 + SAID_S, false).0, "COPY LINK");
         c.0 = Some((k, How::Asked, 9.0));
         c.step(2, 10.0);
-        assert_eq!(c.says(k, 10.0).0, "NOT COPIED");
+        assert_eq!(c.says(k, 10.0, false).0, "NOT COPIED");
         assert_eq!(c.address(k), Some(format!("{whole}{}", moment::text(k))));
         set_links(None);
     }

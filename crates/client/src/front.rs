@@ -126,6 +126,12 @@ impl Again {
     pub fn over(&self) -> bool {
         self.over.is_some()
     }
+
+    /// The next match is asked for: `line` says how that goes.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) fn asking(&self) -> bool {
+        self.asked.is_some()
+    }
 }
 
 /// Bumped on every link swap, so the level is built for the new link even
