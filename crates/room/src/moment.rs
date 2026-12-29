@@ -13,6 +13,13 @@ use proto::{decode_msg, encode_msg, moment, Msg, Name, MAX_STREAM_MSG};
 use sim::events::Event;
 use sim::world::World;
 
+mod cut;
+mod film;
+mod json;
+mod place;
+
+pub use cut::cut;
+
 /// The seat log stops growing here: a match people come and go in for hours.
 const LOG_MAX: usize = 1 << 16;
 
@@ -83,15 +90,6 @@ pub struct Moment {
     pub id: u64,
     /// JSON.
     pub sketch: Vec<u8>,
-}
-
-/// Runs a finished match's `replay` again and hands `each` every kill a person
-/// made of an enemy (its last [`moment::KEPT`]), in order; how many. `log` is
-/// the room's of its seats. Nothing is cut of a match that doesn't re-run to
-/// the server's hash.
-pub fn cut(replay: &[u8], log: &[u8], info: &Info, each: &mut dyn FnMut(Moment)) -> Result<u32, String> {
-    let _ = (replay, seats(log), info, each);
-    Ok(0)
 }
 
 #[cfg(test)]

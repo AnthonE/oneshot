@@ -10,3 +10,7 @@ sim = { path = "../sim" }
 proto = { path = "../proto" }
 # Each seat's fog and snapshot on its own core (`Room::step_into`).
 rayon = "1"
+
+[dev-dependencies]
+# Reads the sketches back (`moment`).
+serde_json = "1"
