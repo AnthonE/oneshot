@@ -399,12 +399,16 @@ async fn the_binary_cuts_a_match_in_a_child() {
     let h = server::run(config(&d, cutter)).await.unwrap();
     let mut p = Hunter::join(&h).await;
     p.play(|p| !p.kills.is_empty()).await;
-    let ids = p.kills.clone();
+    let (ids, link) = (p.kills.clone(), format!("/k/{}", p.kills[0]));
+    let card = get(&h, &link).await.body;
     drop(p);
     let code = ready(&h, &ids[0]).await.code;
     let n = h.ctx.moments.as_ref().unwrap().counts();
     assert_eq!((n.matches, n.failed, n.refused), (1, 0, 0));
     assert_eq!(code == 200, n.kills > 0);
+    if code == 200 {
+        assert_eq!(get(&h, &link).await.body, card, "its file says what the room did");
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 
