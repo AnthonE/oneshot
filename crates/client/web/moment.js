@@ -1684,7 +1684,12 @@ class Film {
     const f = norm([cam.fwd[0], 0, cam.fwd[2]]);
     const h = this.hullOf(s, t);
     const o = add(h ? [h[0], h[1], h[2]] : cam.b.p, [0, 3.9, 0]);
-    const e = add(o, f, 0.4 - this.map.ray(o, f.map((q) => -q), 8.6));
+    // A post passing behind it is no jolt.
+    const { at, back } = this.tow ?? { at: 1e9 };
+    let far = this.map.ray(o, f.map((q) => -q), 8.6);
+    if (abs(t - at) < 100) far = mix(back, far, 1 - exp(-max(abs(t - at), 4) / 90));
+    this.tow = { at: t, back: far };
+    const e = add(o, f, 0.4 - far);
     return { ...this.basis(e, norm(sub(add(o, f, 9), add(e, [0, 2.4, 0]))), [0, 1, 0], cam.b, null) };
   }
 
@@ -1892,14 +1897,16 @@ class Film {
     const cam = this.view(t, camera, { yaw: 0, pitch: 0, zoom: 1, held: false });
     st.look(cam);
     const f = this.fall(s, t, eyes);
-    const p = f ? this.middle(f) : add(b.p, [0, b.f & CROUCHED ? 0.8 : 1.3, 0]);
-    const q = st.screen(p);
     const { clientWidth: w, clientHeight: h } = st.canvas;
-    if (!q || q[0] < 0 || q[0] > w || q[1] < 0 || q[1] > h * 0.66 || 1.8 / (2 * st.ty * q[2]) < 1 / 40) return false;
-    if (cam.scope && hypot(q[0] - w / 2, q[1] - h * cam.cy) > min(w, h) * 0.45) return false;
-    const d = sub(p, cam.eye);
-    const far = len(d);
-    return this.map.ray(cam.eye, norm(d), far) > far - 0.3 && !this.parked(cam.eye, p, t, f ? -1 : s);
+    // His chest, or his head.
+    return (f ? [this.middle(f), add(this.middle(f), f.dir, 0.6)] : [1, 1.65].map((y) => add(b.p, [0, b.f & CROUCHED ? y * 0.65 : y, 0]))).some((p) => {
+      const q = st.screen(p);
+      if (!q || q[0] < 0 || q[0] > w || q[1] < 0 || q[1] > h * 0.66 || 1.8 / (2 * st.ty * q[2]) < 1 / 40) return false;
+      if (cam.scope && hypot(q[0] - w / 2, q[1] - h * cam.cy) > min(w, h) * 0.45) return false;
+      const d = sub(p, cam.eye);
+      const far = len(d);
+      return this.map.ray(cam.eye, norm(d), far) > far - 0.3 && !this.parked(cam.eye, p, t, f ? -1 : s);
+    });
   }
 
   // Whether the kill can be watched by these eyes: he who falls, or for him
@@ -1911,7 +1918,8 @@ class Film {
   }
 
   // Where on the clock a pass opens: as long before the first kill as there is
-  // somebody to see, and in the life it is about. A victim's is his own alone.
+  // somebody to see (no glimpse in passing), and in the life it is about. A
+  // victim's is his own alone.
   opens(camera) {
     const { kill } = this;
     const own = camera === 'eyes' ? kill.killer : camera === 'victim' ? kill.victim : null;
@@ -1919,9 +1927,9 @@ class Film {
     const start = max(kill.start, this.life(own ?? this.targets[0].s, first)?.t ?? kill.start);
     for (let t = start; t < first - 400; t += 100) {
       if (camera === 'around' && this.roomy(t, this.legsOf[0]) < 2) continue;
-      for (const s of kill.runs.keys()) if (s !== own && this.sees(t, camera, s)) return max(start, t - 300);
+      for (const s of kill.runs.keys()) if (s !== own && this.sees(t, camera, s) && this.sees(t + 200, camera, s)) return max(start, t - 300);
     }
-    return max(start, first - 500);
+    return max(start, first - 350);
   }
 
   // A name behind a wall isn't told, but for the killer's: one looked at a frame.
