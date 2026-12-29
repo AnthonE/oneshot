@@ -28,6 +28,8 @@ const FLARE = 260;
 // Round the kill: how far off, and how fast it turns by itself (rad/s).
 const AROUND = 5.2;
 const TURN = 0.14;
+// Two kills this near are looked round as one, metres.
+const NEAR = 6;
 // The eye over the feet, metres.
 const EYE = 1.6;
 const EYE_LOW = 1.1;
@@ -1170,7 +1172,7 @@ function tripleT(st, b, look) {
   if (dead) {
     // It leaves his hands and lies where it fell.
     const t = min(dead.age / 1000, 0.55);
-    const y = max(0.05, 1.15 + 1.2 * t - 7.5 * t * t);
+    const y = max(0.05, max(0, dead.p[1] - dead.floor) + 1.15 + 1.2 * t - 7.5 * t * t);
     const w = within(place(ahead, [0, 1, 0], side, [dead.p[0] + dead.dir[2] * 0.7 * t + dead.dir[0] * t, dead.floor + y, dead.p[2] - dead.dir[0] * 0.7 * t + dead.dir[2] * t]),
       within(spin([0, 1, 0], t * 3), spin([1, 0, 0], ease(t / 0.55) * PI / 2)));
     if (held) gun(st, w, arm, 0);
@@ -1348,6 +1350,13 @@ function flying(st, r, v, t) {
 
 /* ── the shot, the cameras and the picture ─────────────────────────── */
 
+// How fast the sketch's clock runs at `t`, and how far round a camera has
+// turned by itself by then (rad).
+const pace = (t) => mix(1, SLOW_RATE, ease((t - SLOW[0] + 40) / 60) * (1 - ease((t - SLOW[1]) / 80)));
+const swung = (t) => TURN / 1000 * (0.6 * t + 2.2 * clamp(t, SLOW[0], SLOW[1]));
+// What is asked about the room behind a camera: the middle, and either side.
+const SIDES = [[0, 0], [0.22, 0], [-0.22, 0], [0, 0.22], [0, -0.18]];
+
 class Film {
   constructor(canvas, kill) {
     this.kill = kill;
@@ -1366,7 +1375,7 @@ class Film {
     if (!this.targets.length) this.targets = [{ t: 0, s: victim, p: v }];
     this.far = len(sub(v, k));
     this.light(v, k);
-    this.stand(v, k);
+    this.legs();
   }
 
   // The sun where it reaches the two of them, from the side if it can.
@@ -1385,21 +1394,86 @@ class Film {
     }
   }
 
-  // Where to stand to look round the kill: on the killer's side, off to
-  // whichever hand has the most room.
-  stand(v, k) {
+  // The kills looked round one after another: those within a few metres are one
+  // leg, gone between smoothly; to one further off it is a cut, not a flight
+  // through the walls between. Each leg has its own place to stand.
+  legs() {
+    this.legsOf = [];
+    this.targets.forEach((x, i) => {
+      const last = this.targets[i - 1];
+      if (last && len(sub(x.p, last.p)) <= NEAR) { this.legsOf[this.legsOf.length - 1].of.push(x); return; }
+      const from = last ? max(min(last.t + 700, x.t - 600), min(last.t, x.t - 350)) : -1e9;
+      this.legsOf.push({ from, of: [x] });
+    });
+    this.legsOf.forEach((leg, i) => {
+      leg.to = this.legsOf[i + 1]?.from ?? this.kill.end;
+      this.stand(leg);
+    });
+  }
+
+  // How far it has turned by itself from where it stood at the leg's last kill.
+  swing(t, leg = this.legsOf[this.leg(t)]) { return swung(t) - swung(leg.of[leg.of.length - 1].t); }
+
+  leg(t) { let i = this.legsOf.length - 1; while (i > 0 && t < this.legsOf[i].from) i--; return i; }
+
+  // How far back there is room for, from `at` out along `out`, up to `far`,
+  // with some to either side.
+  room(at, out, far, round_ = SIDES) {
+    const flat = norm(cross(out, [0, 1, 0]));
+    let room = far;
+    for (const [x, y] of round_) room = min(room, this.map.ray(add(add(at, flat, x), [0, y, 0]), out, far + 0.35) - 0.3);
+    return room;
+  }
+
+  // Where to stand to look round a leg's kills: on the killer's side, off to
+  // whichever hand has the most room from before the kill until he lies, and
+  // nothing parked in front.
+  stand(leg) {
+    const { t, s } = leg.of[leg.of.length - 1];
+    const v = leg.of[leg.of.length - 1].p;
+    const k = this.kill.body(this.kill.killer, t)?.p ?? add(v, [6, 0, 0]);
+    const far = len(sub(v, k));
     const back = atan2(k[2] - v[2], k[0] - v[0]);
-    const off = mix(1.35, 0.62, ease((this.far - 2) / 12));
+    const off = mix(1.35, 0.62, ease((far - 2) / 12));
+    const at = [-600, -300, 0, 300, 700, 1200].map((q) => clamp(t + q, max(leg.from, this.kill.start), leg.to));
+    const on = at.map((q) => this.aimed(q, leg));
     let best = -1e9;
-    const head = add(v, [0, 1.2, 0]);
-    this.around = { yaw: back + off, pitch: 0.24 };
-    for (const o of [off, -off, off * 1.5, -off * 1.5, off * 2.2, -off * 2.2, PI]) for (const p of [0.24, 0.5]) {
-      let room = 0;
-      for (const w of [-0.3, 0, 0.3]) room += min(AROUND, this.map.ray(head, facing(back + o + w, p), AROUND)) / 3;
-      const sees = this.map.ray(add(head, facing(back + o, p), room * 0.9), norm(sub(add(k, [0, 1.3, 0]), add(head, facing(back + o, p), room * 0.9))), min(this.far, 8)) >= min(this.far, 8) * 0.9 ? 1 : 0;
-      const score = room * 1.4 - abs(abs(o) - off) * 1.3 - p * 1.5 + sees * 0.8;
-      if (score > best) { best = score; this.around = { yaw: back + o, pitch: p }; }
+    leg.yaw = back + off;
+    leg.pitch = 0.24;
+    for (const o of [off, -off, off * 1.5, -off * 1.5, off * 2.2, -off * 2.2, PI]) for (const p of [0.24, 0.5, 0.95]) {
+      const rooms = on.map((q, i) => this.room(q, facing(back + o + swung(at[i]) - swung(t), p), AROUND, [[0.22, 0], [-0.22, 0]]));
+      const room = min(...rooms) * 0.7 + rooms.reduce((a, r) => a + r, 0) / rooms.length * 0.3;
+      const eye = add(on[2], facing(back + o, p), room * 0.9);
+      const sees = this.map.ray(eye, norm(sub(add(k, [0, 1.3, 0]), eye)), min(far, 8)) >= min(far, 8) * 0.9 ? 1 : 0;
+      let cars = 0;
+      at.forEach((q, i) => { if (this.parked(add(on[i], facing(back + o, p), max(0.7, rooms[i])), on[i], q, s)) cars += 1.2; });
+      const score = room * 1.4 - abs(abs(o) - off) * 1.3 - p * 1.5 + sees * 0.8 - cars;
+      if (score > best) { best = score; leg.yaw = back + o; leg.pitch = p; }
     }
+    // The room there is all the way along, the least of what is near in time
+    // and then smoothed: a pillar passing behind it is no jolt.
+    const [a, b] = [max(leg.from, this.kill.start - 200), leg.to + 200];
+    const n = Math.ceil((b - a) / 100) + 1;
+    const raw = Array.from({ length: n }, (_, i) => { const q = a + i * 100; return this.room(this.aimed(q, leg), facing(leg.yaw + this.swing(q, leg), leg.pitch), 9); });
+    const over = (rows, how) => rows.map((_, i) => how(rows.slice(max(0, i - 3), i + 4)));
+    leg.rooms = { a, rows: over(over(raw, (w) => min(...w)), (w) => w.reduce((x, y) => x + y, 0) / w.length) };
+  }
+
+  // Whether something driven (but by `but`) stands between `a` and `b` at `t`.
+  parked(a, b, t, but) {
+    return this.kill.hulls.some((h) => {
+      if (h.s === but || t < h.t - 60 || t > h.t + h.count * h.step) return false;
+      const v = Kill.read(h, t);
+      if (!v) return false;
+      const [c, s] = [cos(v[3]), sin(v[3])];
+      const into = (p) => { const [x, z] = [p[0] - v[0], p[2] - v[2]]; return [x * c + z * s, p[1] - v[1], z * c - x * s]; };
+      const [p, q] = [into(a), into(b)];
+      for (let i = 0; i < 24; i++) {
+        const m = lerp3(p, q, i / 24);
+        if (abs(m[0]) < h.size[0] + 0.3 && abs(m[2]) < h.size[2] + 0.3 && m[1] > -0.3 && m[1] < h.size[1] * 2 + 0.2) return true;
+      }
+      return false;
+    });
   }
 
   // How seat `s` lies, `null` standing: the way it was thrown and how far a
@@ -1445,13 +1519,15 @@ class Film {
 
   // Whose eyes: where they are and which way they look, felled with him.
   eyes(s, now) {
-    // The killer comes to a stand after it, or he would lose sight of who fell.
-    const t = s === this.kill.killer && now > 0 && !this.fall(s, now) ? 280 * (1 - exp(-now / 280)) : now;
+    // The killer comes to a stand after it, or he would lose sight of who fell;
+    // nor does he fall himself, if that comes next.
+    const stood = s === this.kill.killer && now > 0 && !this.fall(s, 0);
+    const t = stood ? this.stop(now) : now;
     const b = this.kill.body(s, t) ?? this.kill.body(s, clamp(t, -200, 0)) ?? this.deadAt;
     let low = 0;
     for (let i = 0; i < 6; i++) low += (this.kill.body(s, t - i * 30)?.f ?? b.f) & CROUCHED ? 1 / 6 : 0;
     const eye = add(b.p, [0, mix(EYE, EYE_LOW, low), 0]);
-    const down = this.fall(s, t);
+    const down = stood ? null : this.fall(s, t);
     let fwd = facing(b.yaw ?? 0, b.pitch ?? 0);
     let up = [0, 1, 0];
     if (down) {
@@ -1476,34 +1552,81 @@ class Film {
     return this.basis(eye, fwd, up, b, null);
   }
 
+  // Where on the clock a killer has come to `t` ms after his kill: he stops
+  // within a step or two, and before he dies.
+  stop(t) {
+    const next = this.kill.kills.find((k) => k[2] === this.kill.killer && k[0] > 0);
+    return min(280 * (1 - exp(-t / 280)), next ? next[0] - 20 : 1e9);
+  }
+
+  // The camera turned toward `p`, only as far as has it well in the picture:
+  // `k` 0 to 1 how much of that. A quick hand turns further than a small
+  // screen is wide in the moment before it shoots.
+  bring(cam, p, fov, cy, k) {
+    if (k <= 0) return cam;
+    const to = norm(sub(p, cam.eye));
+    const ty = Math.tan(fov / 2);
+    const tx = ty * this.st.aspect;
+    const fits = (c) => {
+      const z = dot(to, c.fwd);
+      const [x, y] = [dot(to, c.right) / z, dot(to, c.up) / z];
+      return z > 0 && abs(x) < tx * 0.62 && y < ty * 2 * cy * 0.6 && y > -ty * 0.45;
+    };
+    if (fits(cam)) return cam;
+    let [a, b] = [0, 1];
+    for (let i = 0; i < 9; i++) {
+      const m = (a + b) / 2;
+      if (fits(this.basis(cam.eye, norm(lerp3(cam.fwd, to, m)), [0, 1, 0]))) b = m; else a = m;
+    }
+    return { ...cam, ...this.basis(cam.eye, norm(lerp3(cam.fwd, to, b * k)), [0, 1, 0], cam.b, cam.down) };
+  }
+
+  // At the wheel: from behind and over what seat `s` drives.
+  chase(cam, s, t) {
+    const f = norm([cam.fwd[0], 0, cam.fwd[2]]);
+    const h = this.hullOf(s, t);
+    const o = add(h ? [h[0], h[1], h[2]] : cam.b.p, [0, 3.9, 0]);
+    const e = add(o, f, 0.4 - this.map.ray(o, f.map((q) => -q), 8.6));
+    return { ...this.basis(e, norm(sub(add(o, f, 9), add(e, [0, 2.4, 0]))), [0, 1, 0], cam.b, null) };
+  }
+
   basis(eye, fwd, up, b, down) {
     const right = norm(cross(fwd, up));
     return { eye, fwd, right, up: cross(right, fwd), b, down };
   }
 
-  // Which of the chain is being looked at, moving on just after each falls.
-  focus(t) {
+  // Which of a leg's kills is being looked at, moving on after each falls and
+  // there well before the next does.
+  focus(t, leg = this.legsOf[this.leg(t)]) {
     const where = (x) => {
       const f = t >= x.t && this.fall(x.s, t);
       if (f) return add(f.p, f.dir, 0.8 * ease(f.age / FALL));
-      return this.kill.body(x.s, min(t, x.t))?.p ?? x.p;
+      // Not where he was in the life before.
+      const run = (this.kill.runs.get(x.s) ?? []).find((r) => x.t >= r.t - 40 && x.t <= r.t + (r.count - 1) * r.step + 60);
+      return this.kill.body(x.s, clamp(t, run ? run.t : -1e9, x.t))?.p ?? x.p;
     };
-    let p = where(this.targets[0]);
-    this.targets.slice(1).forEach((x, i) => { p = lerp3(p, where(x), ease((t - this.targets[i].t - 250) / clamp(len(sub(x.p, p)) * 35, 450, 900))); });
+    let p = where(leg.of[0]);
+    leg.of.slice(1).forEach((x, i) => {
+      const from = min(leg.of[i].t + 250, x.t - 750);
+      p = lerp3(p, where(x), ease((t - from) / clamp(len(sub(x.p, p)) * 35, 300, max(301, min(900, x.t - 350 - from)))));
+    });
     return p;
   }
 
-  // The kill at `t` by `camera` ('eyes', 'victim', 'around'); `turn` is how
-  // far round it has been turned: yaw, pitch, closer or further.
-  frame(t, camera, turn) {
+  // The middle of the picture, looking round: his chest, lower as he falls.
+  aimed(t, leg) {
+    const x = leg.of[leg.of.length - 1];
+    return add(this.focus(t, leg), [0, mix(1.15, 0.75, t >= x.t ? ease((t - x.t) / 500) : 0), 0]);
+  }
+
+  // Where `camera` ('eyes', 'victim', 'around') is at `t` and what it takes in;
+  // `turn` is how far round it has been turned: yaw, pitch, closer or further.
+  view(t, camera, turn) {
     const { kill, st } = this;
     const { killer, victim } = kill;
-    st.size();
     const upright = st.aspect < 0.8;
     const cy = upright ? 0.4 : st.canvas.clientHeight < 480 ? 0.37 : 0.46;
     const base = upright ? 1.16 : min(1.06, 2 * Math.atan(1 / st.aspect));
-    const slow = ease((t - SLOW[0]) / 90) * (1 - ease((t - SLOW[1] + 60) / 160));
-    const arm = kill.arm(killer, t);
     let cam;
     let fov = base;
     let own = null;
@@ -1515,29 +1638,30 @@ class Film {
     if (camera === 'eyes') {
       cam = this.eyes(killer, t);
       own = killer;
-      const them = kill.body(victim, min(t, 0), true) ?? this.deadAt;
+      // Who he is after: each of the chain in turn.
+      const x = this.targets.find((q) => t < q.t + 300) ?? this.targets[this.targets.length - 1];
+      const last = x.s === victim;
+      const them = kill.body(x.s, min(t, x.t), true) ?? kill.body(x.s, x.t, true) ?? this.deadAt;
       const d = max(1, len(sub(them.p, cam.eye)));
-      const ride = cam.b.f & RIDING;
-      if (ride && !cam.down) {
-        // At the wheel: from behind and over what he drives.
+      const near = (from, long) => ease((t - x.t + from) / long) * (last ? 1 : 1 - ease((t - x.t - 60) / 240));
+      if (cam.b.f & RIDING && !cam.down) {
         own = null;
-        const f = norm([cam.fwd[0], 0, cam.fwd[2]]);
-        const h = this.hullOf(killer, t);
-        const o = add(h ? [h[0], h[1], h[2]] : cam.b.p, [0, 3.9, 0]);
-        const w = this.map.ray(o, f.map((q) => -q), 8.6);
-        const e = add(o, f, 0.4 - w);
-        cam = { ...this.basis(e, norm(sub(add(o, f, 9), add(e, [0, 2.4, 0]))), [0, 1, 0], cam.b, null) };
+        cam = this.chase(cam, killer, t > 0 ? this.stop(t) : t);
       } else if (!cam.down) {
         const tall = 1.8 / (2 * Math.tan(base / 2) * d);
-        const zoom = GUNS[arm]?.[4] ?? 1;
-        const close = ease((t + 520) / 480);
+        const zoom = GUNS[kill.arm(killer, t)]?.[4] ?? 1;
         if (cam.b.f & SCOPED && zoom > 1) {
           scope = 1;
-          fov = 2 * Math.atan(Math.tan(base / 2) / mix(zoom, max(zoom, 0.24 / tall), close));
+          fov = 2 * Math.atan(Math.tan(base / 2) / mix(zoom, max(zoom, 0.24 / tall), near(520, 480)));
         } else {
           // Far off with no scope: the picture closes in for the kill.
-          fov = 2 * Math.atan(Math.tan(base / 2) / mix(1, clamp(0.17 / tall, 1, 3), ease((t + 420) / 420)));
+          fov = 2 * Math.atan(Math.tan(base / 2) / mix(1, clamp(0.17 / tall, 1, 3), near(420, 420)));
         }
+      }
+      if (!cam.down) {
+        const lies = t >= x.t && this.fall(x.s, t, true);
+        const p = lies ? add(add(lies.p, lies.dir, 0.8 * ease(lies.age / FALL)), [0, mix(1.2, 0.3, ease(lies.age / FALL)), 0]) : add(them.p, [0, 1.2, 0]);
+        cam = this.bring(cam, p, fov, cy, near(720, 400));
       }
       if (scope || d > 26) focus = them.p;
       else { focus = lerp3(cam.eye, them.p, 0.6); reach = clamp(d * 0.75 + 4, 9, 22); }
@@ -1547,31 +1671,45 @@ class Film {
       own = victim;
       const d = len(sub(kill.body(killer, t)?.p ?? cam.eye, cam.eye));
       fov = 2 * Math.atan(Math.tan(base / 2) / mix(1, clamp(d / 14, 1, 2.6), ease((t + 100) / 500)));
+      if (cam.b.f & RIDING && !cam.down) { own = null; cam = this.chase(cam, victim, t); }
       haze = [max(25, d + 3), max(62, d + 42)];
       focus = lerp3(cam.eye, add(cam.eye, cam.fwd, 8), 0.7);
       reach = 15;
     } else {
-      const down = this.fall(victim, t);
-      const target = add(focus, [0, mix(1.15, 0.75, down ? ease(down.age / 500) : 0), 0]);
+      const i = this.leg(t);
+      const leg = this.legsOf[i];
+      const target = this.aimed(t, leg);
       const big = kill.hulls.some((h) => { const v = Kill.read(h, 0); return v && hypot(v[0] - this.deadAt.p[0], v[2] - this.deadAt.p[2]) < 8; }) ? 1.6 : 1;
-      const out = facing(this.around.yaw + turn.yaw, clamp(this.around.pitch + turn.pitch, -0.15, 1.35));
-      const want = clamp(AROUND * big * turn.zoom * (upright ? 1.12 : 1), 1.6, 16);
-      // Pulled in by a wall behind it, with room to either side.
-      let room = want;
-      const flat = norm(cross(out, [0, 1, 0]));
-      for (const [x, y] of [[0, 0], [0.22, 0], [-0.22, 0], [0, 0.22], [0, -0.18]]) {
-        room = min(room, this.map.ray(add(add(target, flat, x), [0, y, 0]), out, want + 0.35) - 0.3);
+      const out = facing(leg.yaw + turn.yaw + (turn.held ? 0 : this.swing(t, leg)), clamp(leg.pitch + turn.pitch, -0.15, 1.35));
+      // Upright it stands further off a kill hand to hand, to have both in.
+      const want = clamp(AROUND * big * turn.zoom * (upright ? mix(1.6, 1.12, ease((this.far - 2) / 4)) : 1), 1.6, 16);
+      // Pulled in by a wall behind it: as was worked out for the way it goes
+      // by itself, and by what is there.
+      let room = this.room(target, out, want);
+      if (!turn.held) {
+        const q = clamp((t - leg.rooms.a) / 100, 0, leg.rooms.rows.length - 1.001);
+        room = min(room, mix(leg.rooms.rows[floor(q)], leg.rooms.rows[floor(q) + 1], q - floor(q)));
       }
-      // Out again slowly, in at once but for a blink: a pillar passing behind
-      // it is no jolt.
       const dt = abs(t - (this.roomAt ?? 1e9));
-      if (dt < 100) room = mix(this.room, room, 1 - exp(-max(dt, 4) / (room < this.room ? 50 : 420)));
-      [this.room, this.roomAt] = [room, t];
+      if (dt < 100 && this.cut === i) room = mix(this.pulled, room, 1 - exp(-max(dt, 4) / (room < this.pulled ? 50 : 160)));
+      [this.pulled, this.roomAt, this.cut] = [room, t, i];
       cam = this.basis(add(target, out, max(0.7, room)), out.map((q) => -q), [0, 1, 0], null, null);
       fov = base * 0.82;
     }
+    return { ...cam, fov, cy, upright, own, scope, haze, focus, reach };
+  }
 
-    st.look({ ...cam, fov, cy });
+  // The kill at `t` by `camera`, drawn.
+  frame(t, camera, turn) {
+    const { kill, st } = this;
+    const { killer, victim } = kill;
+    st.size();
+    const slow = ease((t - SLOW[0]) / 90) * (1 - ease((t - SLOW[1] + 60) / 160));
+    // What he takes up after it isn't what he did it with.
+    const arm = kill.arm(killer, camera === 'eyes' ? min(t, 0) : t);
+    const cam = this.view(t, camera, turn);
+    const { cy, upright, own, scope, haze, focus, reach } = cam;
+    st.look(cam);
     const bodies = [];
     const labels = [];
     const slots = [...kill.runs.keys()];
@@ -1583,7 +1721,7 @@ class Film {
       if (s === own) solid = st.partN;
       const b = kill.body(s, t, seen);
       // Nor is whoever walks into the lens drawn, looking round.
-      if (!b || (camera === 'around' && hypot(b.p[0] - cam.eye[0], b.p[2] - cam.eye[2]) < 1.5 && abs(b.p[1] + 1 - cam.eye[1]) < 1.8)) continue;
+      if (!b || (camera === 'around' && s !== victim && hypot(b.p[0] - cam.eye[0], b.p[2] - cam.eye[2]) < 1.5 && abs(b.p[1] + 1 - cam.eye[1]) < 1.8)) continue;
       const mine = s === killer;
       st.dims = mine || (s === victim && t > -1200) || kill.kills.some((k) => k[1] === killer && k[2] === s && abs(t - k[0]) < 900 && kill.chain.includes(k[0])) ? 0 : 1;
       const lit = kill.flare(s, t);
@@ -1624,6 +1762,56 @@ class Film {
     st.draw({ solid, dark, dim: slow, focus, reach, haze, cut: kill.map.indoors ? top + 3.1 : 1e9 });
     return { scope: scope && !cam.down, aim: camera === 'eyes' && !cam.down && !(cam.b.f & RIDING), hurt: camera === 'victim' && cam.down ? cam.down.age : null,
       cy, upright, labels: labels.map((l) => ({ ...l, xy: st.screen(l.at) })) };
+  }
+
+  // The passes nobody asked for: his eyes, round it, the victim's; from outside
+  // first where he wasn't looking or lay dead himself (a grenade's kill), and
+  // none by eyes that wouldn't show it.
+  order() {
+    const { kill } = this;
+    const blind = kill.kill.aim_off > AIM_OFF || kill.chain.some((c) => (kill.body(kill.killer, c)?.f ?? DEAD) & DEAD);
+    const ways = blind ? ['around', 'eyes', 'victim'] : ['eyes', 'around', 'victim'];
+    return ways.filter((c) => c === 'around' || this.shows(c));
+  }
+
+  // Whether `s` is to be seen at `t` by `camera`: in the picture and over the
+  // buttons, nothing in front, and no speck.
+  sees(t, camera, s) {
+    const { kill, st } = this;
+    const eyes = camera === 'eyes';
+    const b = kill.body(s, t, eyes);
+    if (!b) return false;
+    const cam = this.view(t, camera, { yaw: 0, pitch: 0, zoom: 1, held: false });
+    st.look(cam);
+    const f = this.fall(s, t, eyes);
+    const p = f ? add(add(f.p, f.dir, 1.0 * ease(f.age / FALL)), [0, mix(1.2, 0.35, ease(f.age / FALL)), 0]) : add(b.p, [0, b.f & CROUCHED ? 0.8 : 1.3, 0]);
+    const q = st.screen(p);
+    const { clientWidth: w, clientHeight: h } = st.canvas;
+    if (!q || q[0] < 0 || q[0] > w || q[1] < 0 || q[1] > h * 0.66 || 1.8 / (2 * st.ty * q[2]) < 1 / 40) return false;
+    if (cam.scope && hypot(q[0] - w / 2, q[1] - h * cam.cy) > min(w, h) * 0.45) return false;
+    const d = sub(p, cam.eye);
+    const far = len(d);
+    return this.map.ray(cam.eye, norm(d), far) > far - 0.3 && !this.parked(cam.eye, p, t, f ? null : s);
+  }
+
+  // Whether the kill can be watched by these eyes: he who falls, or for him
+  // who did it, in sight from before it until it is over.
+  shows(camera) {
+    const at = [-300, -200, -100, 0, 100, 200, 300, 400, 500, 600, 700, 800];
+    const s = camera === 'eyes' ? this.kill.victim : this.kill.killer;
+    return at.filter((t) => this.sees(t, camera, s)).length > at.length * (camera === 'eyes' ? 0.9 : 0.7);
+  }
+
+  // Where on the clock a pass opens: as long before the first kill as there is
+  // somebody to see.
+  opens(camera) {
+    const { kill } = this;
+    const own = camera === 'eyes' ? kill.killer : camera === 'victim' ? kill.victim : null;
+    const first = kill.chain[0];
+    for (let t = kill.start; t < first - 200; t += 100) {
+      for (const s of kill.runs.keys()) if (s !== own && this.sees(t, camera, s)) return max(kill.start, t - 300);
+    }
+    return max(kill.start, first - 500);
   }
 
   // A name behind a wall isn't told, but for the killer's: one looked at a frame.
@@ -1874,13 +2062,9 @@ export function openMoment(o) {
   const timers = new Set();
   const later = (f, ms) => { const id = setTimeout(() => { timers.delete(id); f(); }, ms); timers.add(id); };
 
-  // From outside first where his eyes would show little of it: he wasn't
-  // looking, or lay dead himself (a grenade's kill).
-  const blind = () => kill.kill.aim_off > AIM_OFF || kill.chain.some((c) => (kill.body(kill.killer, c)?.f ?? DEAD) & DEAD);
-  const order = () => (blind() ? ['around', 'eyes', 'victim'] : ['eyes', 'around', 'victim']);
   const setCamera = (name) => {
     camera = name;
-    if (name === 'around') { turn.yaw = -TURN * 1.6; turn.pitch = 0; turn.held = false; }
+    if (name === 'around') { turn.yaw = 0; turn.pitch = 0; turn.held = false; }
     for (const k in camBtn) camBtn[k].classList.toggle('on', k === name);
   };
   const pick = (name) => { if (!kill) return; picked = true; if (camera !== name) setCamera(name); };
@@ -1957,9 +2141,10 @@ export function openMoment(o) {
     if (gestured) sounds.start();
     tell('');
     state = 'playing';
-    t = kill.start;
     pass = 0;
-    setCamera(order()[0]);
+    film.st.size();
+    setCamera(film.order()[0]);
+    t = began = film.opens(camera);
     requestAnimationFrame(tick);
   };
 
@@ -2004,10 +2189,7 @@ export function openMoment(o) {
     frames++;
     if (frames === 1) root.classList.add('on');
   };
-  const rate = () => {
-    if (t < SLOW[0] - 40 || t > SLOW[1] + 80) return 1;
-    return mix(1, SLOW_RATE, ease((t - SLOW[0] + 40) / 60) * (1 - ease((t - SLOW[1]) / 80)));
-  };
+  let began = 0;
   let before = 0;
   let mean = 16;
   let count = 0;
@@ -2022,11 +2204,11 @@ export function openMoment(o) {
       mean += (dt - mean) * 0.06;
       if (++count > 45 && mean > 23 && film.st.scale > 0.5) { film.st.scale *= 0.82; count = 0; mean = 16; }
     }
-    if (camera === 'around' && !turn.held) turn.yaw += TURN * dt / 1000 * (phase === 'play' ? mix(0.6, 1, rate()) : 1);
+    if (camera === 'around' && !turn.held && phase !== 'play') turn.yaw += TURN * dt / 1000;
     if (playing && frames) {
       if (phase === 'play') {
         const was = t;
-        t = min(kill.end, t + dt * rate());
+        t = min(kill.end, t + dt * pace(t));
         if (was < 0 && t >= 0) { shone = now; if (!quiet) flash.style.opacity = 0.9; }
         sounds.pass(was, t);
         if (!seen && t > kill.chain[0]) { seen = true; o.seen?.(); }
@@ -2039,14 +2221,14 @@ export function openMoment(o) {
           if (waited > BLACK + 60) {
             pass++;
             phase = 'play';
-            t = kill.start;
-            if (!picked) setCamera(order()[pass % 3]);
+            if (!picked) { const ways = film.order(); setCamera(ways[pass % ways.length]); }
             else if (camera === 'around' && !turn.held) setCamera('around');
+            t = began = film.opens(camera);
           }
         }
       }
     }
-    if (phase === 'play') black.style.opacity = clamp(1 - (t - kill.start) / 180, 0, 1) * (pass ? 1 : 0);
+    if (phase === 'play') black.style.opacity = clamp(1 - (t - began) / 180, 0, 1) * (pass ? 1 : 0);
     if (now - shone > 34) flash.style.opacity = clamp(0.55 * (1 - (now - shone - 34) / 130), 0, 1) * (shone && !quiet ? 1 : 0);
     paint();
   };
@@ -2068,6 +2250,8 @@ export function openMoment(o) {
     const [dx, dy] = [e.clientX - grab.x, e.clientY - grab.y];
     if (!grab.moved && hypot(dx, dy) < 8) return;
     if (!grab.moved) { grab.moved = true; pick('around'); }
+    // From where it had turned to by itself.
+    if (!turn.held) turn.yaw += film.swing(t);
     turn.held = true;
     turn.yaw += dx * 0.007;
     turn.pitch = clamp(turn.pitch + dy * 0.005, -0.5, 1.1);
