@@ -101,12 +101,25 @@ impl Lan {
 
     /// [`Lan::dry_fork`], `live` as `Room::bubble_live`.
     pub fn dry_fork_live(teams: &[u8], delay_ms: f64, jitter_ms: f64, loss: f64, bubbles: bool, live: bool) -> Lan {
-        let map = sim::map::by_id(3).expect("Dry Fork");
         let rules = Rules {
             score_limit: 1000,
             time_limit_ms: 0,
             ..Rules::big_team()
         };
+        Lan::dry_fork_by(rules, teams, delay_ms, jitter_ms, loss, bubbles, live)
+    }
+
+    /// [`Lan::dry_fork_live`] by any rules (Siege's: its cards).
+    pub fn dry_fork_by(
+        rules: Rules,
+        teams: &[u8],
+        delay_ms: f64,
+        jitter_ms: f64,
+        loss: f64,
+        bubbles: bool,
+        live: bool,
+    ) -> Lan {
+        let map = sim::map::by_id(3).expect("Dry Fork");
         let mut room = Room::new(map.clone(), rules, 11, (5, 6));
         room.passive_bots = true;
         room.bubbles = bubbles;

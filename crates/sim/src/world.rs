@@ -2726,7 +2726,7 @@ impl World {
         v.charging = false;
         v.camo = 0;
         v.flare = 0;
-        v.hooked = 0;
+        v.unhook();
         // What they held leaves their hands with some of how they moved.
         let toss = v.body.vel * DROP_CARRY + V3::new(0.0, DROP_TOSS, 0.0);
         v.body.vel = V3::ZERO;
@@ -3027,7 +3027,8 @@ impl World {
                 ..Event::default()
             };
             match c {
-                crate::card::GRAPPLE => told.end = self.fighters[s].hook,
+                // One that bit at arm's length has let go already.
+                crate::card::GRAPPLE if self.fighters[s].hooked > 0 => told.end = self.fighters[s].hook,
                 crate::card::REWIND => {
                     if !self.rewind_to(s) {
                         // Nowhere to go back to: the card waits for none.
@@ -3106,7 +3107,7 @@ impl World {
                 let f = &mut self.fighters[q];
                 f.body.vel = v;
                 f.body.grounded = false;
-                f.hooked = 0;
+                f.unhook();
                 f.hurt_by = s as u8 + 1;
                 f.hurt_t = ticks(FALL_CREDIT_MS) as u16;
             }
@@ -3162,7 +3163,7 @@ impl World {
         f.body.pos = at;
         f.body.vel = V3::ZERO;
         f.body.grounded = false;
-        f.hooked = 0;
+        f.unhook();
         f.shield = f.shield.max(shield);
         f.health = f.health.max(health);
         self.jumped[s] = self.tick;

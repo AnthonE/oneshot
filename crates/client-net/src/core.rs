@@ -1944,6 +1944,8 @@ impl NetCore {
         p.respawn = auth.respawn;
         p.kills = auth.kills;
         p.deaths = auth.deaths;
+        p.offer = auth.offer;
+        p.offer_left = auth.offer_left;
     }
 
     /// How far the clock is through the tick after the newest predicted
@@ -2700,6 +2702,11 @@ pub fn same_local(a: &Fighter, b: &Fighter) -> bool {
         && a.last_buttons == b.last_buttons
         && a.ride == b.ride
         && a.mount == b.mount
+        // Siege's: a card the world gave or took, its cool, the hook.
+        && a.cards == b.cards
+        && a.card_cool == b.card_cool
+        && a.hook == b.hook
+        && a.hooked == b.hooked
 }
 
 /// Everything `Fighter::step_in` reads: what it owns ([`same_local`]) and
@@ -2738,6 +2745,10 @@ pub fn copy_local(dst: &mut Fighter, src: &Fighter) {
     dst.last_buttons = src.last_buttons;
     dst.ride = src.ride;
     dst.mount = src.mount;
+    dst.cards = src.cards;
+    dst.card_cool = src.card_cool;
+    dst.hook = src.hook;
+    dst.hooked = src.hooked;
 }
 
 /// What is left of a correction `dt` ms on: eased out over
