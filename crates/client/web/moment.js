@@ -26,7 +26,7 @@ const FALL = 500;
 const TRACER = 400;
 const FLARE = 260;
 // Round the kill: how far off, and how fast it turns by itself (rad/s).
-const AROUND = 5;
+const AROUND = 5.2;
 const TURN = 0.14;
 // The eye over the feet, metres.
 const EYE = 1.6;
@@ -53,7 +53,7 @@ const MOODS = {
   2: ['0e0d0c', '1d1813', '3a4848', '755a3c', '86745a', 'ffd9a6', '4d6478', 'f0b878'],
   3: ['6d8aa4', 'b09c82', '85805a', '9c6040', 'a88262', 'ffe0b0', '7f97b8', 'ffe0b8'],
   5: ['0c0f14', '1a1f27', '4c525a', '3c434c', '69717b', 'fff0dc', '5c7596', 'e8b931'],
-  6: ['0f0b1c', '1d1633', '3d3462', '4a3b7c', '6a5c9a', 'ffdcec', '6a5fae', 'f078d8'],
+  6: ['0f0b1c', '221a3c', '5a4f86', '4a3b7c', '6a5c9a', 'ffdcec', '6a5fae', 'f078d8'],
   7: ['5f7180', 'b4b2aa', 'a3936f', '8f7e60', 'b0a07c', 'ffe2b4', '7f95ad', 'fff0cf'],
   8: ['59616a', '908c85', '7a7268', '655f57', '8d8477', 'ffdcae', '70829a', 'ffdba8'],
   9: ['7a8ea3', 'a9b4bf', 'aab4be', '6c7077', '9aa2aa', 'ffe8c8', '7d98ba', 'ffffff'],
@@ -67,7 +67,7 @@ const MOOD_SNOW = MOODS[0];
 const GUNS = {
   1: [0.62, 0.05, 0.22, 0, 1, null, 'shot_rifle_0'],
   2: [0.72, 0.045, 0.24, 1, 2, null, 'shot_br_0'],
-  3: [0.26, 0.04, 0, 0, 1, null, 'shot_magnum_0'],
+  3: [0.24, 0.03, 0, 0, 1, null, 'shot_magnum_0'],
   4: [1.1, 0.04, 0.28, 2, 5, null, 'shot_sniper_0'],
   5: [0.68, 0.06, 0.26, 0, 1, null, 'shot_shotgun_0'],
   6: [0.95, 0.13, 0.35, 1, 2, null, 'shot_rocket_0'],
@@ -76,9 +76,10 @@ const GUNS = {
   9: [0.76, 0.04, 0.26, 1, 2, [0.5, 1, 0.55], 'shot_carbine_0'],
   10: [1.15, 0.05, 0.25, 2, 5, [0.8, 0.45, 1], 'shot_beam_0'],
   11: [0.56, 0.08, 0.14, 0, 1, [0.35, 0.8, 1], 'shot_ion_0'],
-  12: [0.26, 0.065, 0, 0, 1, [0.4, 1, 0.6], 'shot_ionp_0'],
+  12: [0.26, 0.045, 0, 0, 1, [0.4, 1, 0.6], 'shot_ionp_0'],
   13: [0.42, 0.07, 0.06, 0, 1, [1, 0.45, 0.85], 'shot_shards_0'],
   14: [0.62, 0.085, 0.24, 0, 1, null, 'shot_launcher_0'],
+  107: [1.05, 0.1, 0.1, 0, 1, null, 'shot_minigun_0'],
   15: [0.9, 0.12, 0.3, 1, 2, [1, 0.6, 0.25], 'shot_cannon_0'],
 };
 // What isn't a gun in a hand (proto::moment `gun`'s causes), as it sounds.
@@ -273,6 +274,7 @@ class Kill {
 // A vertex: place, normal, where it is on its face and how big that is (its
 // edges catch the light), what it is of (0 built, 1 ground, 2 round), a tint.
 const V = 12;
+const RUN = 24;
 
 class Shapes {
   constructor(map) {
@@ -288,6 +290,7 @@ class Shapes {
     this.data = new Float32Array(this.v);
     this.v = null;
     this.count = this.data.length / V;
+    this.bounds = this.boxesOf(this.data);
   }
 
   quad(a, b, c, d, size, kind, tint, normals) {
@@ -403,37 +406,59 @@ class Shapes {
     }
   }
 
-  // The triangles within `r` of any of `spots`, for `ray`.
-  near(spots, r) {
-    const d = this.data;
-    const out = [];
-    for (let i = 0; i < this.count; i += 3) {
-      const p = [0, 1, 2].map((k) => [d[(i + k) * V], d[(i + k) * V + 1], d[(i + k) * V + 2]]);
-      const lo = [0, 1, 2].map((c) => min(p[0][c], p[1][c], p[2][c]));
-      const hi = [0, 1, 2].map((c) => max(p[0][c], p[1][c], p[2][c]));
-      if (spots.some((s) => [0, 1, 2].every((c) => lo[c] < s[c] + r && hi[c] > s[c] - r))) out.push([p[0], sub(p[1], p[0]), sub(p[2], p[0])]);
+  // How far along `d` (unit) from `o` the first thing is, up to `far`. The
+  // triangles come in runs of `RUN` that lie together, each with its box.
+  ray(o, d, far) {
+    const t = this.data;
+    const b = this.bounds;
+    const [ox, oy, oz] = o;
+    const [dx, dy, dz] = d.map((v) => v || 1e-9);
+    let best = far;
+    for (let j = 0; j < b.length; j += 6) {
+      const [p, q] = [(b[j] - ox) / dx, (b[j + 3] - ox) / dx];
+      const [p1, q1] = [(b[j + 1] - oy) / dy, (b[j + 4] - oy) / dy];
+      const [p2, q2] = [(b[j + 2] - oz) / dz, (b[j + 5] - oz) / dz];
+      if (max(0, min(p, q), min(p1, q1), min(p2, q2)) > min(best, max(p, q), max(p1, q1), max(p2, q2))) continue;
+      const from = j / 6 * RUN * 3 * V;
+      const end = min(t.length, from + RUN * 3 * V);
+      for (let i = from; i < end; i += 3 * V) {
+        const ex = t[i + V] - t[i];
+        const ey = t[i + V + 1] - t[i + 1];
+        const ez = t[i + V + 2] - t[i + 2];
+        const fx = t[i + 2 * V] - t[i];
+        const fy = t[i + 2 * V + 1] - t[i + 1];
+        const fz = t[i + 2 * V + 2] - t[i + 2];
+        const hx = dy * fz - dz * fy;
+        const hy = dz * fx - dx * fz;
+        const hz = dx * fy - dy * fx;
+        const k = ex * hx + ey * hy + ez * hz;
+        if (k > -1e-9 && k < 1e-9) continue;
+        const sx = ox - t[i];
+        const sy = oy - t[i + 1];
+        const sz = oz - t[i + 2];
+        const u = (sx * hx + sy * hy + sz * hz) / k;
+        if (u < 0 || u > 1) continue;
+        const qx = sy * ez - sz * ey;
+        const qy = sz * ex - sx * ez;
+        const qz = sx * ey - sy * ex;
+        const v = (dx * qx + dy * qy + dz * qz) / k;
+        if (v < 0 || u + v > 1) continue;
+        const w = (fx * qx + fy * qy + fz * qz) / k;
+        if (w > 1e-4 && w < best) best = w;
+      }
     }
-    return out;
+    return best;
   }
-}
 
-// How far along `d` (unit) from `o` the first of `tris` is, up to `far`.
-function ray(tris, o, d, far) {
-  let best = far;
-  for (const [a, e1, e2] of tris) {
-    const h = cross(d, e2);
-    const k = dot(e1, h);
-    if (abs(k) < 1e-9) continue;
-    const s = sub(o, a);
-    const u = dot(s, h) / k;
-    if (u < 0 || u > 1) continue;
-    const q = cross(s, e1);
-    const v = dot(d, q) / k;
-    if (v < 0 || u + v > 1) continue;
-    const t = dot(e2, q) / k;
-    if (t > 1e-4 && t < best) best = t;
+  boxesOf(t) {
+    const b = new Float32Array(Math.ceil(t.length / V / 3 / RUN) * 6);
+    for (let j = 0; j < b.length; j++) b[j] = j % 6 < 3 ? 1e9 : -1e9;
+    for (let i = 0; i < t.length; i += V) {
+      const j = floor(i / (V * 3 * RUN)) * 6;
+      for (let c = 0; c < 3; c++) { b[j + c] = min(b[j + c], t[i + c]); b[j + c + 3] = max(b[j + c + 3], t[i + c]); }
+    }
+    return b;
   }
-  return best;
 }
 
 // How much of each half metre or so of the map is solid, blurred: read just
@@ -443,7 +468,7 @@ function crowding(map, spots) {
   const pad = 26;
   const lo = [0, 1, 2].map((c) => min(...spots.map((s) => s[c])) - (c === 1 ? 5 : pad));
   const hi = [0, 1, 2].map((c) => max(...spots.map((s) => s[c])) + (c === 1 ? 14 : pad));
-  const cell = max(0.5, ((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) / 9e5) ** (1 / 3));
+  const cell = max(0.5, ((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) / 7e5) ** (1 / 3));
   const n = [0, 1, 2].map((c) => min(256, Math.ceil((hi[c] - lo[c]) / cell)));
   const [nx, ny, nz] = n;
   let v = new Float32Array(nx * ny * nz);
@@ -488,14 +513,17 @@ function crowding(map, spots) {
     for (let j = 0; j < ny; j++) { const q = part(-1e4, h, 1, j); if (!q) break; v[(k * ny + j) * nx + i] += q; }
   }
   for (let i = 0; i < v.length; i++) if (v[i] > 1) v[i] = 1;
+  let w = new Float32Array(v.length);
   for (let pass = 0; pass < 2; pass++) {
     for (const [d, size] of [[1, nx], [nx, ny], [nx * ny, nz]]) {
-      const w = new Float32Array(v.length);
-      for (let i = 0; i < v.length; i++) {
-        const c = floor(i / d) % size;
-        w[i] = (v[c ? i - d : i] + v[i] + v[c < size - 1 ? i + d : i]) / 3;
+      for (let from = 0; from < v.length; from += d * size) {
+        for (let c = 0; c < size; c++) {
+          const [a, b] = [c ? -d : 0, c < size - 1 ? d : 0];
+          const i0 = from + c * d;
+          for (let i = i0; i < i0 + d; i++) w[i] = (v[i + a] + v[i] + v[i + b]) / 3;
+        }
       }
-      v = w;
+      [v, w] = [w, v];
     }
   }
   return { lo, cell, n, bytes: Uint8Array.from(v, (q) => q * 255) };
@@ -505,9 +533,11 @@ function crowding(map, spots) {
 
 // Light, in every shader that takes some: the sun with its shadow, the
 // cool fill from over it, and how shut in a place is.
+const SKY = `vec3 sky(vec3 d, vec3 low, vec3 high) { return mix(low, high, smoothstep(.02, .55, d.y)) * (1. - .45 * smoothstep(-.02, -.5, d.y)); }`;
 const LIGHT = `
 uniform highp sampler2DShadow uShade; uniform highp sampler3D uCrowd;
-uniform mat4 uSunView; uniform vec3 uSun, uSunCol, uFill, uEye, uVolLo, uVolSize; uniform vec3 uFog; uniform vec4 uHaze; uniform float uDim;
+uniform mat4 uSunView; uniform vec3 uSun, uSunCol, uFill, uEye, uVolLo, uVolSize; uniform vec3 uFog, uSkyCol; uniform vec4 uHaze; uniform float uDim;
+${SKY}
 float shade(vec3 p, vec3 n) {
   vec4 q = uSunView * vec4(p + n * uHaze.w, 1.); vec3 c = q.xyz * .5 + .5;
   vec2 e = abs(q.xy); if (max(e.x, e.y) > .99 || c.z > 1.) return 1.;
@@ -522,7 +552,10 @@ float open(vec3 p, vec3 n) {
   return (1. - clamp(x * 1.5, 0., .8)) * (1. - clamp(y * .9, 0., .55));
 }
 vec3 film(vec3 c) { c = c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14); return pow(clamp(c, 0., 1.), vec3(1. / 2.2)); }
-float far(vec3 p) { float d = distance(p, uEye); float k = clamp((d - uHaze.x) / (uHaze.y - uHaze.x), 0., 1.); return k * (2. - k); }`;
+vec3 faded(vec3 c, vec3 p, float much) {
+  float d = distance(p, uEye), k = clamp((d - uHaze.x) / (uHaze.y - uHaze.x), 0., 1.);
+  return mix(c, sky((p - uEye) / d, uFog, uSkyCol) * mix(1., .5, uDim), k * (2. - k) * much);
+}`;
 
 const HEAD = '#version 300 es\nprecision highp float;\n';
 
@@ -553,8 +586,8 @@ void main() {
     c += uEdge * (l * .75 + m * (top > .5 ? .75 : .25)) * catches * (.10 + .5 * sun) * ao;
     if (top < .5) c *= mix(.62, 1., smoothstep(0., .5, vE.y));
   }
-  c = film(c * mix(1., .42, uDim));
-  o = vec4(mix(c, uFog * mix(1., .5, uDim), far(vP)), 1.);
+  c = film(c * mix(1., .5, uDim)); c = mix(vec3(dot(c, vec3(.3, .59, .11))), c, .7);
+  o = vec4(faded(c, vP, 1.), 1.);
 }`;
 
 // The shadow's own pass: a roof over the people (uCut) casts none, or a hall
@@ -603,28 +636,28 @@ void main() {
         base *= 1. - .85 * in_ * (1. - smoothstep(w * .6, w, dm)); base *= 1. + .28 * in_ * (1. - smoothstep(.02, .05, abs(vL.y - my + .05)));
       }
     }
-  } else if (kind > 2.5 && kind < 3.5) { shine = .55; }
+  } else if (kind > 2.5 && kind < 3.5) { shine = .35; }
   else if (kind > 3.5 && kind < 4.5) { glow = 1.; }
   else if (kind > 4.5) { shine = .9; }
   float up = max(dot(n, uSun), 0.), ao = open(vP + vec3(0, .1, 0), n * .4 + vec3(0, .6, 0));
   float sun = up * mix(shade(vP, n), .8, uLit);
-  vec3 c = base * (uSunCol * sun * 1.15 + uFill * (.62 + .38 * n.y) * (ao * .8 + .2) + uSunCol * .1);
+  vec3 c = base * (uSunCol * sun * 1.15 + uFill * (.45 + .3 * n.y) * (ao * .8 + .2) + uSunCol * .1);
   float edge = pow(1. - max(dot(n, v), 0.), 3.), flare = floor(vShape.y * .1) * .01, rim = vShape.y - floor(vShape.y * .1) * 10.;
   c += shine * pow(max(dot(n, normalize(uSun + v)), 0.), 40.) * uSunCol * (sun > 0. ? 1.6 : 0.) + shine * edge * uFill * .8;
   c += (uFill * .35 + uSunCol * .12) * edge;
   c += rim * uGold * (edge * 2.6 + .05) * (1. - uLit);
   c = mix(c, vPaint.rgb * 2.4, glow);
   float hex = .6 + .4 * sin(vP.y * 60.) * sin((vP.x + vP.z) * 45.);
-  c += flare * vec3(.25, .6, 1.) * (edge * 3. + .55 * hex) * 1.6;
+  c = mix(c, vec3(.10, .32, .75), flare * .45) + flare * vec3(.2, .55, 1.) * (edge * 1.1 + .16 * hex);
   c = film(c * mix(1., .42, uDim * vPaint.a));
-  o = vec4(mix(c, uFog * mix(1., .5, uDim), far(vP) * (rim > 0. ? .25 : .55)), 1.);
+  o = vec4(faded(c, vP, rim > 0. ? .25 : .55), 1.);
 }`;
 
 const SKY_V = `${HEAD}out vec2 q; void main() { q = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.); gl_Position = vec4(q, 1., 1.); }`;
-const SKY_F = `${HEAD}in vec2 q; out vec4 o; uniform vec3 uF, uR, uU, uSkyCol, uFogCol, uSunD, uSunC; uniform vec4 uLens; uniform float uDark;
+const SKY_F = `${HEAD}in vec2 q; out vec4 o; uniform vec3 uF, uR, uU, uSkyCol, uFogCol, uSunD, uSunC; uniform vec4 uLens; uniform float uDark; ${SKY}
 void main() {
   vec3 d = normalize(uF + uR * q.x * uLens.x + uU * (q.y - uLens.z) * uLens.y);
-  vec3 c = mix(uFogCol, uSkyCol, smoothstep(.02, .55, d.y)); c *= 1. - .45 * smoothstep(-.02, -.5, d.y);
+  vec3 c = sky(d, uFogCol, uSkyCol);
   float s = max(dot(d, uSunD), 0.); c += uSunC * (.10 * pow(s, 5.) + .16 * pow(s, 60.));
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255.;
   o = vec4(c * uDark, 1.);
@@ -638,7 +671,7 @@ const FX_F = `${HEAD}in vec3 vU; in vec4 vC; out vec4 o;
 void main() {
   float r = length(vU.xy), a = 0., solid = 0.; vec3 c = vC.rgb; float k = vU.z;
   if (k < .5) { a = pow(max(0., 1. - r), 2.4); c = mix(c, vec3(1), smoothstep(.55, 1., a) * .8); }
-  else if (k < 1.5) { a = smoothstep(.12, 0., abs(r - .85)) * .9 + .15 * smoothstep(.85, .3, r) * step(r, .85); }
+  else if (k < 1.5) { a = smoothstep(.06, 0., abs(r - .9)) * .9 + .10 * smoothstep(.3, .9, r) * step(r, .9); }
   else if (k < 2.5) { float x = abs(vU.y); a = pow(max(0., 1. - x), 3.) * .8 + smoothstep(.34, .2, x); c = mix(c, vec3(1), smoothstep(.3, .12, x) * .85); }
   else if (k < 3.5) { a = smoothstep(1., .25, r) * .8; solid = 1.; }
   else if (k < 4.5) { a = step(abs(vU.x) + abs(vU.y), 1.); solid = .5; }
@@ -684,7 +717,7 @@ class Stage {
     const mood = (MOODS[map.id] ?? (map.snow ? MOOD_SNOW : map.indoors ? MOOD_IN : MOOD_OUT)).map(rgb);
     const [sky, fog, ground, wall, top, sun, fill, edge] = mood;
     this.mood = { sky, fog, ground: linear(ground), wall: linear(wall), top: linear(top), edge: linear(edge),
-      sun: linear(sun).map((v) => v * (map.indoors ? 2.1 : 2.7)), glow: map.indoors ? [0, 0, 0] : sun, fill: linear(fill).map((v) => v * (map.indoors ? 1.5 : 1.35)) };
+      sun: linear(sun).map((v) => v * (map.indoors ? 2.1 : 2.7)), glow: map.indoors ? [0, 0, 0] : sun, fill: linear(fill).map((v) => v * (map.indoors ? 2.6 : 1.6)) };
     this.shapes = new Shapes(map);
     const spots = [];
     for (const s of [kill.killer, kill.victim]) {
@@ -968,6 +1001,7 @@ class Stage {
       gl.uniform3fv(u.uFill, m.fill);
       gl.uniform3fv(u.uEye, this.eye);
       gl.uniform3fv(u.uFog, m.fog);
+      gl.uniform3fv(u.uSkyCol, m.sky);
       gl.uniform4f(u.uHaze, haze[0], haze[1], this.crowd.cell, 2 * reach / SHADOW * 1.2);
       gl.uniform3fv(u.uVolLo, this.crowd.lo);
       gl.uniform3fv(u.uVolSize, this.crowd.n.map((v) => v * this.crowd.cell));
@@ -1037,10 +1071,10 @@ class Stage {
 
 /* ── who and what is in it ─────────────────────────────────────────── */
 
-const WOOD = linear(rgb('a07a50'));
-const TWIG = linear(rgb('8f6c46'));
-const STEEL = linear(rgb('34373b'));
-const DARKER = linear(rgb('1c1d20'));
+const WOOD = linear(rgb('94704a'));
+const TWIG = linear(rgb('84633f'));
+const STEEL = linear(rgb('2a2c2f'));
+const DARKER = linear(rgb('17181a'));
 const WHITE = [0.86, 0.84, 0.78];
 const PUPIL = linear(rgb('3a2113'));
 const sideOf = (team) => linear(SIDE[team & 1]);
@@ -1056,7 +1090,7 @@ function gun(st, m, arm, rim) {
     st.part(within(m, place([1, 0, 0], [0, 1, 0], [0, 0, 1], [x, y, z])), [hx, hy, hz], [r, r], taper, kind, color, rim);
   if (arm === 8) {
     for (const z of [-0.055, 0.055]) box(0.55, 0.02, z, 0.48, 0.012, 0.03, light, 4, 0.012);
-    box(0.04, 0, 0, 0.05, 0.05, 0.09);
+    box(0.03, 0.01, 0, 0.035, 0.03, 0.075);
     return 1;
   }
   const body = min(long * 0.55, 0.46);
@@ -1069,7 +1103,7 @@ function gun(st, m, arm, rim) {
   if (scope) {
     const l = scope > 1 ? 0.13 : 0.06;
     st.limb(m, [0.1 - l, 0.03 + thick + 0.045, 0], [0.1 + l, 0.03 + thick + 0.045, 0], 0.03, 0.034, 3, DARKER, rim);
-    box(0.1 - l - 0.022, 0.03 + thick + 0.045, 0, 0.006, 0.02, 0.02, [0.25, 0.6, 1], 4, 0.02);
+    box(0.1 - l - 0.014, 0.03 + thick + 0.045, 0, 0.006, 0.022, 0.022, [0.02, 0.05, 0.10], 5, 0.022);
   }
   if (light) for (const z of [-1, 1]) box(body * 0.5, 0.05, z * thick * 0.6, body * 0.32, 0.008, 0.006, light, 4, 0.006);
   return long;
@@ -1090,7 +1124,7 @@ function tripleT(st, b, look) {
   const step = b.gone / 2.3 * 2 * PI;
   const low = b.f & CROUCHED ? 1 : 0;
   const air = b.f & AIR ? 1 : 0;
-  const ride = b.f & RIDING ? 1 : 0;
+  const ride = b.f & RIDING && !held ? 1 : 0;
   const limp = dead ? ease(dead.age / 300) : 0;
   let m = place(ahead, [0, 1, 0], side, b.p);
   if (dead) {
@@ -1161,7 +1195,8 @@ function tripleT(st, b, look) {
     const w = within(place(ahead, [0, 1, 0], side, [dead.p[0] + dead.dir[2] * 0.7 * t + dead.dir[0] * t, dead.floor + y, dead.p[2] - dead.dir[0] * 0.7 * t + dead.dir[2] * t]),
       within(roll, within(spin([0, 1, 0], t * 3), spin([1, 0, 0], ease(t / 0.55) * PI / 2))));
     if (held) gun(st, w, arm, 0);
-    hands.push([0.12, 1.45, 0.42], [0.2, 1.38, -0.42]);
+    const fling = ease(dead.age / 260);
+    hands.push(lerp3(at(g, [0, 0, 0]), [0.12, 1.45, 0.42], fling), lerp3(at(g, [FORE, 0, 0]), [0.2, 1.38, -0.42], fling));
   } else if (held) {
     const far = gun(st, within(m, g), arm, shine);
     muzzle = at(within(m, g), [far, 0.045, 0]);
@@ -1189,8 +1224,8 @@ function tripleT(st, b, look) {
 function inHands(st, arm, kick, sway, swing) {
   const strike = swing && swing.what !== 'throw' ? sin(clamp(swing.k * 1.5, 0, 1) * PI) : 0;
   const thrown = swing?.what === 'throw' ? sin(clamp(swing.k * 1.3, 0, 1) * PI) : 0;
-  const o = add(add(add(st.eye, st.fwd, 0.42 - kick * 0.09 + strike * 0.22), st.right, 0.19 - strike * 0.16 + sway[0]), st.up, -0.235 + strike * 0.05 + sway[1] - thrown * 0.12);
-  const m = within(place(st.fwd, st.up, st.right, o), within(spin([0, 0, 1], 0.03 + kick * 0.13), spin([0, 1, 0], 0.05 + strike * 0.8)));
+  const o = add(add(add(st.eye, st.fwd, 0.72 - kick * 0.09 + strike * 0.22), st.right, (st.aspect < 0.8 ? 0.17 : 0.29) - strike * 0.12 + sway[0]), st.up, -0.30 + strike * 0.05 + sway[1] - thrown * 0.12);
+  const m = within(place(st.fwd, st.up, st.right, o), within(spin([0, 0, 1], 0.03 + kick * 0.13), spin([0, 1, 0], 0.09 + strike * 0.8)));
   const far = gun(st, m, arm, 0);
   const hand = (p, r) => st.part(within(m, place([1, 0, 0], [0, 1, 0], [0, 0, 1], p)), r, [0.03, 0.03], 0.9, 1, TWIG, 0);
   const fore = min(FORE, far * 0.5);
@@ -1342,6 +1377,8 @@ class Film {
     this.kill = kill;
     this.st = new Stage(canvas, kill);
     this.fell = new Map();
+    this.behind = new Map();
+    this.map = this.st.shapes;
     this.sound = null;
     const { killer, victim } = kill;
     this.deadAt = kill.body(victim, 0) ?? kill.body(victim, -40) ?? kill.body(killer, 0) ?? { p: [0, 0, 0], f: 0 };
@@ -1349,9 +1386,8 @@ class Film {
     const k = kill.body(killer, 0)?.p ?? add(v, [6, 0, 0]);
     // Every place somebody falls to the killer in this, to look round.
     this.targets = kill.kills.filter((x) => x[1] === killer && kill.chain.some((c) => abs(c - x[0]) < 2))
-      .map((x) => ({ t: x[0], p: (kill.body(x[2], x[0]) ?? this.deadAt).p }));
-    if (!this.targets.length) this.targets = [{ t: 0, p: v }];
-    this.tris = this.st.shapes.near([...this.targets.map((x) => x.p), k], 9);
+      .map((x) => ({ t: x[0], s: x[2], p: (kill.body(x[2], x[0]) ?? this.deadAt).p }));
+    if (!this.targets.length) this.targets = [{ t: 0, s: victim, p: v }];
     this.far = len(sub(v, k));
     this.light(v, k);
     this.stand(v, k);
@@ -1363,11 +1399,10 @@ class Film {
     if (this.kill.map.indoors) return;
     let best = -1e9;
     const along = atan2(v[2] - k[2], v[0] - k[0]);
-    const tris = st.shapes.near([v, k], 16);
-    for (let i = 0; i < 12; i++) for (const y of [0.6, 0.85, 1.3]) {
+    for (let i = 0; i < 10; i++) for (const y of [0.62, 1.1]) {
       const a = along + i / 12 * 2 * PI;
       const s = norm([cos(a), y, sin(a)]);
-      const lit = (p) => (ray(tris, add(p, [0, 1.1, 0]), s, 30) > 29 ? 1 : 0);
+      const lit = (p) => (this.map.ray(add(p, [0, 1.1, 0]), s, 80) > 79 ? 1 : 0);
       // Best over the shoulder and off to a side: never behind what is seen.
       const score = lit(v) * 3 + lit(k) * 1.5 - y * 0.5 - abs(cos(a - along) + 0.45) * 0.9;
       if (score > best) { best = score; st.sun = s; }
@@ -1384,8 +1419,8 @@ class Film {
     this.around = { yaw: back + off, pitch: 0.24 };
     for (const o of [off, -off, off * 1.5, -off * 1.5, off * 2.2, -off * 2.2, PI]) for (const p of [0.24, 0.5]) {
       let room = 0;
-      for (const w of [-0.3, 0, 0.3]) room += min(AROUND, ray(this.tris, head, facing(back + o + w, p), AROUND)) / 3;
-      const sees = ray(this.tris, add(head, facing(back + o, p), room * 0.9), norm(sub(add(k, [0, 1.3, 0]), add(head, facing(back + o, p), room * 0.9))), min(this.far, 8)) >= min(this.far, 8) * 0.9 ? 1 : 0;
+      for (const w of [-0.3, 0, 0.3]) room += min(AROUND, this.map.ray(head, facing(back + o + w, p), AROUND)) / 3;
+      const sees = this.map.ray(add(head, facing(back + o, p), room * 0.9), norm(sub(add(k, [0, 1.3, 0]), add(head, facing(back + o, p), room * 0.9))), min(this.far, 8)) >= min(this.far, 8) * 0.9 ? 1 : 0;
       const score = room * 1.4 - abs(abs(o) - off) * 1.3 - p * 1.5 + sees * 0.8;
       if (score > best) { best = score; this.around = { yaw: back + o, pitch: p }; }
     }
@@ -1409,18 +1444,17 @@ class Film {
       dir[1] = 0;
       if (len(dir) < 0.05) dir = facing(at0.yaw, 0).map((q) => -q);
       dir = norm(dir);
-      const tris = this.st.shapes.near([at0.p], 6);
       const power = boom || k[3] === 104 ? 2.6 : 1.1;
       // Room to lie in, too: turned to the clearest way if a wall is there.
       let room = 0;
       for (const w of [0, 0.5, -0.5, 1, -1, 1.6, -1.6]) {
         const a = atan2(dir[2], dir[0]) + w;
-        const r = ray(tris, add(at0.p, [0, 0.5, 0]), [cos(a), 0, sin(a)], power + 2);
+        const r = this.map.ray(add(at0.p, [0, 0.5, 0]), [cos(a), 0, sin(a)], power + 2);
         if (r > room + 0.4) { room = r; f = { dir: [cos(a), 0, sin(a)] }; }
       }
       f.slide = clamp(room - 1.9, 0, power);
       const end = add(at0.p, f.dir, f.slide);
-      f.floor = end[1] + 0.6 - ray(tris, add(end, [0, 0.6, 0]), [0, -1, 0], 5.5);
+      f.floor = end[1] + 0.6 - this.map.ray(add(end, [0, 0.6, 0]), [0, -1, 0], 5.5);
       f.from = at0.p;
       f.hop = power > 2 ? 1.1 : 0.12;
       this.fell.set(key, f);
@@ -1449,10 +1483,17 @@ class Film {
       const e = add(add(down.p, down.dir, sin(min(1, lie) * PI / 2) * 1.35), [0, max(0.3, h), 0]);
       // The last thing seen is who it was.
       const who = this.kill.body(down.by, t);
-      if (who) fwd = norm(lerp3(fwd, norm(sub(add(who.p, [0, 1.2, 0]), e)), ease((down.age - 40) / 420)));
+      if (who) fwd = norm(lerp3(fwd, norm(sub(add(who.p, [0, 1.45, 0]), e)), ease((down.age - 40) / 420)));
       const roll = 0.55 * ease(down.age / FALL);
       up = norm([sin(roll) * -fwd[2], cos(roll), sin(roll) * fwd[0]]);
       return this.basis(e, fwd, up, b, down);
+    }
+    if (s === this.kill.killer && t > 0) {
+      // He may turn away the next instant: the eye stays with who fell.
+      const shot = this.kill.body(s, 0) ?? b;
+      const fallen = this.fall(this.kill.victim, t, true);
+      const to = fallen ? norm(sub(add(add(fallen.p, fallen.dir, 0.5 * ease(fallen.age / FALL)), [0, mix(1.3, 0.4, ease(fallen.age / FALL)), 0]), eye)) : fwd;
+      fwd = norm(lerp3(facing(shot.yaw, shot.pitch), to, 0.75 * ease(t / 700)));
     }
     return this.basis(eye, fwd, up, b, null);
   }
@@ -1464,8 +1505,14 @@ class Film {
 
   // Which of the chain is being looked at, moving on just after each falls.
   focus(t) {
-    let p = this.targets[0].p;
-    for (let i = 1; i < this.targets.length; i++) p = lerp3(p, this.targets[i].p, ease((t - this.targets[i - 1].t - 250) / 450));
+    const where = (x) => {
+      const f = t >= x.t && this.fall(x.s, t);
+      if (f) return add(f.p, f.dir, 0.8 * ease(f.age / FALL));
+      const b = this.kill.body(x.s, min(t, x.t));
+      return b && len(sub(b.p, x.p)) < 11 ? b.p : x.p;
+    };
+    let p = where(this.targets[0]);
+    this.targets.slice(1).forEach((x, i) => { p = lerp3(p, where(x), ease((t - this.targets[i].t - 250) / 450)); });
     return p;
   }
 
@@ -1476,7 +1523,7 @@ class Film {
     const { killer, victim } = kill;
     st.size();
     const upright = st.aspect < 0.8;
-    const cy = upright ? 0.4 : 0.47;
+    const cy = upright ? 0.4 : st.canvas.clientHeight < 480 ? 0.37 : 0.46;
     const base = upright ? 1.16 : min(1.06, 2 * Math.atan(1 / st.aspect));
     const slow = ease((t - SLOW[0]) / 90) * (1 - ease((t - SLOW[1] + 60) / 160));
     const arm = kill.arm(killer, t);
@@ -1500,7 +1547,7 @@ class Film {
         const f = norm([cam.fwd[0], 0, cam.fwd[2]]);
         const h = this.hullOf(killer, t);
         const o = add(h ? [h[0], h[1], h[2]] : cam.b.p, [0, 3.1, 0]);
-        const w = ray(st.shapes.near([o], 9), o, f.map((q) => -q), 7.6);
+        const w = this.map.ray(o, f.map((q) => -q), 7.6);
         const e = add(o, f, 0.4 - w);
         cam = { ...this.basis(e, norm(sub(add(o, f, 9), add(e, [0, 1.9, 0]))), [0, 1, 0], cam.b, null) };
       } else if (!cam.down) {
@@ -1536,7 +1583,7 @@ class Film {
       let room = want;
       const flat = norm(cross(out, [0, 1, 0]));
       for (const [x, y] of [[0, 0], [0.22, 0], [-0.22, 0], [0, 0.22], [0, -0.18]]) {
-        room = min(room, ray(this.tris, add(add(target, flat, x), [0, y, 0]), out, want + 0.35) - 0.3);
+        room = min(room, this.map.ray(add(add(target, flat, x), [0, y, 0]), out, want + 0.35) - 0.3);
       }
       cam = this.basis(add(target, out, max(0.7, room)), out.map((q) => -q), [0, 1, 0], null, null);
       fov = base * 0.82;
@@ -1553,15 +1600,16 @@ class Film {
     for (const s of slots) {
       if (s === own) solid = st.partN;
       const b = kill.body(s, t, seen);
-      if (!b) continue;
+      // Nor is whoever walks into the lens drawn, looking round.
+      if (!b || (camera === 'around' && hypot(b.p[0] - cam.eye[0], b.p[2] - cam.eye[2]) < 1.5 && abs(b.p[1] + 1 - cam.eye[1]) < 1.8)) continue;
       const mine = s === killer;
       st.dims = mine || (s === victim && t > -1200) || kill.kills.some((k) => k[1] === killer && k[2] === s && abs(t - k[0]) < 900 && kill.chain.includes(k[0])) ? 0 : 1;
       const lit = kill.flare(s, t);
       const dead = this.fall(s, t, seen);
       if (b.f & HIDDEN && !dead) st.dims = 1;
-      const r = b.f & RIDING ? this.hullOf(s, t) : null;
+      const drives = b.f & RIDING && kill.hulls.some((h) => h.s === s && t >= h.t - 60 && t <= h.t + h.count * h.step);
       const fig = tripleT(st, b, { team: kill.team(s), arm: kill.arm(s, dead ? dead.since ?? t : t), rim: mine ? 1 : 0, flare: lit.flare, dead,
-        swing: dead ? null : kill.swing(s, t), held: !r });
+        swing: dead ? null : kill.swing(s, t), held: !drives });
       bodies.push({ s, b, fig, lit, dead });
       const who = kill.who.get(s);
       if (s !== own && !dead && who && (mine || !who.bot) && who.name) labels.push({ s, name: who.name, mine, team: kill.team(s), at: add(b.p, [0, b.f & CROUCHED ? 1.75 : 2.12, 0]) });
@@ -1578,8 +1626,8 @@ class Film {
       const mineAt = p.slice(solid * PART_N, (solid + ownParts) * PART_N);
       p.copyWithin(solid * PART_N, (solid + ownParts) * PART_N, st.partN * PART_N);
       p.set(mineAt, (st.partN - ownParts) * PART_N);
-      solid = st.partN - ownParts;
     }
+    solid = st.partN - ownParts;
     const dark = st.partN;
     if (own === killer && !scope && !cam.down && !kill.hulls.some((h) => h.s === own)) {
       st.dims = 0;
@@ -1590,9 +1638,23 @@ class Film {
       inHands(st, arm, kick, [sin(a) * 0.008 * run, abs(cos(a)) * -0.01 * run], kill.swing(killer, t));
     }
     const top = max(this.deadAt.p[1], kill.body(killer, t)?.p[1] ?? -1e9, kill.body(victim, t)?.p[1] ?? -1e9);
+    this.hide(labels, camera);
     st.draw({ solid, dark, dim: slow, focus, reach, haze, cut: kill.map.indoors ? top + 3.1 : 1e9 });
     return { scope: scope && !cam.down, aim: camera === 'eyes' && !cam.down && !(cam.b.f & RIDING), hurt: camera === 'victim' && cam.down ? cam.down.age : null,
       cy, upright, labels: labels.map((l) => ({ ...l, xy: st.screen(l.at) })) };
+  }
+
+  // A name behind a wall isn't told, but for the killer's: one looked at a frame.
+  hide(labels, camera) {
+    const all = labels.filter((l) => !l.mine);
+    const all_ = this.lastEye !== camera ? all : all.length ? [all[(this.turnOf = (this.turnOf ?? 0) + 1) % all.length]] : [];
+    this.lastEye = camera;
+    for (const l of all_) {
+      const d = sub(add(l.at, [0, -0.35, 0]), this.st.eye);
+      const far = len(d);
+      this.behind.set(l.s, far > max(45, this.far + 8) || this.map.ray(this.st.eye, norm(d), far) < far - 0.3);
+    }
+    for (const l of all) l.gone = this.behind.get(l.s) ?? true;
   }
 
   hullOf(s, t) {
@@ -1610,13 +1672,13 @@ class Film {
     const by = new Map(bodies.map((b) => [b.s, b]));
     for (const { b, dead, lit, s } of bodies) {
       // The dark under them, on what they stand on.
-      if (s !== own && !(b.f & (AIR | RIDING))) st.flat(add(dead ? add(dead.p, dead.dir, 0.9 * ease(dead.age / FALL)) : b.p, [0, 0.02, 0]), dead ? 0.8 : 0.42, [0, 0, 0], 0.45);
+      if (s !== own && !(b.f & (AIR | RIDING))) st.flat(dead ? add([dead.p[0], dead.floor + 0.02, dead.p[2]], dead.dir, 0.9 * ease(dead.age / FALL)) : add(b.p, [0, 0.02, 0]), dead ? 0.8 : 0.42, [0, 0, 0], 0.45);
       const chest = add(dead ? dead.p : b.p, [0, 1.15, 0]);
       if (s === own) continue;
-      if (lit.flare > 0) st.glow(chest, 1.35, BLUE, lit.flare * 0.42);
+      if (lit.flare > 0) st.glow(chest, 1.3, BLUE, lit.flare * 0.25);
       if (lit.broke !== null && lit.broke < 420) {
         const k = lit.broke / 420;
-        st.glow(chest, 0.7 + 1.5 * sqrt(k), BLUE, (1 - k) * 0.9, 1);
+        st.glow(chest, 0.75 + 0.8 * sqrt(k), BLUE, (1 - k) ** 1.5 * 0.4, 1);
         burst(st, chest, [0, 0.3, 0], lit.broke / 1000, 0.42, 18, 900 + s, 7, 0.012, BLUE, 5);
       }
     }
@@ -1658,7 +1720,7 @@ class Film {
       const dir = b.dead?.dir ?? [0, 0, 0];
       const mine = k[1] === kill.killer;
       if (age < 160) { st.glow(spot, 1.5 * (0.4 + age / 200), HOT, (1 - age / 160) * (mine ? 1.2 : 0.6)); st.glow(spot, 0.45, [1, 1, 1], 1 - age / 160); }
-      if (age < 260 && mine) st.glow(origin, 0.3 + 2.2 * sqrt(age / 260), HOT, (1 - age / 260) * 0.7, 1);
+      if (age < 260 && mine) st.glow(origin, 0.2 + 1.1 * sqrt(age / 260), HOT, (1 - age / 260) ** 1.5 * 0.45, 1);
       burst(st, origin, add(dir, [0, 0.25, 0]), age / 1000, 0.6, mine ? 30 : 14, 700 + k[2] * 9, mine ? 9 : 6, 0.014, HOT, 7);
       // Splinters: he is made of wood.
       burst(st, origin, add(dir, [0, 0.4, 0]), age / 1000, 0.9, mine ? 16 : 8, 300 + k[2] * 7, 5, 0.022, [0.42, 0.28, 0.15], 9);
@@ -1740,9 +1802,9 @@ const CSS = `
 #moment .scope::before, #moment .scope::after { content: ""; position: absolute; background: rgba(8,8,7,.85); }
 #moment .scope::before { left: calc(50% - var(--r)); width: calc(var(--r) * 2); top: var(--cy); height: 1.5px; }
 #moment .scope::after { top: calc(var(--cy) - var(--r)); height: calc(var(--r) * 2); left: 50%; width: 1.5px; }
-#moment .dot { display: none; left: 50%; top: var(--cy); inset: auto; width: 22px; height: 22px; margin: -11px; border: 1.5px solid rgba(235,230,217,.75); border-radius: 50%; }
+#moment .dot { display: none; inset: var(--cy) auto auto 50%; width: 22px; height: 22px; margin: -11px; border: 1.5px solid rgba(235,230,217,.75); border-radius: 50%; }
 #moment .dot::after { content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px; background: #ebe6d9; border-radius: 50%; }
-#moment .hurt { opacity: 0; background: radial-gradient(circle at 50% 45%, rgba(150,24,16,.15), rgba(120,16,10,.75)); }
+#moment .hurt { opacity: 0; background: radial-gradient(circle at 50% 45%, rgba(150,24,16,.05), rgba(120,16,10,.6)); }
 #moment .flash { opacity: 0; background: #fffaf0; }
 #moment .black { opacity: 0; background: #0e0c0a; }
 #moment .names span { position: absolute; left: 0; top: 0; padding: 2px 6px; font-size: 12px; letter-spacing: .04em; white-space: nowrap; max-width: 40vw;
@@ -1755,7 +1817,7 @@ const CSS = `
 #moment .pips { display: flex; gap: 6px; margin-top: 10px; }
 #moment .pips i { width: 26px; height: 5px; background: rgba(235,230,217,.24); }
 #moment .pips i.lit { background: #e8b931; box-shadow: 0 0 10px rgba(232,185,49,.7); }
-#moment .slam { position: absolute; left: 0; right: 0; top: 56%; text-align: center; font: 400 clamp(46px, 14vw, 120px)/.9 Unitblock, system-ui, sans-serif; color: #e8b931;
+#moment .slam { position: absolute; left: 0; right: 0; top: 63%; text-align: center; font: 400 clamp(46px, min(17vw, 13vh), 110px)/.9 Unitblock, system-ui, sans-serif; color: #e8b931;
   text-shadow: 0 4px 30px rgba(0,0,0,.6); opacity: 0; pointer-events: none; padding: 0 12px; }
 #moment button { appearance: none; background: none; border: 0; border-radius: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; touch-action: manipulation; }
 #moment button:focus-visible { outline: 2px solid #ebe6d9; outline-offset: 2px; }
@@ -1899,7 +1961,10 @@ export function openMoment(o) {
   const timers = new Set();
   const later = (f, ms) => { const id = setTimeout(() => { timers.delete(id); f(); }, ms); timers.add(id); };
 
-  const order = () => (kill && kill.kill.aim_off > AIM_OFF ? ['around', 'eyes', 'victim'] : ['eyes', 'around', 'victim']);
+  // From outside first where his eyes would show little of it: he wasn't
+  // looking, or lay dead himself (a grenade's kill).
+  const blind = () => kill.kill.aim_off > AIM_OFF || kill.chain.some((c) => (kill.body(kill.killer, c)?.f ?? DEAD) & DEAD);
+  const order = () => (blind() ? ['around', 'eyes', 'victim'] : ['eyes', 'around', 'victim']);
   const setCamera = (name) => {
     camera = name;
     if (name === 'around') { turn.yaw = -TURN * 1.6; turn.pitch = 0; turn.held = false; }
@@ -1989,7 +2054,7 @@ export function openMoment(o) {
     root.style.setProperty('--r', `${round(r.upright ? root.clientWidth * 0.46 : root.clientHeight * 0.45)}px`);
     scope.style.display = r.scope ? 'block' : 'none';
     dot.style.display = r.aim && !r.scope ? 'block' : 'none';
-    hurt.style.opacity = r.hurt === null ? 0 : clamp(1 - r.hurt / 900, 0.35, 1);
+    hurt.style.opacity = r.hurt === null ? 0 : clamp(1 - r.hurt / 700, 0.25, 1);
     const live = new Set();
     for (const l of r.labels) {
       live.add(l.s);
@@ -1999,7 +2064,7 @@ export function openMoment(o) {
         names.append(e);
         labels.set(l.s, e);
       }
-      const show = l.xy && l.xy[2] < 90;
+      const show = l.xy && !l.gone && l.xy[1] > 110;
       e.style.display = show ? '' : 'none';
       if (show) e.style.transform = `translate(${l.xy[0].toFixed(1)}px, ${l.xy[1].toFixed(1)}px) translate(-50%, -100%)`;
     }
@@ -2013,6 +2078,7 @@ export function openMoment(o) {
     const k = t / 60;
     slam.style.opacity = kill.chain.length > 1 && t >= 0 ? clamp(k * 1.5, 0, 1) * (1 - ease((t - 700) / 350)) : 0;
     slam.style.transform = `scale(${1 + 1.3 * (1 - ease(k)) ** 2})`;
+    title.style.opacity = 1 - slam.style.opacity;
     title.style.transform = t >= 0 && t < 260 ? `scale(${1 + 0.09 * (1 - t / 260)})` : '';
     done.style.transform = `scaleX(${clamp((t - kill.from) / (kill.to - kill.from), 0, 1)})`;
     canvas.dataset.t = round(t);
@@ -2207,6 +2273,7 @@ export function openMoment(o) {
     get state() { return state; },
     get over() { return !!o.over; },
     get ms() { return mean; },
+    get film() { return film; },
   };
   later(() => { if (state === 'loading') tell('Getting the kill'); }, 500);
   get(0);
