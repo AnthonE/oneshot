@@ -206,7 +206,9 @@ fi
 
 # Kills' links open once nginx passes them on: said last, so it is seen. (The
 # slot asks for itself every minute, and offers none till then.)
-if [ "$(curl -fsS -m 5 "${LINKS}ok" 2>/dev/null)" != moments ]; then
+if [ "$GO" != 1 ]; then
+  echo "  would say whether kills' links open: ${LINKS}ok"
+elif [ "$(curl -fsS -m 5 "${LINKS}ok" 2>/dev/null)" != moments ]; then
   echo "== kill links are off: nginx doesn't know ${LINKS} yet. Run: sudo nginx -t && sudo systemctl reload nginx"
 elif [ -e "$DATA/moments/off" ]; then
   echo "== kill links are off, by your $DATA/moments/off"

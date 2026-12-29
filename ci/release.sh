@@ -174,6 +174,9 @@ fi
 echo
 if [ "$GO" = 1 ]; then
   echo "== released $BUILD."
+  # The deploy said so an hour of output ago.
+  [ "$(curl -fsS -m 5 https://game.elopros.com/oneshot/k/ok 2>/dev/null)" = moments ] \
+    || echo "== !! kill links are off till nginx passes them on: sudo nginx -t && sudo systemctl reload nginx"
 elif [ "${#REFUSED[@]}" -gt 0 ]; then
   echo "== dry run: --go would refuse:"
   for r in "${REFUSED[@]}"; do echo "  - $r"; done

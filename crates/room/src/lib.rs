@@ -1147,7 +1147,8 @@ impl Room {
                 Msg::Medal { slot, medal, victim: v } if slot == killer && v == victim => Some(medal),
                 _ => None,
             };
-            if self.fell.len() >= proto::moment::KEPT {
+            // A match too long to keep a replay of can't be cut.
+            if self.fell.len() >= proto::moment::KEPT || self.rec.full() {
                 break;
             }
             self.fell.push(moment::Fell {

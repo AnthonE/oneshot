@@ -281,7 +281,12 @@ async fn a_kill_has_its_link_from_the_moment_it_falls() {
     assert_eq!(p.kills.len(), 2);
     let g = get(&h, &file).await;
     assert_eq!((g.code, g.body.as_str()), (202, r#"{"wait":"cut"}"#));
-    assert_eq!(get(&h, &link).await.body, first.body);
+    // While it played the card said no more than the feed: how far off the
+    // killer stood is for afterwards.
+    let card = get(&h, &link).await.body;
+    let (then, now) = (title(&first.body), title(&card));
+    let far = |t: &str| t.split(' ').any(|w| w.trim_end_matches(',') == "m");
+    assert!(!far(&then) && far(&now), "{then} / {now}");
 
     // Ready, and its card is the one the chats have.
     GATE.store(true, Relaxed);
@@ -289,7 +294,7 @@ async fn a_kill_has_its_link_from_the_moment_it_falls() {
     assert_eq!(sketch.code, 200);
     let v: Value = serde_json::from_str(&sketch.body).unwrap();
     assert_eq!(v["who"][0]["name"], ODD);
-    assert_eq!(get(&h, &link).await.body, first.body);
+    assert_eq!(get(&h, &link).await.body, card);
 
     // The one whose link was opened is kept; the other is once it is.
     let at = |k: &str, i: usize| d.join(k).join(format!("{}.json", p.kills[i])).exists();
@@ -307,7 +312,7 @@ async fn a_kill_has_its_link_from_the_moment_it_falls() {
     // Its head alone; and nothing but a look at it.
     let g = ask(&h, "HEAD", &link).await;
     assert_eq!((g.code, g.body.as_str()), (200, ""));
-    assert!(g.head.contains(&format!("Content-Length: {}\r\n", first.body.len())));
+    assert!(g.head.contains(&format!("Content-Length: {}\r\n", card.len())));
     assert_eq!(ask(&h, "POST", &link).await.code, 405);
     assert_eq!(ask(&h, "OPTIONS", &link).await.code, 405);
     let g = get(&h, "/k/ok").await;
@@ -387,6 +392,12 @@ async fn a_drain_waits_for_the_cut() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A page's title, as a chat shows it.
+fn title(page: &str) -> String {
+    let t = page.split("\"og:title\" content=\"").nth(1).unwrap();
+    t.split('"').next().unwrap().to_string()
+}
+
 /// The server's own binary cuts a real match in a child: what it makes of it
 /// is `room::moment::cut`'s, and its tests'.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -407,7 +418,12 @@ async fn the_binary_cuts_a_match_in_a_child() {
     assert_eq!((n.matches, n.failed, n.refused), (1, 0, 0));
     assert_eq!(code == 200, n.kills > 0);
     if code == 200 {
-        assert_eq!(get(&h, &link).await.body, card, "its file says what the room did");
+        // Now with how far it was, and every medal: `room::moment`'s own
+        // tests hold those to what the room gave out.
+        let now = get(&h, &link).await.body;
+        let who = |b: &str| title(b).split_once("&#39;s ").unwrap().0.to_string();
+        let place = |b: &str| b.lines().filter(|l| l.contains("og:description")).collect::<String>();
+        assert_eq!((who(&now), place(&now)), (who(&card), place(&card)));
     }
     let _ = std::fs::remove_dir_all(&d);
 }

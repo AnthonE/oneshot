@@ -59,10 +59,13 @@ impl Default for Caps {
 /// one gets no links.
 pub const QUEUE_MATCHES: u64 = 64;
 pub const QUEUE_BYTES: u64 = 256 << 20;
-/// A child that takes longer is stopped.
-pub const CUT_MAX: Duration = Duration::from_secs(60);
+/// A child that takes longer hangs, and is stopped. (The longest Siege is
+/// some 20 s of work, and at [`CUT_NICE`] may wait a good while for a core.)
+pub const CUT_MAX: Duration = Duration::from_secs(600);
 /// Below everything else the box does.
 const CUT_NICE: i32 = 15;
+/// Cards kept in memory.
+const CARDS: usize = 64;
 /// An id waits for its cut this long at most.
 const WAIT_MAX: Duration = Duration::from_secs(2 * 3600);
 /// A file half written this long ago is nobody's any more.
@@ -312,6 +315,10 @@ fn pic(map: u8) -> Option<u8> {
 struct Wait {
     of: String,
     card: Card,
+    /// What it says till the match is over: no more than the kill feed did.
+    /// How far off the killer was, or a medal only they were told of, would
+    /// tell somebody still in it where they are.
+    told: Card,
     since: Instant,
     /// Somebody came by its link already.
     asked: bool,
@@ -342,8 +349,25 @@ impl Board {
                         m.ids.pop_front().map(|old| self.waits.remove(&old));
                     }
                     let card = Card::of(&fell, mode, map);
+                    let public = |m: &u8| proto::medal::info(*m).public;
+                    let medals = fell.medals.iter().copied().filter(public).collect();
+                    let feed = Fell {
+                        medals,
+                        dist_cm: 0,
+                        ..fell
+                    };
+                    let told = Card::of(&feed, mode, map);
                     let (since, asked) = (now, false);
-                    self.waits.insert(fell.id, Wait { of, card, since, asked });
+                    self.waits.insert(
+                        feed.id,
+                        Wait {
+                            of,
+                            card,
+                            told,
+                            since,
+                            asked,
+                        },
+                    );
                 }
                 Note::Over(of) => {
                     if let Some(m) = self.matches.get_mut(&of) {
@@ -418,6 +442,8 @@ pub struct Moments {
     bytes_kept: AtomicU64,
     queued: AtomicU64,
     queued_bytes: AtomicU64,
+    /// Cards read lately, by name: a file is long, and a page asked for often.
+    cards: Mutex<VecDeque<(String, Option<Card>)>>,
 }
 
 enum Work {
@@ -532,7 +558,13 @@ fn made(
         bytes_kept: AtomicU64::new(0),
         queued: AtomicU64::new(0),
         queued_bytes: AtomicU64::new(0),
+        cards: Mutex::new(VecDeque::new()),
     });
+    for d in [m.new_dir(), m.kept_dir()] {
+        if let Err(e) = std::fs::create_dir_all(&d) {
+            eprintln!("oneshot: moments: {}: {e}: no links", d.display());
+        }
+    }
     Ok((m.clone(), Queue { m, tx }, note, work))
 }
 
@@ -588,13 +620,19 @@ impl Moments {
     }
 
     /// The links' address for `server.json`, while they are offered: a page
-    /// this server serves itself finds them beside it.
+    /// this server serves itself finds them beside it. Not while nothing
+    /// could be cut: a link that won't open is worse than none.
     pub fn offer(&self) -> Option<&str> {
         let at = match &self.links {
             Some(l) => self.up.load(Relaxed).then_some(l.as_str()),
             None => Some("/k/"),
         };
-        at.filter(|_| !self.dir.join("off").exists())
+        at.filter(|_| self.room() && !self.dir.join("off").exists())
+    }
+
+    /// The folder is there, and its disk has room.
+    fn room(&self) -> bool {
+        self.new_dir().is_dir() && free_bytes(&self.dir).is_none_or(|b| b >= self.caps.free_bytes)
     }
 
     pub fn counts(&self) -> Counts {
@@ -653,15 +691,15 @@ impl Moments {
         if nobodys {
             return;
         }
-        for d in [self.new_dir(), self.kept_dir()] {
-            let _ = std::fs::create_dir_all(d);
-        }
         self.sweep();
-        if free_bytes(&self.dir).is_some_and(|b| b < self.caps.free_bytes) {
+        if !self.room() {
             self.board().forget(&job.of);
             self.refused.fetch_add(1, Relaxed);
             let gb = self.caps.free_bytes as f64 / 1e9;
-            eprintln!("oneshot: moments: no links for a match: under {gb:.0} GB free on the disk");
+            eprintln!(
+                "oneshot: moments: no links for a match: {} can't be written, or has under {gb:.0} GB free",
+                self.dir.display()
+            );
             return;
         }
         let t = Instant::now();
@@ -712,14 +750,34 @@ impl Moments {
         Some(bytes)
     }
 
+    /// The card of a kill with a file, which is kept from now on.
+    fn card(&self, id: &str) -> Option<Option<Card>> {
+        let file = format!("{id}.json");
+        let there = [self.new_dir(), self.kept_dir(), self.new_dir()]
+            .iter()
+            .any(|d| d.join(&file).exists());
+        let lately = |c: &VecDeque<(String, Option<Card>)>| c.iter().find(|(i, _)| i == id).map(|(_, c)| c.clone());
+        if let Some(card) = self.cards.lock().ok().and_then(|c| lately(&c)).filter(|_| there) {
+            self.shared(&file);
+            return Some(card);
+        }
+        let card = Card::read(&self.file(id, true)?);
+        if let Ok(mut c) = self.cards.lock() {
+            c.truncate(CARDS - 1);
+            c.push_front((id.into(), card.clone()));
+        }
+        Some(card)
+    }
+
     /// The card of a kill that waits, and whether its match is over.
     fn waiting(&self, id: u64, link: bool) -> Option<(Card, bool)> {
         let mut b = self.board();
         b.read(Instant::now());
         let w = b.waits.get_mut(&id)?;
         w.asked |= link;
-        let (card, of) = (w.card.clone(), w.of.clone());
-        Some((card, b.matches.get(&of).is_some_and(|m| m.over)))
+        let (card, told, of) = (w.card.clone(), w.told.clone(), w.of.clone());
+        let over = b.matches.get(&of).is_some_and(|m| m.over);
+        Some((if over { card } else { told }, over))
     }
 
     /// `GET /k/<rest>?<query>`.
@@ -743,11 +801,10 @@ impl Moments {
             }
             let (m, id) = (self.clone(), name.to_string());
             let found = tokio::task::spawn_blocking(move || {
-                let sketch = m.file(&id, link)?;
                 Some(if is_json {
-                    Answer::json(200, sketch)
+                    Answer::json(200, m.file(&id, link)?)
                 } else {
-                    Answer::html(200, m.page_of(&id, Card::read(&sketch).as_ref()))
+                    Answer::html(200, m.page_of(&id, m.card(&id)?.as_ref()))
                 })
             });
             if let Ok(Some(a)) = found.await {
