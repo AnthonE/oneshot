@@ -547,7 +547,9 @@ impl Medals {
             }
         }
         if k == v {
-            self.seats[k].tally.suicides += 1;
+            // A tower's kill and a minion's are nobody's, not their own.
+            let own = cause != Cause::Tower as u16 && cause != Cause::Minion as u16;
+            self.seats[k].tally.suicides += own as u16;
             return;
         }
         if !enemies(k, v) {
