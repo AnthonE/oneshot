@@ -100,7 +100,7 @@ const boot = document.getElementById('boot');
 /* What the kill's player has to know of the game under it: whether PLAY was
    pressed (`want`), the download's share, what stopped it; and its module
    (`load`), for the exports it calls. */
-const kill = { player: null, want: false, asked: false, share: null, stuck: '', cant: '', links: '', game: null, closed: null, turn: 0 };
+const kill = { player: null, want: false, asked: false, share: null, stuck: '', cant: '', links: '', game: null, closed: null, turn: 0, next: false };
 const say = (line, bad) => {
   document.getElementById('say').textContent = line;
   boot.classList.toggle('failed', !!bad);
@@ -199,7 +199,7 @@ function killClose() {
   if (!kill.player) return;
   const was = kill.player;
   kill.player = null;
-  kill.want = kill.asked = false;
+  kill.want = kill.asked = kill.next = false;
   was.close();
   document.body.classList.remove('moment');
   if (!was.over && location.search.includes('k=')) {
@@ -211,14 +211,12 @@ function killClose() {
   kill.closed?.();
   document.getElementById('game')?.focus();
 }
-/* Enter on the report, which begins the next match: pressed for the player
-   once the keys are the game's again. */
-function nextMatch() {
-  killClose();
-  const key = (type) => document.getElementById('game').dispatchEvent(
-    new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
-  requestAnimationFrame(() => requestAnimationFrame(() => { key('keydown'); setTimeout(() => key('keyup'), 120); }));
-}
+// Told no (`bad`), or waiting for a match.
+const killWait = (p, o) => {
+  const words = String(o?.status ?? '').trim();
+  if (o?.bad) p.button('TRY AGAIN', words);
+  else p.button(words && words.length < 28 ? words.toUpperCase() : 'FINDING A MATCH', words.length < 28 ? '' : words, 1);
+};
 // The title, or its list of the last match's kills.
 const atTitle = (o) => o?.screen === 'title' || o?.screen === 'kills';
 /* The gold button: what it says, twice a second and at a press. PLAY never
@@ -235,6 +233,8 @@ function killButton() {
     return;
   }
   if (kill.stuck) { p.button('TRY AGAIN', kill.stuck); return; }
+  // From a report: the next match, till the game says it is there.
+  if (kill.next) { killWait(p, o); return; }
   const up = (o?.frames ?? 0) > 3;
   if (up && o.in_match && o.screen === 'playing' && o.loaded) { killClose(); return; }
   if (up && o.loaded && atTitle(o)) {
@@ -246,10 +246,7 @@ function killButton() {
       p.button('FINDING A MATCH', '', 1);
       return;
     }
-    const words = String(o.status ?? '').trim();
-    // Told no (`bad`), or waiting.
-    if (o.bad) p.button('TRY AGAIN', words);
-    else p.button(words && words.length < 28 ? words.toUpperCase() : 'FINDING A MATCH', words.length < 28 ? '' : words, 1);
+    killWait(p, o);
     return;
   }
   // The module is the first half of the way, the title's or the match's
@@ -260,7 +257,12 @@ function killButton() {
 function killGo() {
   if (kill.cant) { kill.player.send(); return; }
   if (kill.want && kill.stuck) { try { sessionStorage.setItem(KILL_PLAY, kill.player.id); } catch { /* storage blocked */ } location.reload(); return; }
-  if (kill.player.over && !atTitle(window.__oneshot)) { nextMatch(); return; }
+  if (kill.player.over && !atTitle(window.__oneshot)) {
+    kill.want = kill.next = true;
+    kill.game?.moment_play?.();
+    killButton();
+    return;
+  }
   kill.want = true;
   kill.asked = false;
   kill.ahead?.();
@@ -299,7 +301,7 @@ setInterval(killButton, 500);
    the screen. */
 window.__oneshotWatch = (id) => {
   if (!id) {
-    if (kill.player?.over && !kill.want) killClose();
+    if (kill.player?.over && (kill.next || !kill.want)) killClose();
     else if (!kill.player) { kill.turn++; document.body.classList.remove('moment'); over(false); }
     return true;
   }
