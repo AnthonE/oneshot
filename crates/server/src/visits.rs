@@ -28,19 +28,21 @@ use crate::bugs::{self, No};
 /// is down and compiled); the title takes clicks; and the server answered
 /// (their network lets the game through); in a match; a kill; a match seen
 /// to its end; another begun. One in a match has had those before it.
+/// `watched` is a kill seen by its link (`moments.rs`), and stands apart.
 /// `left` is the way out, its seconds how long they stayed.
-pub const STEPS: [&str; 9] = [
-    "open", "game", "title", "server", "match", "kill", "end", "again", "left",
+pub const STEPS: [&str; 10] = [
+    "open", "game", "title", "server", "match", "kill", "end", "again", "watched", "left",
 ];
-/// What else a note may say of a visit, counted beside each step.
-pub const KINDS: [&str; 4] = ["webgpu", "webgl2", "touch", "no_webtransport"];
+/// What else a note may say of a visit, counted beside each step; `link` is
+/// one that came to see a kill.
+pub const KINDS: [&str; 5] = ["webgpu", "webgl2", "touch", "no_webtransport", "link"];
 /// The upper edges of the buckets a step's seconds are counted in; past the
 /// last, one more.
 pub const EDGES: [u64; 24] = [
     1, 2, 3, 5, 8, 12, 16, 20, 25, 30, 40, 50, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200, 1800, 3600,
 ];
 /// The largest note taken, and how many a sender and everyone may send per
-/// [`bugs::WINDOW`]: a visit is nine at most, and a school or an office is
+/// [`bugs::WINDOW`]: a visit is ten at most, and a school or an office is
 /// one address (cut short, its later steps would read as people leaving).
 pub const BODY_MAX: usize = 256;
 pub const PER_ADDR: u32 = 400;
@@ -86,7 +88,13 @@ impl Day {
         s.n += 1;
         s.secs[EDGES.iter().position(|&e| secs <= e).unwrap_or(EDGES.len())] += 1;
         let gfx = v["gfx"].as_str().unwrap_or("");
-        let kinds = [gfx == KINDS[0], gfx == KINDS[1], v["touch"] == true, v["wt"] == false];
+        let kinds = [
+            gfx == KINDS[0],
+            gfx == KINDS[1],
+            v["touch"] == true,
+            v["wt"] == false,
+            v["link"] == true,
+        ];
         for (n, is) in s.of.iter_mut().zip(kinds) {
             *n += is as u64;
         }
@@ -210,14 +218,15 @@ pub fn days(dir: &Path) -> BTreeMap<String, Day> {
 
 /// The last `n` days as a table: how many reached each step; when half of
 /// those who got the title had it; how long half of those seen leaving had
-/// stayed; and what they came with.
+/// stayed; what they came with; and of those who came by a kill's link, how
+/// many there were and how many went on into a match.
 pub fn table(days: &BTreeMap<String, Day>, n: usize) -> String {
     let at = |s: &str| STEPS.iter().position(|x| *x == s).unwrap_or(0);
     let mut out = format!("{:<12}", "day");
     for s in &STEPS[..at("left")] {
         out += &format!("{s:>8}");
     }
-    out += "   title by   stayed   touch   no webtransport\n";
+    out += "   title by   stayed   touch   no webtransport   by link   and played\n";
     let secs = |s: &Step| s.half_by().map_or("-".to_string(), |s| format!("{s} s"));
     for (date, d) in days.iter().skip(days.len().saturating_sub(n)) {
         out += &format!("{date:<12}");
@@ -226,11 +235,13 @@ pub fn table(days: &BTreeMap<String, Day>, n: usize) -> String {
         }
         let open = &d.0[at("open")];
         out += &format!(
-            "{:>11}{:>9}{:>8}{:>18}\n",
+            "{:>11}{:>9}{:>8}{:>18}{:>10}{:>13}\n",
             secs(&d.0[at("title")]),
             secs(&d.0[at("left")]),
             open.of[2],
-            open.of[3]
+            open.of[3],
+            open.of[4],
+            d.0[at("match")].of[4]
         );
     }
     out
@@ -283,11 +294,20 @@ mod tests {
         assert_eq!(days.keys().collect::<Vec<_>>(), ["2024-10-04", "2024-10-05"]);
         let day = &days["2024-10-04"];
         assert_eq!((day.0[0].n, day.0[1].n, day.0[2].n), (4, 1, 3));
-        assert_eq!(day.0[0].of, [0, 3, 3, 1], "webgl2, touch, one with no WebTransport");
+        assert_eq!(day.0[0].of, [0, 3, 3, 1, 0], "webgl2, touch, one with no WebTransport");
         assert_eq!(day.0[2].half_by(), Some(16), "14, 15 and 40 s");
-        assert_eq!(day.0[8].half_by(), Some(900));
+        assert_eq!(day.0[9].half_by(), Some(900));
         let t = table(&days, 1);
         assert!(!t.contains("2024-10-04") && t.contains("2024-10-05"), "{t}");
+        // Two came by a kill's link; one saw it, and one went on to play.
+        for step in ["open", "open", "watched", "match"] {
+            let by = json!({ "step": step, "s": 1, "link": true }).to_string();
+            other.note(a, by.as_bytes(), NOON + 2 * 86_400, now).unwrap();
+        }
+        let t = table(&super::days(&d), 1);
+        let row: Vec<_> = t.lines().nth(1).unwrap().split_whitespace().collect();
+        assert_eq!(row[..2], ["2024-10-06", "2"], "{t}");
+        assert_eq!((row[9], &row[row.len() - 2..]), ("1", &["2", "1"][..]), "{t}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
