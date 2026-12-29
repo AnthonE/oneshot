@@ -313,6 +313,7 @@ fn scan(path: &std::path::Path, every_s: f64) -> Result<(), String> {
                     victim,
                     cause,
                     head,
+                    ..
                 } => {
                     let who = |k: u8| names.get(&k).cloned().unwrap_or_else(|| format!("seat {k}"));
                     println!(

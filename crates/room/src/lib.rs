@@ -1098,6 +1098,7 @@ impl Room {
                         victim: e.b,
                         cause: e.c,
                         head: e.part == 2,
+                        tick: self.world.tick,
                     },
                 ));
             }
