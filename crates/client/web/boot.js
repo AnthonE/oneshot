@@ -100,7 +100,7 @@ const boot = document.getElementById('boot');
 /* What the kill's player has to know of the game under it: whether PLAY was
    pressed (`want`), the download's share, what stopped it; and its module
    (`load`), for the exports it calls. */
-const kill = { player: null, want: false, asked: false, share: null, stuck: '', cant: '', links: '', game: null, closed: null };
+const kill = { player: null, want: false, asked: false, share: null, stuck: '', cant: '', links: '', game: null, closed: null, turn: 0 };
 const say = (line, bad) => {
   document.getElementById('say').textContent = line;
   boot.classList.toggle('failed', !!bad);
@@ -219,6 +219,8 @@ function nextMatch() {
     new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
   requestAnimationFrame(() => requestAnimationFrame(() => { key('keydown'); setTimeout(() => key('keyup'), 120); }));
 }
+// The title, or its list of the last match's kills.
+const atTitle = (o) => o?.screen === 'title' || o?.screen === 'kills';
 /* The gold button: what it says, twice a second and at a press. PLAY never
    takes the kill away before a match is on the screen: the button says how
    far that is, or why not in the game's own words. */
@@ -228,14 +230,14 @@ function killButton() {
   const o = window.__oneshot;
   if (kill.cant) { p.button('SEND IT TO MY COMPUTER', kill.cant); return; }
   if (!kill.want) {
-    if (p.over) p.button(o?.screen === 'title' ? 'PLAY' : 'NEXT MATCH', '');
+    if (p.over) p.button(atTitle(o) ? 'PLAY' : 'NEXT MATCH', '');
     else p.button('PLAY FREE', KILL_WORDS + (fingers ? ' About 60 MB.' : ''));
     return;
   }
   if (kill.stuck) { p.button('TRY AGAIN', kill.stuck); return; }
   const up = (o?.frames ?? 0) > 3;
   if (up && o.in_match && o.screen === 'playing' && o.loaded) { killClose(); return; }
-  if (up && o.loaded && o.screen === 'title') {
+  if (up && o.loaded && atTitle(o)) {
     if (!kill.asked) {
       kill.asked = true;
       // A module with no such press: the title, then, where PLAY is.
@@ -245,10 +247,9 @@ function killButton() {
       return;
     }
     const words = String(o.status ?? '').trim();
-    // Waiting, or told no.
-    if (!words || /find|wait|look|join|connect|queue|search|load|start|\.\.\.$/i.test(words)) {
-      p.button(words && words.length < 28 ? words.toUpperCase() : 'FINDING A MATCH', words.length < 28 ? '' : words, 1);
-    } else p.button('TRY AGAIN', words);
+    // Told no (`bad`), or waiting.
+    if (o.bad) p.button('TRY AGAIN', words);
+    else p.button(words && words.length < 28 ? words.toUpperCase() : 'FINDING A MATCH', words.length < 28 ? '' : words, 1);
     return;
   }
   // The module is the first half of the way, the title's or the match's
@@ -259,21 +260,25 @@ function killButton() {
 function killGo() {
   if (kill.cant) { kill.player.send(); return; }
   if (kill.want && kill.stuck) { try { sessionStorage.setItem(KILL_PLAY, kill.player.id); } catch { /* storage blocked */ } location.reload(); return; }
-  if (kill.player.over && window.__oneshot?.screen !== 'title') { nextMatch(); return; }
+  if (kill.player.over && !atTitle(window.__oneshot)) { nextMatch(); return; }
   kill.want = true;
   kill.asked = false;
   kill.ahead?.();
   killButton();
 }
 async function killOpen(id, isOver, first) {
-  const [{ openMoment }] = await momentJs();
+  const turn = ++kill.turn;
+  const [[{ openMoment }], link] = await Promise.all([momentJs(), killUrl(id)]);
+  // Closed, or another asked for, while the player's code was on its way.
+  if (turn !== kill.turn) return;
   if (kill.player) killClose();
   document.body.classList.add('moment');
   kill.player = openMoment({
-    id, first, over: isOver, link: await killUrl(id), src: origin.then((b) => `${b}k/${id}.json${isOver ? '' : '?from=link'}`),
+    id, first, over: isOver, link, src: origin.then((b) => `${b}k/${id}.json${isOver ? '' : '?from=link'}`),
     go: killGo, close: killClose,
     seen: () => { if (!isOver) window.__oneshotStep?.('watched'); },
-    held: (pass) => { if (pass >= 3) kill.ahead?.(); },
+    // A phone waits for PLAY however long it is watched.
+    held: (pass) => { if (pass >= 3 && !fingers) kill.ahead?.(); },
   });
   window.__moment = kill.player;
   killButton();
@@ -293,7 +298,11 @@ setInterval(killButton, 500);
    begins; but for one PLAY of its own is bringing, which goes once that is on
    the screen. */
 window.__oneshotWatch = (id) => {
-  if (!id) { if (kill.player?.over && !kill.want) killClose(); return true; }
+  if (!id) {
+    if (kill.player?.over && !kill.want) killClose();
+    else if (!kill.player) { kill.turn++; document.body.classList.remove('moment'); over(false); }
+    return true;
+  }
   if (!/^[0-9a-hjkmnp-tv-z]{13}$/.test(id) || !window.WebGL2RenderingContext) return false;
   try { document.exitPointerLock(); } catch { /* not locked */ }
   over(true);
@@ -310,15 +319,19 @@ window.__oneshotShare = (url, title) => {
   const box = document.getElementById('sharebar');
   box.hidden = true;
   let done = false;
+  let trying = false;
+  let late = false;
   const tell = (ok) => {
     if (done) return;
     done = true;
-    clearTimeout(late);
+    clearTimeout(limit);
     for (const e of ends) removeEventListener(e, act, true);
     try { kill.game?.moment_shared?.(ok); } catch (e) { console.warn('oneshot: moment_shared', e); }
   };
   const refused = () => {
-    if (done) return;
+    // A phone's sheet stays up as long as they choose in it.
+    if (trying) late = true;
+    if (done || trying) return;
     tell(false);
     const input = box.querySelector('input');
     input.value = url;
@@ -326,10 +339,10 @@ window.__oneshotShare = (url, title) => {
     try { document.exitPointerLock(); } catch { /* not locked */ }
     input.select();
   };
-  let trying = false;
   const act = async (e) => {
     if (done || trying) return;
     trying = true;
+    let no = false;
     try {
       if (fingers && navigator.share) await navigator.share({ url, title: title || 'oneshot' });
       else await navigator.clipboard.writeText(url);
@@ -337,10 +350,12 @@ window.__oneshotShare = (url, title) => {
     } catch (err) {
       // They closed the sheet: nothing was sent, and nothing is wrong.
       if (err?.name === 'AbortError') tell(false);
-      else if (e && e.type !== 'pointerup' && e.type !== 'touchend') refused();
-    } finally { trying = false; }
+      else no = late || (e && e.type !== 'pointerup' && e.type !== 'touchend');
+    }
+    trying = false;
+    if (no) refused();
   };
-  const late = setTimeout(refused, SHARE_MS);
+  const limit = setTimeout(refused, SHARE_MS);
   for (const e of ends) addEventListener(e, act, true);
   act(null);
 };
@@ -359,8 +374,10 @@ if (kid) {
 const killFile = kid ? origin.then((b) => fetch(`${b}k/${kid}.json?from=link`, { priority: 'high' })) : null;
 killFile?.catch(() => { /* the player asks again */ });
 const killUp = kid ? killOpen(kid, false, killFile).catch((e) => {
+  // No player: the page as it is without a kill.
   console.warn('oneshot: the kill', e);
   document.body.classList.remove('moment');
+  kill.closed?.();
 }) : null;
 const killIn = async () => {
   await Promise.race([Promise.allSettled([killUp, killFile]), new Promise((r) => setTimeout(r, 2500))]);
@@ -1046,7 +1063,8 @@ try {
     // The kill plays all the same: this browser can only not play the game.
     kill.cant = cant;
     killButton();
-    await new Promise((ok) => { kill.closed = ok; });
+    await killUp;
+    if (kill.player) await new Promise((ok) => { kill.closed = ok; });
   }
   if (kid && !cant) {
     // A phone spends nothing on the game before PLAY.

@@ -1901,7 +1901,9 @@ export function openMoment(o) {
     let res = null;
     let body = null;
     try {
-      res = await ((failed === 0 && o.first) || fetch(await o.src));
+      // A network that never answers is one that failed.
+      const asked = (failed === 0 && o.first) || o.src.then((at) => fetch(at));
+      res = await Promise.race([asked, new Promise((_, no) => { setTimeout(no, 12000); })]);
       o.first = null;
       body = res.status === 200 || res.status === 202 ? await res.json() : null;
     } catch { res = null; }
