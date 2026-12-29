@@ -3257,7 +3257,7 @@ impl World {
                 f.offer_left = if a == crate::card::NONE {
                     0
                 } else {
-                    ticks(OFFER_MS) as u16
+                    crate::card::offer_ticks(held) as u16
                 };
             }
         }
@@ -4035,6 +4035,10 @@ impl World {
         for i in 0..self.map.spawns.len() {
             let sp = self.map.spawns[i];
             if teams && sp.team != team && sp.team != ANY_TEAM {
+                continue;
+            }
+            let nodes = self.map.siege.filter(|_| self.siege_on());
+            if nodes.is_some_and(|at| at.iter().any(|n| (sp.pos - *n).len() < SPAWN_NODE_M)) {
                 continue;
             }
             let eye = sp.pos + V3::new(0.0, EYE, 0.0);

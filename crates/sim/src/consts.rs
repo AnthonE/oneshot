@@ -184,6 +184,9 @@ pub const SPAWN_SEEN_M: f32 = 25.0;
 pub const SPAWN_MATE_R: f32 = 15.0;
 pub const SPAWN_MATE_M: f32 = 10.0;
 pub const SPAWN_JITTER_M: f32 = 3.0;
+/// In Siege no spawn this near a node's foot is used: its machine would be
+/// all that whoever stands there sees.
+pub const SPAWN_NODE_M: f32 = 3.5;
 
 /// A blow, in Halo's proportion to our body (Halo 3's 70 is its whole
 /// shield, Halo 2's 75 at a run more than it): the shields and a little
@@ -724,13 +727,15 @@ pub const CLOAK_COOL_MS: u32 = 45_000;
 /// Offers: what play earns toward one (a kill; each fighter of the side in
 /// a generator's ring when it breaks; each `MERIT_RING_MS` overloading an
 /// enemy ring, or standing in either side's while both are in it), and at
-/// this much one is dealt: two cards from the deck, open this long. Everyone
-/// starts with one's worth.
+/// this much one is dealt: two cards from the deck, open this long, or the
+/// longer while whoever it is for holds none yet, and has to read what they
+/// are (`card::offer_ticks`). Everyone starts with one's worth.
 pub const MERIT_KILL: u16 = 2;
 pub const MERIT_BREAK: u16 = 3;
 pub const MERIT_RING_MS: u32 = 5000;
 pub const OFFER_MERIT: u16 = 4;
 pub const OFFER_MS: u32 = 20_000;
+pub const OFFER_FIRST_MS: u32 = 30_000;
 /// Siege's respawn grows as the match goes on: a second more each this
 /// long played, to this at most (and this in sudden death), from the
 /// mode's own (`Rules::respawn_ms`).

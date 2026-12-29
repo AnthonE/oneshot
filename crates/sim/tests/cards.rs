@@ -71,7 +71,7 @@ fn everyone_is_offered_two_cards_and_may_take_one() {
     idle(&mut w);
     for s in 0..4 {
         let f = &w.fighters[s];
-        assert_eq!(f.offer_left as u32, ticks(OFFER_MS), "seat {s} has an offer");
+        assert_eq!(f.offer_left as u32, ticks(OFFER_FIRST_MS), "seat {s} has an offer");
         assert!(
             f.offer[0] != NONE && f.offer[1] != NONE && f.offer[0] != f.offer[1],
             "{:?}",
@@ -91,7 +91,7 @@ fn everyone_is_offered_two_cards_and_may_take_one() {
     );
     assert_eq!(w.fighters[0].cards, [second, NONE], "taken into the first hand");
     assert_eq!(w.fighters[0].offer_left, 0, "the offer closed");
-    for _ in 0..ticks(OFFER_MS) {
+    for _ in 0..ticks(OFFER_FIRST_MS) {
         idle(&mut w);
     }
     assert_eq!(w.fighters[1].offer_left, 0, "it ran out");
@@ -236,7 +236,7 @@ fn a_lunge_gives_way_to_a_card() {
     for _ in 0..TICK_HZ / 2 {
         idle(&mut w);
     }
-    assert!((there.x - 4.5).abs() < 0.1, "back where it was: {there:?}");
+    assert!((there - V3::new(4.5, there.y, 0.0)).len() < 0.1, "back where it was: {there:?}");
     assert!(
         (w.fighters[1].body.pos - there).len() < 0.1 && w.fighters[0].alive,
         "and it stays"
@@ -535,8 +535,9 @@ fn siege_respawns_grow_late_and_longest_in_sudden_death() {
     assert_eq!(b.respawn_ticks() as u32, ticks(RESPAWN_MS), "Big Team's never grows");
 }
 
-/// Bots take the cards they are offered and play them, in a Siege match
-/// of bots on Dry Fork.
+/// Bots take the cards they are offered and play them, every kind, in a
+/// Siege match of bots on Dry Fork no longer than a match night's (they
+/// play on till each has been).
 #[test]
 fn bots_take_and_play_cards() {
     let d = &sim::maps::canyon::DEF;
@@ -548,7 +549,10 @@ fn bots_take_and_play_cards() {
     }
     let mut inputs = [Input::default(); MAX_FIGHTERS];
     let (mut held, mut played) = (0, [0u32; KINDS as usize]);
-    for _ in 0..ticks(240_000) {
+    for _ in 0..ticks(720_000) {
+        if held >= MAX_FIGHTERS / 2 && played[1..].iter().all(|&n| n > 0) {
+            break;
+        }
         for s in 0..MAX_FIGHTERS {
             inputs[s] = bots[s].think(&w, s);
         }

@@ -637,7 +637,7 @@ pub fn draw(
                 }
             }
             Bit::Bar => {
-                let share = left * 1000.0 / OFFER_MS as f32;
+                let share = f.offer_left as f32 / card::offer_ticks(f.cards) as f32;
                 let w = Val::Percent((share.min(1.0) * 200.0).ceil() * 0.5);
                 if n.width != w {
                     n.width = w;

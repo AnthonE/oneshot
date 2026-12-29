@@ -51,6 +51,11 @@ pub fn name(card: u8) -> &'static str {
     }
 }
 
+/// How many ticks an offer is open to whoever holds `held`.
+pub fn offer_ticks(held: [u8; 2]) -> u32 {
+    ticks(if held == [NONE; 2] { OFFER_FIRST_MS } else { OFFER_MS })
+}
+
 /// The card `roll` (any u32) deals from [`DECK`], leaving out `not`.
 pub fn deal(roll: u32, not: [u8; 3]) -> u8 {
     let total: u32 = DECK.iter().filter(|d| !not.contains(&d.0)).map(|d| d.1).sum();

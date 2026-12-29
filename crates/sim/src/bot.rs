@@ -1185,7 +1185,7 @@ impl Bot {
             return;
         }
         let last = f.last_buttons;
-        if f.offer_left > 0 && f.offer_left as u32 + ticks(BOT_PICK_MS) <= ticks(OFFER_MS) {
+        if f.offer_left > 0 && f.offer_left as u32 + ticks(BOT_PICK_MS) <= crate::card::offer_ticks(f.cards) {
             let b = if self.rng.next_bounded(2) == 0 { PICK_A } else { PICK_B };
             if last & b == 0 {
                 inp.buttons |= b;

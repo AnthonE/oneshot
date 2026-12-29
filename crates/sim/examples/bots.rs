@@ -577,11 +577,13 @@ fn main() {
             .collect();
         println!("  cards played: {}", played.join(", "));
         println!(
-            "SIEGE map={map} seed={seed} end={end:.0} how={how} winner={winner} breaks={}-{} first={first} score={}-{}",
+            "SIEGE map={map} seed={seed} end={end:.0} how={how} winner={winner} breaks={}-{} first={first} score={}-{} push={}-{}",
             gens(0),
             gens(1),
             w.score[0],
-            w.score[1]
+            w.score[1],
+            w.pushed[0] / TICK_HZ,
+            w.pushed[1] / TICK_HZ
         );
     }
     let (a, st, sp) = by_job.values().fold((0u64, 0u64, 0u64), |(a, b, c), &(x, y, z)| {

@@ -359,6 +359,23 @@ fn waves_come_out_walk_to_the_enemy_generator_count_in_its_ring_and_die_to_a_rif
     assert_eq!(w.fighters[0].kills, 0, "a minion is no kill");
 }
 
+/// Nobody comes back with a machine in their face: all of a base's core.
+#[test]
+fn nobody_spawns_in_a_machine() {
+    for map in [3, 9].map(|id| sim::map::by_id(id).unwrap()) {
+        let at = map.siege.expect("Siege's nodes");
+        let mut w = World::new(map, Rules::siege(), 1, (5, 6));
+        for _ in 0..20 {
+            for s in 0..MAX_FIGHTERS {
+                w.seat(s, (s & 1) as u8);
+                let p = w.fighters[s].body.pos;
+                let near = at.iter().map(|n| (p - *n).len()).fold(f32::INFINITY, f32::min);
+                assert!(near >= SPAWN_NODE_M, "map {}: {near} m off one, at {p:?}", w.map.id);
+            }
+        }
+    }
+}
+
 /// A wave gets there: on every map with the nodes, each side's walks to each
 /// thing it may be sent to, their core last, and stands in its ring. Nobody
 /// is about and the towers are held off, so it is the ground alone that

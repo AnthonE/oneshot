@@ -82,7 +82,7 @@ fn somebody_put_elsewhere_is_never_drawn_on_the_way() {
         let at = x_at(&c, now);
         before += (at > 6.0) as u32;
         after += (at < -19.0) as u32;
-        assert!(at > 6.0 || at < -19.0, "drawn at {at}, {k} ms in");
+        assert!(!(-19.0..=6.0).contains(&at), "drawn at {at}, {k} ms in");
     }
     assert!(before > 10 && after > 10, "{before} before, {after} after");
 }

@@ -1282,6 +1282,7 @@ const _: () = assert!(sim::consts::ticks(sim::consts::BIRD_COOL_MS) < 1 << CARD_
 const _: () = assert!(sim::consts::ticks(sim::consts::REWIND_COOL_MS) < 1 << CARD_COOL_BITS);
 const _: () = assert!(sim::consts::ticks(sim::consts::CLOAK_COOL_MS) < 1 << CARD_COOL_BITS);
 const _: () = assert!(sim::consts::ticks(sim::consts::OFFER_MS) < 1 << OFFER_BITS);
+const _: () = assert!(sim::consts::ticks(sim::consts::OFFER_FIRST_MS) < 1 << OFFER_BITS);
 const _: () = assert!(sim::consts::ticks(sim::consts::GRAPPLE_MS) < 1 << HOOK_BITS);
 
 fn w_card_cool(w: &mut BitWriter, t: u16) -> R<()> {
