@@ -337,6 +337,7 @@ pub fn carnage(
         let worth = if siege { l.worth() } else { l.kills as u32 };
         (side, std::cmp::Reverse(worth), l.deaths, l.slot)
     });
+    let width: f32 = cols.iter().map(|c| c.1).sum();
     let mine = lines
         .iter()
         .find(|l| l.slot == me)
@@ -366,6 +367,8 @@ pub fn carnage(
             .with_children(|p| {
                 p.spawn((
                     crate::hud::ReportText,
+                    // A finger on what comes next goes to it.
+                    crate::touch::Tap(crate::touch::Pad::NextMatch),
                     Text::default(),
                     ui::display(24.0),
                     TextColor(ui::TITLE),
@@ -376,6 +379,7 @@ pub fn carnage(
                         ..default()
                     },
                 ));
+                p.spawn(crate::moments::line(width));
                 p.spawn((Text::new("CARNAGE REPORT"), ui::display(20.0), TextColor(ui::TITLE)));
                 p.spawn(Node::default()).with_children(|r| {
                     for (h, w) in cols {
@@ -429,7 +433,7 @@ pub fn carnage(
                 if let Some(m) = mine.filter(|m| !m.is_empty()) {
                     p.spawn((
                         Node {
-                            max_width: Val::Px(cols.iter().map(|c| c.1).sum()),
+                            max_width: Val::Px(width),
                             margin: UiRect::top(Val::Px(6.0)),
                             ..default()
                         },

@@ -890,7 +890,12 @@ pub fn decide(
     cues.0.clear();
     ear.filming = film.is_some() || cfg!(test);
     ear.world = settings.effects;
-    let volume = if film.is_some() { 0.0 } else { settings.master * LIVE };
+    // Nor under the page's player, which has sounds of its own.
+    let volume = if film.is_some() || crate::moments::over() {
+        0.0
+    } else {
+        settings.master * LIVE
+    };
     if volume != ear.volume {
         ear.volume = volume;
         ear.cmds.push(Cmd::Master(volume));
@@ -2219,7 +2224,7 @@ pub mod on {
         cover: &crate::loading::Cover,
         dt: f32,
     ) -> bool {
-        let want = in_match.is_some_and(|m| !m.0) && !cover.up;
+        let want = in_match.is_some_and(|m| !m.0) && !cover.up && !crate::moments::over();
         let step = dt / THEME_FADE_S;
         *level = if want {
             (*level + step).min(1.0)

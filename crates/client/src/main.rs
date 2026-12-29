@@ -167,6 +167,8 @@ fn run() -> Result<(), String> {
             // A picture's: CLICK TO PLAY up, the hints told at once.
             click: flag("--click"),
             hints: flag("--hints"),
+            // The page's own.
+            over: false,
             // A picture is the window's size, not the monitor's; a tool's
             // run (a tape, the autopilot) doesn't take the screen.
             windowed: flag("--windowed") || shot.is_some() || record.is_some() || autoplay,
@@ -479,7 +481,8 @@ oneshot/settings.toml): WASD and the mouse, Mouse 1 fires, Mouse 2 zooms
 (or, with a gun in each hand, fires the left one), Space jumps, Ctrl
 crouches, Q melees, F throws a grenade, 2 switches grenades, R reloads,
 E is the action (pick up, get in), 1 or the wheel changes weapon, Tab the
-scoreboard, N the net graph, F11 fullscreen, Esc the menu.
+scoreboard, N the net graph, F11 fullscreen, Esc the menu. On a match's
+report L copies a link to your best kill, and the arrows step to the rest.
 
 The game opens fullscreen (borderless); F11 or SETTINGS > GRAPHICS >
 FULLSCREEN, or --windowed for this run.

@@ -53,9 +53,15 @@ pub enum Pad {
     CardB,
     PickA,
     PickB,
+    /// The report's (`moments.rs`): our kill's link, the kill, the next one,
+    /// and the line that says what comes after the match.
+    Share,
+    Watch,
+    NextKill,
+    NextMatch,
 }
 
-pub const PADS: [Pad; 16] = [
+pub const PADS: [Pad; 20] = [
     Pad::Fire,
     Pad::Jump,
     Pad::Crouch,
@@ -72,7 +78,15 @@ pub const PADS: [Pad; 16] = [
     Pad::CardB,
     Pad::PickA,
     Pad::PickB,
+    Pad::Share,
+    Pad::Watch,
+    Pad::NextKill,
+    Pad::NextMatch,
 ];
+
+/// A button drawn by whoever has it, pressed where it lies: the report's.
+#[derive(Component)]
+pub struct Tap(pub Pad);
 
 /// Siege's cards among [`PADS`], in the order of [`Layout::cards`].
 pub const CARDS: [Pad; 4] = [Pad::CardA, Pad::CardB, Pad::PickA, Pad::PickB];
@@ -104,12 +118,21 @@ impl Pad {
             Pad::CardB => bit(Action::CardB),
             Pad::PickA => bit(Action::PickA),
             Pad::PickB => bit(Action::PickB),
+            Pad::Share => bit(Action::CopyLink),
+            Pad::Watch => bit(Action::WatchKill),
+            // As a pad's: its D-pad steps, its A goes on.
+            Pad::NextKill => bit(Action::PickB),
+            Pad::NextMatch => bit(Action::Jump),
         }
     }
 
     /// Drawn by the HUD, a frame and no word over it.
     const fn zone(self) -> bool {
-        matches!(self, Pad::GrenSwitch | Pad::Scores) || self.card()
+        matches!(self, Pad::GrenSwitch | Pad::Scores) || self.card() || self.tap()
+    }
+
+    const fn tap(self) -> bool {
+        matches!(self, Pad::Share | Pad::Watch | Pad::NextKill | Pad::NextMatch)
     }
 
     const fn card(self) -> bool {
@@ -136,6 +159,10 @@ impl Pad {
             Pad::CardB => "TAP CARD 2",
             Pad::PickA => "TAP LEFT",
             Pad::PickB => "TAP RIGHT",
+            Pad::Share => "SHARE",
+            Pad::Watch => "WATCH",
+            Pad::NextKill => "NEXT KILL",
+            Pad::NextMatch => "TAP HERE",
         }
     }
 }
@@ -174,6 +201,8 @@ pub struct Layout {
     /// far this screen's layout has grown from the phone's (`cards.rs`).
     pub cards: [Rect; 4],
     pub k: f32,
+    /// The match is decided: the report's buttons and MENU, and no others.
+    pub over: bool,
 }
 
 /// The phone the layout is drawn for (a landscape phone's CSS px), and how
@@ -278,7 +307,27 @@ pub fn layout(w: f32, h: f32, ui: f32, gren: Option<Rect>, board: Option<Rect>, 
         split: w * SPLIT,
         cards,
         k,
+        over: false,
     }
+}
+
+/// The layout once the match is decided: nothing left to fight with, only
+/// what the report has (`taps`) and MENU, out of its way in the corner.
+pub fn report_layout(w: f32, h: f32, ui: f32, taps: &[(Pad, Rect)]) -> Layout {
+    let mut lay = layout(w, h, ui, None, None, [false; 4]);
+    let (m, r) = (EDGE * lay.k, MENU_R * lay.k);
+    for (p, s) in PADS.iter().zip(&mut lay.pads) {
+        *s = if *p == Pad::Menu {
+            Some(Shape::Round {
+                at: Vec2::new(w - m - r, m + r),
+                r,
+            })
+        } else {
+            taps.iter().find(|t| t.0 == *p).map(|t| Shape::Box(t.1))
+        };
+    }
+    lay.over = true;
+    lay
 }
 
 impl Layout {
@@ -301,6 +350,7 @@ impl Layout {
         }
         match best {
             Some((_, pad)) => Role::Pad(pad),
+            None if self.over => Role::Look,
             None if p.x < self.split => Role::Stick { origin: p },
             None => Role::Look,
         }
@@ -515,6 +565,7 @@ pub fn read(
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     ui: Res<UiScale>,
     (zones, link): (Zones, NonSend<crate::LinkRes>),
+    taps: Query<(&Tap, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
     (screen, in_match): (Res<State<Screen>>, Option<Res<crate::front::InMatch>>),
     mut next: ResMut<NextState<Screen>>,
     mut wheel: MessageWriter<MouseWheel>,
@@ -525,7 +576,7 @@ pub fn read(
     if keys.get_just_pressed().next().is_some() || mouse.get_just_pressed().next().is_some() {
         touch.off();
     }
-    let playing = *screen.get() == Screen::Playing && crate::in_match(in_match);
+    let playing = *screen.get() == Screen::Playing && crate::in_match(in_match) && !crate::moments::over();
     let live = touch.on && playing;
     let to_logical = 1.0 / win.scale_factor();
     let (mut gren, mut board): (Option<Rect>, Option<Rect>) = (None, None);
@@ -537,8 +588,19 @@ pub fn read(
         let slot = if is_gren { &mut gren } else { &mut board };
         *slot = Some(slot.map_or(r, |s| s.union(r)));
     }
-    let cards = crate::cards::there(link.0.session());
-    touch.lay = layout(win.width(), win.height(), ui.0, gren, board, cards);
+    let s = link.0.session();
+    touch.lay = if s.ready && s.core.phase() == sim::world::Phase::Over {
+        let mut on: Vec<(Pad, Rect)> = Vec::new();
+        for (tap, n, t, vis) in &taps {
+            let r = Rect::from_center_size(t.translation * to_logical, n.size() * to_logical);
+            if vis.get() && !r.is_empty() {
+                on.push((tap.0, r));
+            }
+        }
+        report_layout(win.width(), win.height(), ui.0, &on)
+    } else {
+        layout(win.width(), win.height(), ui.0, gren, board, crate::cards::there(s))
+    };
     touch.begin(live);
     for f in fingers.read() {
         // The first finger down in a match plays already.
@@ -673,6 +735,7 @@ fn draw(
                 let i = PADS.iter().position(|q| *q == p).unwrap_or(0);
                 match lay.pads[i] {
                     Some(Shape::Round { at, r }) => place(&mut n, at, Vec2::splat(2.0 * r), ui),
+                    Some(Shape::Box(b)) if p.tap() => place(&mut n, b.center(), b.size(), ui),
                     Some(Shape::Box(b)) => place(&mut n, b.center(), b.size() + ZONE_SLOP, ui),
                     None => {}
                 }
@@ -691,8 +754,8 @@ fn draw(
                     (Pad::Fire, true) => (FIRE_DOWN, FIRE_EDGE),
                     (Pad::Fire, false) => (FACE, FIRE_EDGE),
                     (_, true) => (FACE_DOWN, EDGE_ON),
-                    // A card has an edge of its own.
-                    _ if p.card() => (Color::NONE, Color::NONE),
+                    // A card has an edge of its own, and the report's boxes.
+                    _ if p.card() || p.tap() => (Color::NONE, Color::NONE),
                     _ if zone => (Color::NONE, ZONE_EDGE),
                     _ if f.lit => (FACE, crate::ui::MARK),
                     _ if f.on => (FACE, EDGE_ON),
@@ -714,6 +777,10 @@ fn draw(
                     (o + off, lay.stick_r * KNOB)
                 };
                 place(&mut n, c, Vec2::splat(2.0 * r), ui);
+                let display = if lay.over { Display::None } else { Display::Flex };
+                if n.display != display {
+                    n.display = display;
+                }
                 let rim = if held { EDGE_ON } else { EDGE_OFF };
                 border.set_if_neq(BorderColor::all(rim));
                 if *part == Part::Knob {
@@ -1023,6 +1090,26 @@ mod tests {
                 assert_eq!(t.just(), bit(a), "{a:?} at {p}");
             }
         }
+    }
+
+    /// Decided, there is nothing to fight with: the report's boxes, MENU in the
+    /// corner out of its way, and any other place does nothing.
+    #[test]
+    fn on_the_report_only_its_own_boxes_press() {
+        let mut t = phone();
+        let fire = centre(&t, Pad::Fire);
+        let share = Rect::from_center_size(Vec2::new(420.0, 90.0), Vec2::new(84.0, 46.0));
+        t.lay = report_layout(PHONE.x, PHONE.y, 0.54, &[(Pad::Share, share)]);
+        for p in [fire, Vec2::new(120.0, 280.0)] {
+            frame(&mut t, &[(1, TouchPhase::Started, p)]);
+            assert_eq!((t.just(), t.held(), t.stick), (0, 0, Vec2::ZERO), "{p}");
+            frame(&mut t, &[(1, TouchPhase::Ended, p)]);
+        }
+        frame(&mut t, &[(2, TouchPhase::Started, share.center())]);
+        assert_eq!(t.just(), bit(Action::CopyLink));
+        let menu = centre(&t, Pad::Menu);
+        frame(&mut t, &[(3, TouchPhase::Started, menu)]);
+        assert!(t.menu && menu.x > 780.0 && menu.y < 60.0, "{menu}");
     }
 
     #[test]

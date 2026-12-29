@@ -279,9 +279,13 @@ pub enum Action {
     /// The party's push-to-talk: the page reads it (`party.rs`,
     /// `web/voice.js`), the game sends nothing for it.
     Talk,
+    /// A decided match's report (`moments.rs`): our kill's link copied, and
+    /// the kill watched, which only a page can. Nothing is sent for either.
+    CopyLink,
+    WatchKill,
 }
 
-pub const COUNT: usize = 23;
+pub const COUNT: usize = 25;
 
 pub struct Spec {
     pub action: Action,
@@ -450,6 +454,18 @@ pub static SPECS: [Spec; COUNT] = [
         token: "talk",
         name: "Talk to your party (hold)",
         default: [k(KeyCode::KeyB), None],
+    },
+    Spec {
+        action: Action::CopyLink,
+        token: "copy_link",
+        name: "Copy your kill's link (match report)",
+        default: [k(KeyCode::KeyL), None],
+    },
+    Spec {
+        action: Action::WatchKill,
+        token: "watch_kill",
+        name: "Watch your kill (match report)",
+        default: [k(KeyCode::KeyK), None],
     },
 ];
 
