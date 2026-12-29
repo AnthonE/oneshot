@@ -649,6 +649,8 @@ pub const MINION_WAVE_MS: u32 = 30_000;
 pub const MINION_HP: i32 = 45 * PT;
 /// How fast one walks, of a fighter's run (127 is the stick's full tilt).
 pub const MINION_WALK: i8 = 80;
+/// How long one walks along what has stopped it before it goes on.
+pub const MINION_ALONG_MS: u32 = 1000;
 pub const MINION_RANGE: f32 = 22.0;
 pub const MINION_FIRE_MS: u32 = 700;
 pub const MINION_DMG: i32 = 6;

@@ -456,11 +456,13 @@ pub struct Minion {
     pub hp: i32,
     /// Ticks till it may fire again.
     pub cool: u16,
-    /// Ticks it has pushed at something going nowhere, and whether that has
-    /// stopped it once: from then on it goes by the map's waypoints, not
-    /// straight (`World::minion_way`).
+    /// Ticks it has pushed at something going nowhere, and how often that has
+    /// stopped it: from the first on it goes by the map's waypoints, not
+    /// straight (`World::minion_way`), and first walks `along` what did for
+    /// as many ticks, the other way each time.
     pub stuck: u16,
-    pub lost: bool,
+    pub stops: u8,
+    pub along: u16,
 }
 
 impl Thing for Minion {
@@ -478,7 +480,8 @@ impl Thing for Minion {
         h.i32(self.hp);
         h.u16(self.cool);
         h.u16(self.stuck);
-        h.bool(self.lost);
+        h.u8(self.stops);
+        h.u16(self.along);
     }
 }
 
@@ -3545,15 +3548,15 @@ impl World {
     }
 
     /// Where minion `m` steers for its place `goal` in node `n`'s ring:
-    /// straight, or by a roam point it sees. To a core, or once `lost`, by
+    /// straight, or by a roam point it sees. To a core, or once stopped, by
     /// the waypoints, which know the way round a rock and in at a base's
     /// door, and straight for the last of it.
     fn minion_way(&self, m: &Minion, n: usize, goal: V3) -> V3 {
         let p = m.body.pos;
-        let by = m.lost || Self::is_core(n);
+        let by = m.stops > 0 || Self::is_core(n);
         let nav = by.then(|| Nav::of(&self.map)).flatten();
         let Some(nav) = nav else {
-            return crate::bot::Bot::toward_by(self, p, goal, m.lost);
+            return crate::bot::Bot::toward_by(self, p, goal, m.stops > 0);
         };
         if (goal - p).flat().len() < 2.0 * NODE_REACH && nav.foot.clear(&self.map, p, goal) {
             return goal;
@@ -3602,6 +3605,12 @@ impl World {
         if (goal - m.body.pos).flat().len() > 0.8 {
             let way = self.minion_way(&m, n, goal) - m.body.pos;
             inp.yaw = crate::geom::rad_to_yaw(crate::fmath::atan2(way.z, way.x));
+            if m.along > 0 {
+                let quarter = 1 << 14;
+                inp.yaw = inp
+                    .yaw
+                    .wrapping_add(if m.stops & 1 == 1 { quarter } else { 3 * quarter });
+            }
             inp.mz = MINION_WALK;
         }
         let mut body = m.body;
@@ -3629,12 +3638,15 @@ impl World {
         mm.body = body;
         mm.yaw = face;
         mm.cool = mm.cool.saturating_sub(1);
+        mm.along = mm.along.saturating_sub(1);
         // Pushing at a wall going nowhere.
         if walking && body.grounded && body.vel.flat().len() < 0.5 {
             mm.stuck += 1;
             if mm.stuck as u32 > TICK_HZ / 2 {
                 mm.stuck = 0;
-                mm.lost = true;
+                // Odd and even for ever, and never none again.
+                mm.stops = if mm.stops == u8::MAX { 2 } else { mm.stops + 1 };
+                mm.along = ticks(MINION_ALONG_MS) as u16;
             }
         } else {
             mm.stuck = 0;

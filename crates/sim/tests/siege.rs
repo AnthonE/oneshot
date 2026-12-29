@@ -387,33 +387,47 @@ fn nobody_spawns_in_a_machine() {
 /// could stop it.
 #[test]
 fn a_wave_gets_to_every_ring_on_every_map() {
-    for map in [3, 9].map(|id| sim::map::by_id(id).unwrap()) {
-        let at = map.siege.expect("Siege's nodes");
-        for (side, k) in (0..2).flat_map(|s| (0..=CORE).map(move |k| (s, k))) {
-            let mut w = World::new(map.clone(), Rules::siege(), 1, (5, 6));
-            let theirs = (side ^ 1) * (CORE + 1);
-            for j in 0..CORE {
-                w.nodes[theirs + j].broken = j != k;
-            }
-            assert_eq!(push_target(&w, side), theirs + k);
-            let (mut there, mut t) = (false, 0);
-            while !there && t < ticks(200_000) {
-                idle(&mut w);
-                t += 1;
-                for m in w.minions.iter_mut().filter(|m| m.team as usize != side) {
-                    m.alive = false;
-                }
-                let in_it = |m: &&sim::world::Minion| m.alive && in_ring(m.body.pos, at[theirs + k]);
-                there = w.minions.iter().any(|m| in_it(&m));
-            }
-            let stuck: Vec<V3> = w.minions.iter().filter(|m| m.alive).map(|m| m.body.pos).collect();
-            assert!(
-                there,
-                "map {}, side {side}: none got to {k}, they are at {stuck:?}",
-                map.id
-            );
+    std::thread::scope(|on| {
+        for (id, side) in [(3, 0), (3, 1), (9, 0), (9, 1)] {
+            on.spawn(move || (0..=CORE).for_each(|k| a_wave_gets_there(id, side, k)));
+        }
+    });
+}
+
+fn a_wave_gets_there(id: u8, side: usize, k: usize) {
+    let map = sim::map::by_id(id).unwrap();
+    let at = map.siege.expect("Siege's nodes");
+    let mut w = World::new(map, Rules::siege(), 1, (5, 6));
+    let theirs = (side ^ 1) * (CORE + 1);
+    for j in 0..CORE {
+        w.nodes[theirs + j].broken = j != k;
+    }
+    assert_eq!(push_target(&w, side), theirs + k);
+    // Two waves of them, not one who was lucky: a rock on the way held up
+    // most of a wave for as long as the match ran.
+    let (mut got, mut t) = ([false; MAX_MINIONS], 0);
+    let all = 2 * MINION_WAVE;
+    let there = |got: &[bool]| got.iter().filter(|g| **g).count();
+    while there(&got) < all && t < ticks(200_000) {
+        // Nobody shoots them, and the ring doesn't break under them.
+        for n in w.nodes.iter_mut() {
+            (n.cool, n.load) = (u16::MAX, 0);
+        }
+        idle(&mut w);
+        t += 1;
+        for m in w.minions.iter_mut().filter(|m| m.team as usize != side) {
+            m.alive = false;
+        }
+        for (g, m) in got.iter_mut().zip(w.minions.iter()) {
+            *g |= m.alive && in_ring(m.body.pos, at[theirs + k]);
         }
     }
+    let got = there(&got);
+    let are: Vec<V3> = w.minions.iter().filter(|m| m.alive).map(|m| m.body.pos).collect();
+    assert!(
+        got >= all,
+        "map {id}, side {side}: {got} of {all} got to {k}, they are at {are:?}"
+    );
 }
 
 /// How long each of the bots' Siege matches plays at most, and the seeds
