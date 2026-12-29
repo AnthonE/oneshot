@@ -85,6 +85,9 @@ const HOLD_TOUCH: Hold = Hold {
 };
 /// Two marks to go to keep this far apart, across and down.
 const APART: Vec2 = Vec2::new(0.16, 0.26);
+/// Where a line across the screen is, NDC up from a mark's foot: the opening
+/// banner (`words::Banner`) or ours. While one is up no quiet mark is there.
+const BAND: (f32, f32) = (0.22, 0.6);
 /// A mark moves when it has moved this much, percent of the screen.
 const MOVE: f32 = 0.02;
 /// Solidity is drawn in this many steps, and an arc in the wire's.
@@ -117,6 +120,8 @@ const OFFER_GOES_S: f32 = 0.35;
 const BAR_ROOM_PX: f32 = 52.0;
 /// The least time a pace is told by, seconds ([`Pace`]).
 const PACE_S: f32 = 0.45;
+/// A ring is shooting us for this long after a needle of its hit, seconds.
+const NEEDLED_S: f32 = 1.2;
 
 /// The banner: how far down the screen (a share), or from its top while
 /// the death card is under it; its type; how long one stays, its last fade
@@ -160,6 +165,9 @@ fn call(s: &Siege, n: usize, push: Option<usize>) -> Option<&'static str> {
         None
     } else if r.ours && (r.attacked() || r.core) {
         Some("DEFEND")
+    } else if r.core && !r.ours {
+        // Open: in sudden death beside the generator our side is after.
+        Some("BREAK TO WIN")
     } else if push == Some(n) {
         Some("BREAK")
     } else {
@@ -195,7 +203,9 @@ impl Tone {
 
 /// What the bar says of ring `n`, which we stand in: what goes on and what
 /// to do. `secs`: until it is full, or empty again, at the pace it goes.
-pub fn ring_says(s: &Siege, n: usize, secs: Option<u32>) -> (String, Tone) {
+/// `shot`: it is shooting us, whom it would let be for a minion: alone in
+/// it, we are dead before it is broken.
+pub fn ring_says(s: &Siege, n: usize, secs: Option<u32>, shot: bool) -> (String, Tone) {
     let r = &s.rings[n];
     let what = siege::name(n);
     let and = |line: String| secs.map_or(line.clone(), |t| format!("{line}: {t}s LEFT"));
@@ -209,6 +219,7 @@ pub fn ring_says(s: &Siege, n: usize, secs: Option<u32>) -> (String, Tone) {
     }
     match (r.ours, r.held) {
         (false, NODE_CONTESTED) => ("HELD BY A DEFENDER: CLEAR THE RING".into(), Tone::Alarm),
+        (false, NODE_RISING) if shot => (and("IT IS SHOOTING YOU, BRING YOUR MINIONS".into()), Tone::Alarm),
         (false, NODE_RISING) => (and(format!("BREAKING THEIR {what}")), Tone::Good),
         (false, _) => (format!("STAY IN THE RING TO BREAK THEIR {what}"), Tone::Plain),
         (true, NODE_CONTESTED) => ("YOU ARE HOLDING IT: CLEAR THE RING".into(), Tone::Alarm),
@@ -246,8 +257,8 @@ pub fn cue_says(s: &Siege, cue: Cue) -> Option<(String, Tone)> {
             (line, tone)
         }
         Cue::Open(n) if s.rings[n as usize & 7].ours => ("YOUR CORE IS OPEN: DEFEND IT".into(), Tone::Alarm),
-        Cue::Open(_) => ("THEIR CORE IS OPEN: BREAK IT".into(), Tone::Good),
-        Cue::Sudden => ("SUDDEN DEATH: EVERY CORE IS OPEN".into(), Tone::Gold),
+        Cue::Open(_) => ("THEIR CORE IS OPEN: BREAK IT TO WIN".into(), Tone::Good),
+        Cue::Sudden => ("SUDDEN DEATH: BREAK THEIR CORE TO WIN".into(), Tone::Gold),
     })
 }
 
@@ -268,7 +279,7 @@ pub fn ended(snap: &proto::Snapshot, team: u8, won: Option<bool>) -> String {
         Some(true) if their_core => "their core is broken".into(),
         Some(false) if our_core => "your core was broken".into(),
         None if broke == 0 => "time ran out, no generator broken".into(),
-        None => format!("time ran out, level: {broke} generators broken each"),
+        None => format!("time ran out, level: {broke} broken each"),
         Some(_) => format!("time ran out, generators broken {most} to {least}"),
     }
 }
@@ -849,6 +860,9 @@ fn held_at(v: Vec3, spread: Vec2, hold: &Hold) -> (Vec2, Option<f32>) {
     (Vec2::new(at.x, at.y.clamp(hold.y.0, hold.y.1)), way)
 }
 
+/// The lines a quiet mark keeps off: the match's opening one, and ours.
+type AcrossTheScreen = Or<(With<crate::words::Banner>, With<BannerRoot>)>;
+
 /// A mark over each ring, worked out here and drawn below.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn marks(
@@ -857,6 +871,7 @@ pub fn marks(
     (siege, st, signs): (Res<Siege>, Res<HudState>, Option<Res<Signs>>),
     (time, scale, touch): (Res<Time>, Res<UiScale>, Res<crate::touch::Touch>),
     eye: Query<(&Transform, &Projection), With<Eye>>,
+    lines: Query<&Visibility, (AcrossTheScreen, Without<Mark>, Without<MarkArrow>)>,
     mut w: Local<Marking>,
     mut roots: Query<(Entity, &Mark, &mut UiTransform, &mut Visibility), Without<MarkArrow>>,
     mut badges: Query<(&MarkBadge, &mut Badge)>,
@@ -872,7 +887,8 @@ pub fn marks(
         w.broken = default();
     }
     if let (true, Ok((t, Projection::Perspective(pp)))) = (up, eye.single()) {
-        look(w, &siege, now, t, pp, touch.on);
+        let line = lines.iter().any(|v| *v != Visibility::Hidden);
+        look(w, &siege, now, t, pp, touch.on, line);
     }
     let Some(signs) = signs else {
         return;
@@ -1022,7 +1038,7 @@ fn dress(c: &mut ChildSpawnerCommands, n: usize, px: f32, signs: &Signs) {
 }
 
 /// Where each mark is this frame, and how solid.
-fn look(w: &mut Marking, s: &Siege, now: f32, eye: &Transform, pp: &PerspectiveProjection, touch: bool) {
+fn look(w: &mut Marking, s: &Siege, now: f32, eye: &Transform, pp: &PerspectiveProjection, touch: bool, line: bool) {
     let view = eye.compute_affine().inverse();
     let wide = pp.aspect_ratio.max(1e-3);
     let f = 1.0 / (pp.fov * 0.5).tan();
@@ -1047,7 +1063,7 @@ fn look(w: &mut Marking, s: &Siege, now: f32, eye: &Transform, pp: &PerspectiveP
             held_at(v, spread, if touch { &HOLD_TOUCH } else { &HOLD })
         } else {
             let (at, seen) = seen_at(v, spread);
-            if !seen {
+            if !seen || (line && (BAND.0..BAND.1).contains(&at.y)) {
                 continue;
             }
             (at, None)
@@ -1188,8 +1204,8 @@ pub struct BarText;
 pub struct BarFill;
 
 /// What the bar's line was last made of: the ring, what is done in it, its
-/// shield, its side's generators left and the seconds.
-type Said = (usize, u8, bool, usize, Option<u32>);
+/// shield, its side's generators left, the seconds and whether it shoots us.
+type Said = (usize, u8, bool, usize, Option<u32>, bool);
 
 /// How far up from the bottom the bar's foot is, in a UI `tall` px high: over
 /// the cards, or over the crosshair while an `offer` of two more is open;
@@ -1208,7 +1224,7 @@ pub fn foot(tall: f32, offer: bool, touch: bool, bar: bool) -> f32 {
 pub fn bar(
     mut commands: Commands,
     link: NonSend<LinkRes>,
-    siege: Res<Siege>,
+    (siege, st): (Res<Siege>, Res<HudState>),
     (time, scale, touch): (Res<Time>, Res<UiScale>, Res<crate::touch::Touch>),
     window: Query<&Window, With<PrimaryWindow>>,
     mut root: Query<(Entity, &mut Node, &mut Visibility), (With<BarRoot>, Without<BarFill>)>,
@@ -1291,10 +1307,13 @@ pub fn bar(
         show(&mut b, Face::of(n, r, 1.0));
     }
     // Written when it changes, not a fresh line a frame.
-    let of = Some((n, r.held, r.shielded, left(&siege, r.ours), secs));
+    let shot = st
+        .needled
+        .is_some_and(|(by, at)| by as usize == n && now - at < NEEDLED_S);
+    let of = Some((n, r.held, r.shielded, left(&siege, r.ours), secs, shot));
     if *said != of {
         *said = of;
-        let (line, tone) = ring_says(&siege, n, secs);
+        let (line, tone) = ring_says(&siege, n, secs, shot);
         for (mut t, mut ink) in &mut texts {
             set_text(&mut t, &line);
             ink.set_if_neq(TextColor(tone.ink()));
@@ -1430,7 +1449,7 @@ mod tests {
     }
 
     fn says(s: &Siege, n: usize, secs: Option<u32>) -> String {
-        ring_says(s, n, secs).0
+        ring_says(s, n, secs, false).0
     }
 
     #[test]
@@ -1439,6 +1458,11 @@ mod tests {
         s.rings[1].held = NODE_RISING;
         assert_eq!(says(&s, 1, Some(9)), "BREAKING THEIR GENERATOR B: 9s LEFT");
         assert_eq!(says(&s, 1, None), "BREAKING THEIR GENERATOR B");
+        let shot = ring_says(&s, 1, Some(9), true);
+        assert_eq!(
+            shot,
+            ("IT IS SHOOTING YOU, BRING YOUR MINIONS: 9s LEFT".into(), Tone::Alarm)
+        );
         s.rings[1].held = NODE_CONTESTED;
         assert_eq!(says(&s, 1, None), "HELD BY A DEFENDER: CLEAR THE RING");
         assert_eq!(says(&s, 3, None), "BREAK THEIR GENERATORS FIRST: 3 LEFT");
@@ -1477,9 +1501,9 @@ mod tests {
             "it was open already"
         );
         s.sudden = false;
-        assert_eq!(line(&s, Cue::Open(3)).unwrap(), "THEIR CORE IS OPEN: BREAK IT");
+        assert_eq!(line(&s, Cue::Open(3)).unwrap(), "THEIR CORE IS OPEN: BREAK IT TO WIN");
         assert_eq!(line(&s, Cue::Open(7)).unwrap(), "YOUR CORE IS OPEN: DEFEND IT");
-        assert_eq!(line(&s, Cue::Sudden).unwrap(), "SUDDEN DEATH: EVERY CORE IS OPEN");
+        assert_eq!(line(&s, Cue::Sudden).unwrap(), "SUDDEN DEATH: BREAK THEIR CORE TO WIN");
     }
 
     /// One at a time, the urgent first; an attack that is over is not told
@@ -1561,11 +1585,12 @@ mod tests {
         // The clock out: where our side goes still, till they are all broken.
         s.rings[3].shielded = false;
         assert_eq!(push_at(&s), Some(first));
+        assert_eq!(call(&s, first, Some(first)), Some("BREAK"));
         for n in 0..SIEGE_GENS {
             s.rings[n].broken = true;
         }
         assert_eq!(push_at(&s), Some(3));
-        assert_eq!(call(&s, 3, Some(3)), Some("BREAK"));
+        assert_eq!(call(&s, 3, Some(3)), Some("BREAK TO WIN"));
         assert_eq!(call(&s, 4, Some(3)), None);
         s.rings[4].held = NODE_CONTESTED;
         assert_eq!(call(&s, 4, Some(3)), Some("DEFEND"));
@@ -1595,7 +1620,7 @@ mod tests {
         assert_eq!(ended(&x, 1, Some(true)), "time ran out, generators broken 2 to 1");
         assert_eq!(ended(&x, 0, Some(false)), "time ran out, generators broken 2 to 1");
         x.nodes[5].broken = true;
-        assert_eq!(ended(&x, 0, None), "time ran out, level: 2 generators broken each");
+        assert_eq!(ended(&x, 0, None), "time ran out, level: 2 broken each");
         x.nodes[7].broken = true;
         assert_eq!(ended(&x, 0, Some(true)), "their core is broken");
         assert_eq!(ended(&x, 1, Some(false)), "your core was broken");
@@ -1628,7 +1653,7 @@ mod tests {
         }
         let mut w = Marking::default();
         let (eye, pp) = (Transform::default(), PerspectiveProjection::default());
-        look(&mut w, &s, 0.0, &eye, &pp, false);
+        look(&mut w, &s, 0.0, &eye, &pp, false, false);
         let mut up: Vec<f32> = w.at.iter().filter(|a| a.on).map(|a| a.at.y).collect();
         up.sort_by(f32::total_cmp);
         assert_eq!(up.len(), 3, "the two attacked and the one to push");

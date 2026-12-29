@@ -228,6 +228,8 @@ pub struct HudState {
     /// Where each seat last fired from, as we were told it (whole, or
     /// heard and rounded): the hurt arc's way to a shooter fog hides.
     shot_from: BTreeMap<u8, sim::geom::V3>,
+    /// The generator or core (its node) whose needle last hit us, and when.
+    pub needled: Option<(u8, f32)>,
     hit_at: f32,
     hit_as: Marked,
     /// Whom we last killed, how (`· HEAD`), and when: the line under the
@@ -1226,7 +1228,7 @@ pub(crate) fn side_color(t: u8) -> Color {
     }
 }
 
-/// Whose a side's score or flag is.
+/// Whose a side's flag is.
 fn whose(ours: bool) -> &'static str {
     if ours {
         "OURS"
@@ -1314,6 +1316,7 @@ pub fn on_events(
         st.tally = crate::tally::Tally::default();
         st.death = None;
         st.shot_from.clear();
+        st.needled = None;
         st.medals_gen = st.medals_gen.wrapping_add(1);
     }
     for e in events {
@@ -1347,6 +1350,9 @@ pub fn on_events(
             st.mark(if e.part == 0 { Marked::Kill } else { Marked::Health }, now);
         } else if e.a == me && struck(e) {
             st.hurt(s, Some(e.pos), yaw, now);
+            if e.kind == Kind::Tower as u8 {
+                st.needled = Some((e.b, now));
+            }
         }
     }
     // Our shield breaking.
@@ -2213,8 +2219,11 @@ pub fn corner(
             }
         }
     }
+    // A score is what a side has done, not what it has: in Siege the strip
+    // says what is whose (`marks::strip`).
     let word = |ours: bool| match (core.rules.teams, ours) {
-        (true, _) => whose(ours),
+        (true, true) => "US",
+        (true, false) => "THEM",
         (false, true) => "YOU",
         (false, false) => "",
     };

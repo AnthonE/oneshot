@@ -136,8 +136,8 @@ pub fn line(c: u8) -> String {
         card::REWIND => format!("Back where you were {}\u{a0}s ago, shields too", REWIND_MS / 1000),
         card::BIRD => "Steer it with your aim. It strips shields".into(),
         card::LEAP => "Throws you the way you go, even in the air".into(),
-        card::SHOCK => format!("Throws enemies within {SHOCK_RADIUS}\u{a0}m out of the ring"),
-        card::CLOAK => format!("Hidden for {}\u{a0}s. Stand still to vanish", CLOAK_MS / 1000),
+        card::SHOCK => format!("Throws back every enemy within {SHOCK_RADIUS}\u{a0}m"),
+        card::CLOAK => format!("Hides you from players for {}\u{a0}s, not generators", CLOAK_MS / 1000),
         _ => String::new(),
     }
 }
@@ -1015,8 +1015,11 @@ mod tests {
         }
         assert_eq!(line(card::GRAPPLE), "Pulls you to where you aim, up to 32\u{a0}m");
         assert_eq!(line(card::REWIND), "Back where you were 5\u{a0}s ago, shields too");
-        assert_eq!(line(card::SHOCK), "Throws enemies within 8\u{a0}m out of the ring");
-        assert_eq!(line(card::CLOAK), "Hidden for 15\u{a0}s. Stand still to vanish");
+        assert_eq!(line(card::SHOCK), "Throws back every enemy within 8\u{a0}m");
+        assert_eq!(
+            line(card::CLOAK),
+            "Hides you from players for 15\u{a0}s, not generators"
+        );
     }
 
     /// With a hand free it says how often it can be played; with both full,

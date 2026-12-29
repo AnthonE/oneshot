@@ -236,7 +236,10 @@ fn a_lunge_gives_way_to_a_card() {
     for _ in 0..TICK_HZ / 2 {
         idle(&mut w);
     }
-    assert!((there - V3::new(4.5, there.y, 0.0)).len() < 0.1, "back where it was: {there:?}");
+    assert!(
+        (there - V3::new(4.5, there.y, 0.0)).len() < 0.1,
+        "back where it was: {there:?}"
+    );
     assert!(
         (w.fighters[1].body.pos - there).len() < 0.1 && w.fighters[0].alive,
         "and it stays"

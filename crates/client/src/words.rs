@@ -122,7 +122,10 @@ pub fn goal(r: &Rules) -> String {
     // clock decides it.
     let most = r.score_limit == i32::MAX;
     let what = if r.siege {
-        format!("Break their {} generators, then their core", sim::consts::SIEGE_GENS)
+        format!(
+            "Stand in their rings to break {} generators, then the core",
+            sim::consts::SIEGE_GENS
+        )
     } else if r.gun_game {
         format!("First to kill with all {} guns", r.score_limit)
     } else if r.ctf && most {
@@ -143,7 +146,7 @@ pub fn goal(r: &Rules) -> String {
 /// How it is won, where that isn't plain from the goal: a line of its own.
 pub fn tip(r: &Rules) -> Option<&'static str> {
     r.siege
-        .then_some("Towers guard them: follow your minions, play your cards")
+        .then_some("Generators shoot back: go in behind your minions, play your cards")
 }
 
 fn counted(n: u32, what: &str) -> String {
@@ -528,7 +531,7 @@ mod tests {
         );
         assert_eq!(
             goal(&Rules::siege()),
-            "Break their 3 generators, then their core \u{b7} 25 minutes"
+            "Stand in their rings to break 3 generators, then the core \u{b7} 25 minutes"
         );
         // Sides without flags at any size, as a mode not made yet would be.
         let four = Rules {

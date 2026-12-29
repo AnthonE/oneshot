@@ -471,17 +471,21 @@ pub fn card_words(st: &HudState, teams: bool, me: u8, d: hud::Death) -> (String,
         what.push_str("  \u{b7}  HEADSHOT");
     }
     // Siege's: nobody's kill, and no doing of ours. Theirs, whichever side
-    // that is; a tower's, what to do about it.
+    // that is; a generator's or a core's, which, and what to do about it.
     if let Some(it) = crate::tally::no_ones(d.cause).filter(|_| d.killer == me) {
         let tower = d.cause == sim::events::Cause::Tower as u16;
         let tip = if tower {
-            "TOWERS SHOOT MINIONS FIRST: GO IN BEHIND YOURS"
+            "IT SHOOTS MINIONS FIRST: GO IN BEHIND YOURS"
         } else {
             ""
         };
+        let it = match st.needled.filter(|_| tower) {
+            Some((n, _)) => format!("THEIR {}", crate::siege::name(n as usize)),
+            None => it.to_uppercase(),
+        };
         return (
             format!("{} BY", crate::tally::verb(d.cause).to_uppercase()),
-            it.to_uppercase(),
+            it,
             st.side(me).map(|t| t ^ 1).filter(|_| teams),
             tip.into(),
         );
@@ -808,7 +812,10 @@ mod tests {
         // the other side's.
         let by = |cause: sim::events::Cause, killer| card_words(&st, true, 0, d(killer, cause as u16, false));
         let (verb, name, side, how) = by(sim::events::Cause::Tower, 0);
-        assert_eq!((verb.as_str(), name.as_str(), side), ("NEEDLED BY", "A TOWER", Some(0)));
+        assert_eq!(
+            (verb.as_str(), name.as_str(), side),
+            ("SHOT BY", "A GENERATOR", Some(0))
+        );
         assert!(how.contains("MINIONS FIRST"), "{how}");
         let (verb, name, ..) = by(sim::events::Cause::Minion, 0);
         assert_eq!((verb.as_str(), name.as_str()), ("SHOT DOWN BY", "A MINION"));

@@ -77,10 +77,10 @@ impl Hint {
     fn says(self, f: &Fighter) -> (Option<Action>, &'static str) {
         let hand = if ready(f, 0) { Action::CardA } else { Action::CardB };
         match self {
-            Hint::Take => (Some(Action::PickA), "TAKE A CARD: YOU EARNED ONE"),
+            Hint::Take => (None, "PICK ONE OF THE TWO: KILLS AND RINGS EARN MORE"),
             Hint::Ring => (None, "FOLLOW THE BREAK MARK AND STAND IN THEIR RING"),
             Hint::Play => (Some(hand), "PLAY YOUR CARD: IT COMES BACK"),
-            Hint::Wave => (None, "TOWERS SHOOT MINIONS FIRST: GO IN BEHIND YOURS"),
+            Hint::Wave => (None, "GENERATORS SHOOT MINIONS FIRST: GO IN BEHIND YOURS"),
             Hint::Grenade => (Some(Action::Grenade), "THROW A GRENADE"),
             Hint::Melee => (Some(Action::Melee), "HIT THEM UP CLOSE"),
             Hint::Swap => (Some(Action::Swap), "CHANGE WEAPON: YOU CARRY TWO"),
