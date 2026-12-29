@@ -538,8 +538,8 @@ function measure(n) {
 }
 
 /// Each take's numbers, and a mark on what looks wrong for what it is.
-function check(wanted) {
-  for (const s of SOUNDS.filter(wanted)) {
+function check(wanted, sounds = SOUNDS) {
+  for (const s of sounds.filter(wanted)) {
     for (const n of names(s)) {
       const m = measure(n);
       const far = n.includes('_far_');
@@ -592,6 +592,11 @@ if (args.length === 0) {
 } else if (args[0] === 'check') {
   const want = args.slice(1);
   check((s) => want.length === 0 || want.includes(s.name));
+  // A sound not made here (tools/siege_sfx.py's): its takes as they are.
+  for (const w of want.filter((w) => !SOUNDS.some((s) => s.name === w))) {
+    const takes = Array.from({ length: 9 }, (_, k) => `${w}_${k}`).filter((n) => existsSync(join(OUT, `${n}.ogg`)));
+    check(() => true, [{ name: w, takes: takes.length }]);
+  }
 } else if (args[0] === 'cut') {
   const want = args.slice(1);
   for (const s of SOUNDS.filter((s) => want.length === 0 || want.includes(s.name))) {
