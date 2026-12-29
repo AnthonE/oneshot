@@ -18,7 +18,7 @@ use bevy::prelude::*;
 use client_net::core::Drawn;
 use core::f32::consts::TAU;
 use proto::EventState;
-use sim::consts::{MINION_SIDE, NODE_REACH, SHOCK_RADIUS, SIEGE_NODES};
+use sim::consts::{MAX_FIGHTERS, MINION_SIDE, NODE_REACH, SHOCK_RADIUS, SIEGE_NODES};
 use sim::map::Map;
 use sim::world::{NODE_CONTESTED, NODE_RISING};
 
@@ -260,10 +260,10 @@ fn claim<T>(v: &mut [T], left: impl Fn(&T) -> f32) -> &mut T {
 // ── Drawing helpers ──────────────────────────────────────────────────────
 
 /// A line that stands `life` seconds, `width` metres half across and never
-/// more than `px` pixels: brightest at `to`.
+/// more than `px` pixels: brightest at `to`. The rounds' own lines go first.
 #[allow(clippy::too_many_arguments)]
 fn line(fx: &mut Fx, from: Vec3, to: Vec3, width: f32, px: f32, life: f32, core: [f32; 3], edge: [f32; 3]) {
-    fx.tracers.fire(Tracer {
+    fx.tracers.dress(Tracer {
         kind: tracers::Kind::Beam,
         from,
         to,
@@ -622,8 +622,8 @@ fn cold() -> Recipe {
     }
 }
 
-/// Birds drawn with a body at once; any more are their light alone.
-const BIRDS: usize = 4;
+/// Birds drawn at once: one a seat, whose card cools longer than it flies.
+const BIRDS: usize = MAX_FIGHTERS;
 /// A wing's inner and outer lengths, metres: 2 m tip to tip.
 const WING_IN_M: f32 = 0.42;
 const WING_OUT_M: f32 = 0.62;

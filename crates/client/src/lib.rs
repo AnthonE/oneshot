@@ -1170,6 +1170,11 @@ fn pump(
     // BOOST (Shift) there, and crouch's own key does nothing.
     if pilot {
         buttons &= !CROUCH;
+        // A pad's boost is its first card's button too, and no card is
+        // played from a seat.
+        if touch.pad.on {
+            buttons &= !sim::input::CARD_A;
+        }
         if held(binds::Action::Boost) {
             buttons |= CROUCH;
         }
@@ -1493,6 +1498,8 @@ fn rebuild(
     if let Some(mut fx) = fx {
         fx.marks.clear();
         fx.chips.clear();
+        // Nor does a broken generator smoke on over the next one.
+        fx.siege.clear();
     }
     // The map's mood first: the level's sun and its wet are the mood's.
     look::mood::set(&mut mood, s.map_id);

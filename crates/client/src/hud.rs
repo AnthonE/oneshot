@@ -41,6 +41,9 @@ const FEED_ROWS: usize = FEED_LINES + 2;
 const FEED_PARTS: usize = 3;
 /// The USE prompt: how far down the screen, a share, and its key's cap.
 const PROMPT_TOP_PCT: f32 = 58.0;
+/// On a touchscreen Siege's offer has that place (`cards.rs`): then it is
+/// over the crosshair, under the ring's bar (`marks::foot`).
+const PROMPT_OVER_PCT: f32 = 41.0;
 pub const KEY_BG: Color = Color::srgba(0.02, 0.05, 0.1, 0.45);
 pub const KEY_EDGE: Color = Color::srgba(0.74, 0.88, 1.0, 0.55);
 const HIT_S: f32 = 0.22;
@@ -2415,10 +2418,13 @@ pub fn prompt(
     link: NonSend<crate::LinkRes>,
     (binds, touch): (Res<crate::binds::Binds>, Res<crate::touch::Touch>),
     seen: Res<crate::Seen>,
-    mut row: Query<&mut Visibility, With<PromptRow>>,
+    mut row: Query<(&mut Visibility, &mut Node), With<PromptRow>>,
     mut q: Query<
         (&mut Text, &mut Node, Option<&PromptKey>, Option<&PromptVerb>),
-        Or<(With<PromptKey>, With<PromptVerb>, With<PromptText>)>,
+        (
+            Or<(With<PromptKey>, With<PromptVerb>, With<PromptText>)>,
+            Without<PromptRow>,
+        ),
     >,
     mut said: Local<Option<(&'static str, crate::items::Offer)>>,
 ) {
@@ -2429,12 +2435,19 @@ pub fn prompt(
         .then(|| crate::items::offer(&s.core, &seen.vehicles))
         .flatten()
         .map(|what| (key, what));
+    if let Ok((_, mut n)) = row.single_mut() {
+        let over = touch.on && s.core.own().0.offer_left > 0;
+        let top = Val::Percent(if over { PROMPT_OVER_PCT } else { PROMPT_TOP_PCT });
+        if n.top != top {
+            n.top = top;
+        }
+    }
     // Written when it changes, not a fresh line a frame.
     if *said == offer {
         return;
     }
     *said = offer;
-    if let Ok(mut v) = row.single_mut() {
+    if let Ok((mut v, _)) = row.single_mut() {
         v.set_if_neq(if offer.is_some() {
             Visibility::Inherited
         } else {

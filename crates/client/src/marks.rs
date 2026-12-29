@@ -23,6 +23,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::window::PrimaryWindow;
 use sim::bot::PUSH_ORDER;
 use sim::consts::{SIEGE_GENS, SIEGE_NODES, TICK_HZ};
 use sim::world::{Phase, World, NODE_CONTESTED, NODE_FALLING, NODE_RISING};
@@ -101,16 +102,15 @@ const GOOD: Color = Color::srgb(0.62, 0.95, 0.66);
 const ALARM: Color = Color::srgb(1.0, 0.5, 0.36);
 
 /// The ring's bar: its width, its height, its type, and how far up from the
-/// bottom its foot is: over the two cards held, and over an offer too
-/// (`cards.rs`); on a touchscreen, over its scores, or over the crosshair
-/// while an offer has all the room under it.
+/// bottom its foot is: over the two cards held (`cards.rs`), or a
+/// touchscreen's scores. An offer open leaves no room under the crosshair but
+/// the kill line's and the prompt's: then it is this far over the middle.
 const BAR_W: f32 = 330.0;
 const BAR_H: f32 = 9.0;
 const BAR_PX: f32 = 15.0;
 const BAR_UP_PX: f32 = 150.0;
-const BAR_OVER_OFFER_PX: f32 = 290.0;
 const BAR_TOUCH_PX: f32 = 152.0;
-const BAR_TOUCH_OFFER_PX: f32 = 440.0;
+const BAR_OVER_PX: f32 = 76.0;
 /// It comes down once an offer has slid away, seconds after it closed.
 const OFFER_GOES_S: f32 = 0.35;
 /// Its height in all: what a hint keeps clear of (`hints.rs`).
@@ -231,10 +231,10 @@ pub fn cue_says(s: &Siege, cue: Cue) -> Option<(String, Tone)> {
         }
         Cue::Broken(n) => {
             let r = s.rings[n as usize & 7];
-            // The last of them lays the core open, which says more; a core
-            // ends the match.
+            // The last of them lays the core open, which says more, but in
+            // sudden death (it is open); a core ends the match.
             let k = left(s, r.ours);
-            if r.core || k == 0 {
+            if r.core || (k == 0 && !s.sudden) {
                 return None;
             }
             let (more, tone) = if r.ours {
@@ -353,9 +353,11 @@ impl Herald {
     fn step(&mut self, s: &Siege, now: f32, may: bool) -> Option<(Cue, f32)> {
         let told = s.cues.iter().filter(|&&c| cue_says(s, c).is_some());
         self.wait.extend(told.map(|&c| (c, now)));
-        // An attack that is over by the time there is room for it is no news.
+        // An attack that is over by the time there is room for it is no
+        // news, nor is a break that the core laid open since says better.
         self.wait.retain(|&(c, at)| {
-            now - at < STALE_S && !matches!(c, Cue::Attacked(n) if !s.rings[n as usize & 7].attacked())
+            let over = matches!(c, Cue::Attacked(n) if !s.rings[n as usize & 7].attacked());
+            now - at < STALE_S && !over && cue_says(s, c).is_some()
         });
         if self.up.is_some_and(|(_, at)| now - at >= BANNER_S) {
             self.up = None;
@@ -1145,7 +1147,7 @@ pub fn strip(
     mut root: Query<(Entity, &mut Node), With<Strip>>,
     mut badges: Query<(&StripBadge, &mut Badge)>,
     mut push: Query<(&StripPush, &mut Text)>,
-    (mut was, mut pushed): (Local<Option<u32>>, Local<Option<[u16; 2]>>),
+    (mut was, mut pushed): (Local<Option<u32>>, Local<Option<(u8, [u16; 2])>>),
 ) {
     let Ok((root, mut node)) = root.single_mut() else {
         return;
@@ -1196,10 +1198,12 @@ pub fn strip(
         let n = side(b.0) * (SIEGE_GENS + 1) + b.1;
         show(&mut badge, Face::of(n, &siege.rings[n], 1.0));
     }
-    if *pushed == Some(siege.pushed) {
+    // Whose is whose turns round as a watcher goes over to the other side.
+    let of = Some((siege.team, siege.pushed));
+    if *pushed == of {
         return;
     }
-    *pushed = Some(siege.pushed);
+    *pushed = of;
     for (p, mut t) in &mut push {
         let line = format!("PUSH {}", mmss(siege.pushed[side(p.0)]));
         set_text(&mut t, &line);
@@ -1221,13 +1225,13 @@ pub struct BarFill;
 /// shield, its side's generators left and the seconds.
 type Said = (usize, u8, bool, usize, Option<u32>);
 
-/// How far up from the bottom the bar's foot is: over the cards, and over
-/// an offer of two more while one is open; and, with the `bar` up, over it.
-pub fn foot(offer: bool, touch: bool, bar: bool) -> f32 {
-    let up = match (touch, offer) {
-        (true, false) => BAR_TOUCH_PX,
-        (true, true) => BAR_TOUCH_OFFER_PX,
-        (_, true) => BAR_OVER_OFFER_PX,
+/// How far up from the bottom the bar's foot is, in a UI `tall` px high: over
+/// the cards, or over the crosshair while an `offer` of two more is open;
+/// and, with the `bar` up, over it (what a hint keeps clear of).
+pub fn foot(tall: f32, offer: bool, touch: bool, bar: bool) -> f32 {
+    let up = match (offer, touch) {
+        (true, _) => tall * 0.5 + BAR_OVER_PX,
+        (_, true) => BAR_TOUCH_PX,
         _ => BAR_UP_PX,
     };
     up + if bar { BAR_ROOM_PX } else { 0.0 }
@@ -1240,6 +1244,7 @@ pub fn bar(
     link: NonSend<LinkRes>,
     siege: Res<Siege>,
     (time, scale, touch): (Res<Time>, Res<UiScale>, Res<crate::touch::Touch>),
+    window: Query<&Window, With<PrimaryWindow>>,
     mut root: Query<(Entity, &mut Node, &mut Visibility), (With<BarRoot>, Without<BarFill>)>,
     mut badges: Query<&mut Badge, With<BarBadge>>,
     mut texts: Query<(&mut Text, &mut TextColor), With<BarText>>,
@@ -1253,14 +1258,16 @@ pub fn bar(
     let here = siege.here().filter(|_| siege.on && core.phase() == Phase::Playing);
     let Some((n, r)) = here else {
         vis.set_if_neq(Visibility::Hidden);
-        *pace = Pace::default();
+        // The next one is another's, maybe with us on the other side.
+        (*pace, *said) = (Pace::default(), None);
         return;
     };
     let now = time.elapsed_secs();
     if core.own().0.offer_left > 0 {
         *offered = now;
     }
-    let bottom = Val::Px(foot(now - *offered < OFFER_GOES_S, touch.on, false));
+    let tall = window.single().map_or(0.0, |w| w.height() / scale.0);
+    let bottom = Val::Px(foot(tall, now - *offered < OFFER_GOES_S, touch.on, false));
     if node.bottom != bottom {
         node.bottom = bottom;
     }
@@ -1377,13 +1384,14 @@ pub fn banner(
     let core = &link.0.session().core;
     if !siege.on || core.phase() != Phase::Playing {
         vis.set_if_neq(Visibility::Hidden);
-        w.herald = Herald::default();
+        (w.herald, w.drawn) = (Herald::default(), None);
         return;
     }
     // The side and the goal have the place in the first seconds.
     let may = welcome.iter().all(|v| *v == Visibility::Hidden);
     let Some((cue, age)) = w.herald.step(&siege, time.elapsed_secs(), may) else {
         vis.set_if_neq(Visibility::Hidden);
+        w.drawn = None;
         return;
     };
     let top = if core.own().0.alive {
@@ -1496,6 +1504,13 @@ mod tests {
         assert_eq!(line(&s, Cue::Broken(6)).unwrap(), "YOUR GENERATOR C IS DOWN  (2 LEFT)");
         (s.rings[1].broken, s.rings[2].broken) = (true, true);
         assert_eq!(line(&s, Cue::Broken(2)), None, "the core open says it");
+        s.sudden = true;
+        assert_eq!(
+            line(&s, Cue::Broken(2)).unwrap(),
+            "THEIR GENERATOR C IS DOWN  (0 TO GO)",
+            "it was open already"
+        );
+        s.sudden = false;
         assert_eq!(line(&s, Cue::Open(3)).unwrap(), "THEIR CORE IS OPEN: BREAK IT");
         assert_eq!(line(&s, Cue::Open(7)).unwrap(), "YOUR CORE IS OPEN: DEFEND IT");
         assert_eq!(line(&s, Cue::Sudden).unwrap(), "SUDDEN DEATH: EVERY CORE IS OPEN");
@@ -1521,6 +1536,18 @@ mod tests {
         s.cues.clear();
         s.rings[4].held = NODE_QUIET;
         assert_eq!(h.step(&s, 2.0, true).unwrap().0, Cue::Sudden);
+        assert_eq!(h.step(&s, 2.0 + BANNER_S, true), None);
+        // A break that waited till the last of them went has no words left.
+        let mut h = Herald::default();
+        for n in 0..2 {
+            s.rings[n].broken = true;
+            s.cues = vec![Cue::Broken(n as u8)];
+            h.step(&s, n as f32, true);
+        }
+        s.rings[2].broken = true;
+        s.cues = vec![Cue::Broken(2), Cue::Open(3)];
+        assert_eq!(h.step(&s, 2.0, true).unwrap().0, Cue::Open(3));
+        s.cues.clear();
         assert_eq!(h.step(&s, 2.0 + BANNER_S, true), None);
     }
 
@@ -1576,6 +1603,18 @@ mod tests {
         assert_eq!(call(&s, 4, Some(3)), None);
         s.rings[4].held = NODE_CONTESTED;
         assert_eq!(call(&s, 4, Some(3)), Some("DEFEND"));
+    }
+
+    /// With an offer open the bar, and a hint over it, are over the
+    /// crosshair and under the banner, however tall the window.
+    #[test]
+    fn an_offer_puts_the_bar_between_the_crosshair_and_the_banner() {
+        for tall in [720.0, 889.0, 960.0, 1080.0] {
+            let up = |bar| foot(tall, true, false, bar);
+            assert!(up(false) > tall * 0.5 + 40.0);
+            let banner = tall * (1.0 - BANNER_TOP_PCT / 100.0) - 2.0 * BANNER_PX;
+            assert!(up(true) + 34.0 < banner, "{} at {tall}", up(true));
+        }
     }
 
     #[test]

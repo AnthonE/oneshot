@@ -283,7 +283,7 @@ pub(crate) fn draw(
     (seat, st, seen): (Res<Seat>, Res<HudState>, Res<crate::Seen>),
     (look, opts, siege): (Res<crate::Look>, Res<crate::Opts>, Res<Siege>),
     front: Option<Res<crate::front::Front>>,
-    cursor: Query<&CursorOptions, With<PrimaryWindow>>,
+    window: Query<(&CursorOptions, &Window), With<PrimaryWindow>>,
     prompt: Query<&Visibility, With<hud::PromptRow>>,
     mut settings: ResMut<Settings>,
     mut line: Query<(Entity, &mut Node), With<HintLine>>,
@@ -321,7 +321,7 @@ pub(crate) fn draw(
             settings.learnt = learnt;
         }
     }
-    let taken = cursor.single().is_ok_and(|c| c.grab_mode != CursorGrabMode::None);
+    let taken = window.single().is_ok_and(|(c, _)| c.grab_mode != CursorGrabMode::None);
     let quiet = opts.hints
         || (ours
             && front.is_some_and(|f| !crate::front::rated(f.mode))
@@ -338,12 +338,14 @@ pub(crate) fn draw(
         can: can(f).or(field),
         learnt: settings.learnt,
     });
-    if siege.on && hint.is_some() {
-        let bottom = Val::Px(crate::marks::foot(
-            f.offer_left > 0,
-            hands.thumbs(),
-            siege.here().is_some(),
-        ));
+    if hint.is_some() {
+        let tall = window.single().map_or(0.0, |(_, w)| w.height() / scale.0);
+        let (offer, bar) = (f.offer_left > 0, siege.here().is_some());
+        let bottom = Val::Px(if siege.on {
+            crate::marks::foot(tall, offer, hands.thumbs(), bar)
+        } else {
+            BOTTOM_PX
+        });
         if place.bottom != bottom {
             place.bottom = bottom;
         }

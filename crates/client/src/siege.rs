@@ -87,9 +87,11 @@ pub struct Siege {
     pub sudden_left: Option<u32>,
     /// What changed this frame.
     pub cues: Vec<Cue>,
-    /// The match it was last read in; the tick sudden death began; when each
-    /// ring was last being overloaded, seconds.
+    /// The match it was last read in; the tick its clock runs out, and the
+    /// one sudden death began; when each ring was last being overloaded,
+    /// seconds.
     of: Option<(u32, u32)>,
+    runs_out: Option<u32>,
     sudden_at: Option<u32>,
     risen: [Option<f32>; SIEGE_NODES],
 }
@@ -139,10 +141,16 @@ impl Siege {
         let playing = l.snap.phase == Phase::Playing as u8;
         let sudden = playing && l.snap.clock == 0;
         if fresh {
-            (self.sudden_at, self.risen) = (None, [None; SIEGE_NODES]);
+            (self.runs_out, self.sudden_at) = (None, None);
+            self.risen = [None; SIEGE_NODES];
         } else if sudden && !self.sudden {
-            self.sudden_at = Some(l.snap.tick);
+            // As the clock said, however late we look: a page hidden in
+            // another tab reads nothing till it is back.
+            self.sudden_at = Some(self.runs_out.map_or(l.snap.tick, |t| t.min(l.snap.tick)));
             self.cues.push(Cue::Sudden);
+        }
+        if playing && !sudden {
+            self.runs_out = l.snap.tick.checked_add(l.snap.clock);
         }
         let was = self.rings;
         self.team = l.team & 1;

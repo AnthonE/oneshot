@@ -161,13 +161,23 @@ struct Span {
 impl Tracers {
     /// A line from now; the oldest goes if all are flying.
     pub fn fire(&mut self, t: Tracer) {
+        self.put(t, true);
+    }
+
+    /// A line that only dresses the scene (a ring of light, a spark's arc):
+    /// one if there is room for it, never in a round's place.
+    pub fn dress(&mut self, t: Tracer) {
+        self.put(t, false);
+    }
+
+    fn put(&mut self, t: Tracer, must: bool) {
         if t.from.distance_squared(t.to) < 1e-4 || !t.from.is_finite() || !t.to.is_finite() {
             return;
         }
-        let i = (0..CAP)
-            .map(|k| (self.next + k) % CAP)
-            .find(|&i| !self.lines[i].live)
-            .unwrap_or(self.next);
+        let free = (0..CAP).map(|k| (self.next + k) % CAP).find(|&i| !self.lines[i].live);
+        let Some(i) = free.or(must.then_some(self.next)) else {
+            return;
+        };
         self.lines[i] = Tracer {
             age: 0.0,
             live: true,
