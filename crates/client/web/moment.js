@@ -60,7 +60,6 @@ const MOODS = {
 };
 const MOOD_OUT = ['3a3834', '59524a', '6b655b', '5b554c', '857d70', 'ffddb0', '6d7f98', 'ffe0b0'];
 const MOOD_IN = ['100f0e', '1f1c18', '4a4640', '45403a', '6b645a', 'ffe2bd', '5a6a80', 'f0c890'];
-const MOOD_SNOW = MOODS[0];
 
 // The guns, by arm: length, thickness, a stock's length behind the grip, a
 // scope, its zoom, the light on it, and its own sound's name.
@@ -114,6 +113,7 @@ const dice = (n) => { const s = sin(n * 127.1 + 11.7) * 43758.5453; return s - f
 
 // A place and a turn: three axes and an origin, twelve numbers.
 const place = (x, y, z, o) => [...x, ...y, ...z, ...o];
+const moved = (o) => [1, 0, 0, 0, 1, 0, 0, 0, 1, ...o];
 const turnBy = (m, v) => [m[0] * v[0] + m[3] * v[1] + m[6] * v[2], m[1] * v[0] + m[4] * v[1] + m[7] * v[2],
   m[2] * v[0] + m[5] * v[1] + m[8] * v[2]];
 const at = (m, v) => add(turnBy(m, v), [m[9], m[10], m[11]]);
@@ -713,7 +713,7 @@ class Stage {
     this.kill = kill;
     this.scale = 1;
     const map = kill.map;
-    const mood = (MOODS[map.id] ?? (map.snow ? MOOD_SNOW : map.indoors ? MOOD_IN : MOOD_OUT)).map(rgb);
+    const mood = (MOODS[map.id] ?? (map.snow ? MOODS[0] : map.indoors ? MOOD_IN : MOOD_OUT)).map(rgb);
     const [sky, fog, ground, wall, top, sun, fill, edge] = mood;
     this.mood = { sky, fog, ground: linear(ground), wall: linear(wall), top: linear(top), edge: linear(edge),
       sun: linear(sun).map((v) => v * (map.indoors ? 2.1 : 2.7)), glow: map.indoors ? [0, 0, 0] : sun, fill: linear(fill).map((v) => v * (map.indoors ? 2.6 : 1.6)) };
@@ -797,20 +797,21 @@ class Stage {
     attr(0, 3, CARD_N, 0); attr(1, 3, CARD_N, 3); attr(2, 4, CARD_N, 6);
     this.skyVao = gl.createVertexArray();
     gl.bindVertexArray(null);
+    const texture = (unit, kind, wraps, more = []) => {
+      const t = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(kind, t);
+      const knobs = [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], ...wraps.map((w) => [w, gl.CLAMP_TO_EDGE]), ...more];
+      for (const [k, v] of knobs) gl.texParameteri(kind, k, v);
+      return t;
+    };
     const c = this.crowd;
-    this.crowdTex = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_3D, this.crowdTex);
+    this.crowdTex = texture(1, gl.TEXTURE_3D, [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, c.n[0], c.n[1], c.n[2], 0, gl.RED, gl.UNSIGNED_BYTE, c.bytes);
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
-      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
-    this.shadeTex = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.shadeTex);
+    this.shadeTex = texture(0, gl.TEXTURE_2D, [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T],
+      [[gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOW, SHADOW);
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
-      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     this.shadeFbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadeFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadeTex, 0);
@@ -988,6 +989,7 @@ class Stage {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_3D, this.crowdTex);
 
+    const vec = (u, of) => { for (const k in of) gl[`uniform${of[k].length}fv`](u[k], of[k]); };
     const lit = (name) => {
       const { q, u } = this.prog[name];
       gl.useProgram(q);
@@ -995,45 +997,24 @@ class Stage {
       gl.uniformMatrix4fv(u.uSunView, false, sunView);
       gl.uniform1i(u.uShade, 0);
       gl.uniform1i(u.uCrowd, 1);
-      gl.uniform3fv(u.uSun, this.sun);
-      gl.uniform3fv(u.uSunCol, m.sun);
-      gl.uniform3fv(u.uFill, m.fill);
-      gl.uniform3fv(u.uEye, this.eye);
-      gl.uniform3fv(u.uFog, m.fog);
-      gl.uniform3fv(u.uSkyCol, m.sky);
-      gl.uniform4f(u.uHaze, haze[0], haze[1], this.crowd.cell, 2 * reach / SHADOW * 1.2);
-      gl.uniform3fv(u.uVolLo, this.crowd.lo);
-      gl.uniform3fv(u.uVolSize, this.crowd.n.map((v) => v * this.crowd.cell));
-      gl.uniform1f(u.uDim, dim);
+      vec(u, { uSun: this.sun, uSunCol: m.sun, uFill: m.fill, uEye: this.eye, uFog: m.fog, uSkyCol: m.sky, uDim: [dim],
+        uHaze: [haze[0], haze[1], this.crowd.cell, 2 * reach / SHADOW * 1.2],
+        uVolLo: this.crowd.lo, uVolSize: this.crowd.n.map((v) => v * this.crowd.cell) });
       return u;
     };
     let u = lit('part');
-    gl.uniform1f(u.uLit, 0);
-    gl.uniform3fv(u.uGold, linear(GOLD));
+    vec(u, { uLit: [0], uGold: linear(GOLD) });
     gl.bindVertexArray(this.partVao);
     gl.enable(gl.CULL_FACE);
     parts(0, solid);
     gl.disable(gl.CULL_FACE);
-    u = lit('world');
-    gl.uniform3fv(u.uGround, m.ground);
-    gl.uniform3fv(u.uWall, m.wall);
-    gl.uniform3fv(u.uTop, m.top);
-    gl.uniform3fv(u.uEdge, m.edge);
-    gl.uniform1f(u.uPx, this.px);
+    vec(lit('world'), { uGround: m.ground, uWall: m.wall, uTop: m.top, uEdge: m.edge, uPx: [this.px] });
     gl.bindVertexArray(this.worldVao);
     gl.drawArrays(gl.TRIANGLES, 0, this.shapes.count);
 
-    u = this.prog.sky.u;
     gl.useProgram(this.prog.sky.q);
-    gl.uniform3fv(u.uF, this.fwd);
-    gl.uniform3fv(u.uR, this.right);
-    gl.uniform3fv(u.uU, this.up);
-    gl.uniform4f(u.uLens, this.ty * this.aspect, this.ty, 1 - 2 * this.cy, 0);
-    gl.uniform3fv(u.uSkyCol, m.sky);
-    gl.uniform3fv(u.uFogCol, m.fog);
-    gl.uniform3fv(u.uSunD, this.sun);
-    gl.uniform3fv(u.uSunC, m.glow);
-    gl.uniform1f(u.uDark, mix(1, 0.5, dim));
+    vec(this.prog.sky.u, { uF: this.fwd, uR: this.right, uU: this.up, uLens: [this.ty * this.aspect, this.ty, 1 - 2 * this.cy, 0],
+      uSkyCol: m.sky, uFogCol: m.fog, uSunD: this.sun, uSunC: m.glow, uDark: [mix(1, 0.5, dim)] });
     gl.bindVertexArray(this.skyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -1086,7 +1067,7 @@ const roundsLight = (cause) => (cause === 110 || cause === 111 ? [0.4, 0.9, 1] :
 function gun(st, m, arm, rim) {
   const [long, thick, stock, scope, , light] = GUNS[arm] ?? GUNS[1];
   const box = (x, y, z, hx, hy, hz, color = STEEL, kind = 3, r = 0.012, taper = 1) =>
-    st.part(within(m, place([1, 0, 0], [0, 1, 0], [0, 0, 1], [x, y, z])), [hx, hy, hz], [r, r], taper, kind, color, rim);
+    st.part(within(m, moved([x, y, z])), [hx, hy, hz], [r, r], taper, kind, color, rim);
   if (arm === 8) {
     for (const z of [-0.055, 0.055]) box(0.55, 0.02, z, 0.48, 0.012, 0.03, light, 4, 0.012);
     box(0.03, 0.01, 0, 0.035, 0.03, 0.075);
@@ -1132,12 +1113,12 @@ function tripleT(st, b, look) {
     const down = k * k * (2.2 - 1.2 * k) + (dead.age > FALL ? 0.05 * exp(-(dead.age - FALL) / 90) * abs(sin((dead.age - FALL) / 45)) * -1 : 0);
     const axis = [dead.dir[2], 0, -dead.dir[0]];
     const t = spin(axis, down * PI / 2);
-    m = within(place([1, 0, 0], [0, 1, 0], [0, 0, 1], [dead.p[0], dead.p[1] + 0.2 * down, dead.p[2]]), within(t, place(ahead, [0, 1, 0], side, [0, 0, 0])));
+    m = within(moved([dead.p[0], dead.p[1] + 0.2 * down, dead.p[2]]), within(t, place(ahead, [0, 1, 0], side, [0, 0, 0])));
   } else if (speed > 0.4 && !ride) {
     // Into his run.
     const to = [b.go[0] / speed, 0, b.go[2] / speed];
     const t = spin([to[2], 0, -to[0]], 0.13 * run);
-    m = within(place([1, 0, 0], [0, 1, 0], [0, 0, 1], b.p), within(t, place(ahead, [0, 1, 0], side, [0, 0, 0])));
+    m = within(moved(b.p), within(t, place(ahead, [0, 1, 0], side, [0, 0, 0])));
   }
   const bob = run * 0.045 * abs(sin(step)) - 0.02 * run;
   const hip = mix(mix(0.74, 0.40, low), 0.52, ride) + bob;
@@ -1145,17 +1126,17 @@ function tripleT(st, b, look) {
 
   // The log leans over his gun.
   const bow = mix(0.12 + 0.10 * low + 0.05 * run, -0.05, limp) - clamp(b.pitch, -0.7, 0.7) * 0.18 * (1 - limp);
-  const log = within(m, within(place([1, 0, 0], [0, 1, 0], [0, 0, 1], [-0.02, hip - 0.04, 0]), spin([0, 0, 1], -bow)));
+  const log = within(m, within(moved([-0.02, hip - 0.04, 0]), spin([0, 0, 1], -bow)));
   const TALL = 0.545;
-  st.part(within(log, place([1, 0, 0], [0, 1, 0], [0, 0, 1], [0, TALL, 0])), [0.215, TALL, 0.2], [0.3, 0.02], 0.96, 2, WOOD, shine, [...paint, 0.62]);
+  st.part(within(log, moved([0, TALL, 0])), [0.215, TALL, 0.2], [0.3, 0.02], 0.96, 2, WOOD, shine, [...paint, 0.62]);
   const upright = (x, y, z, h, r, kind, color, tilt = 0) =>
-    st.part(within(log, within(place([1, 0, 0], [0, 1, 0], [0, 0, 1], [x, y, z]), spin([0, 0, 1], tilt))), h, r, 1, kind, color, shine);
+    st.part(within(log, within(moved([x, y, z]), spin([0, 0, 1], tilt))), h, r, 1, kind, color, shine);
   const shut = dead ? clamp(dead.age / 200, 0, 1) : 0;
   for (const z of [-0.082, 0.082]) {
     upright(0.172, 0.80, z, [0.05, 0.062, 0.062], [0.062, 0.062], 5, WHITE);
     if (shut < 0.5) upright(0.213, 0.795, z * 0.93, [0.016, 0.030, 0.030], [0.03, 0.03], 5, PUPIL);
     // The brow comes down over it, shut for good once he is dead.
-    st.part(within(log, within(place([1, 0, 0], [0, 1, 0], [0, 0, 1], [0.188, mix(0.868, 0.81, shut), z]), spin([1, 0, 0], z > 0 ? 0.22 : -0.22))),
+    st.part(within(log, within(moved([0.188, mix(0.868, 0.81, shut), z]), spin([1, 0, 0], z > 0 ? 0.22 : -0.22))),
       [0.05, mix(0.022, 0.06, shut), 0.078], [0.03, 0.02], 1, 1, TWIG, shine);
   }
   st.limb(log, [0.17, 0.78, 0], [0.292, 0.625, 0], 0.028, 0.052, 1, WOOD, shine);
@@ -1173,7 +1154,7 @@ function tripleT(st, b, look) {
     const [knee, end] = bend(h, foot, 0.37, 0.37, [1, 0, z * 0.25]);
     st.limb(m, h, knee, 0.052, 0.042, 1, TWIG, shine);
     st.limb(m, knee, end, 0.044, 0.034, 1, TWIG, shine);
-    st.part(within(m, within(place([1, 0, 0], [0, 1, 0], [0, 0, 1], end), within(spin([0, 0, 1], toe), place([1, 0, 0], [0, 1, 0], [0, 0, 1], [0.075, -0.012, 0])))),
+    st.part(within(m, within(moved(end), within(spin([0, 0, 1], toe), moved([0.075, -0.012, 0])))),
       [0.145, 0.045, 0.062], [0.06, 0.03], 0.8, 0, paint, shine);
   }
 
@@ -1190,9 +1171,8 @@ function tripleT(st, b, look) {
     // It leaves his hands and lies where it fell.
     const t = min(dead.age / 1000, 0.55);
     const y = max(0.05, 1.15 + 1.2 * t - 7.5 * t * t);
-    const roll = place([1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 0]);
     const w = within(place(ahead, [0, 1, 0], side, [dead.p[0] + dead.dir[2] * 0.7 * t + dead.dir[0] * t, dead.floor + y, dead.p[2] - dead.dir[0] * 0.7 * t + dead.dir[2] * t]),
-      within(roll, within(spin([0, 1, 0], t * 3), spin([1, 0, 0], ease(t / 0.55) * PI / 2))));
+      within(spin([0, 1, 0], t * 3), spin([1, 0, 0], ease(t / 0.55) * PI / 2)));
     if (held) gun(st, w, arm, 0);
     const fling = ease(dead.age / 260);
     hands.push(lerp3(at(g, [0, 0, 0]), [0.12, 1.45, 0.42], fling), lerp3(at(g, [FORE, 0, 0]), [0.2, 1.38, -0.42], fling));
@@ -1204,7 +1184,7 @@ function tripleT(st, b, look) {
   } else {
     hands.push([0.4, 0.8, 0.2], [0.4, 0.8, -0.2]);
   }
-  const shoulder = (z) => { const p = at(within(place([1, 0, 0], [0, 1, 0], [0, 0, 1], [-0.02, hip - 0.04, 0]), spin([0, 0, 1], -bow)), [0.02, 0.52, z]); return p; };
+  const shoulder = (z) => at(within(moved([-0.02, hip - 0.04, 0]), spin([0, 0, 1], -bow)), [0.02, 0.52, z]);
   if (swing?.what === 'throw') {
     const k = swing.k;
     hands[1] = [mix(-0.3, 0.6, ease(k * 2)), mix(1.75, 1.0, ease(k * 1.6 - 0.4)), -0.25];
@@ -1214,7 +1194,7 @@ function tripleT(st, b, look) {
     const [elbow, end] = bend(shoulder(z), hand, 0.33, 0.33, [-0.3, -1, i ? -0.6 : 0.7]);
     st.limb(m, shoulder(z), elbow, 0.04, 0.032, 1, TWIG, shine);
     st.limb(m, elbow, end, 0.034, 0.028, 1, TWIG, shine);
-    st.part(within(m, place([1, 0, 0], [0, 1, 0], [0, 0, 1], end)), [0.055, 0.04, 0.045], [0.03, 0.03], 0.9, 1, TWIG, shine);
+    st.part(within(m, moved(end)), [0.055, 0.04, 0.045], [0.03, 0.03], 0.9, 1, TWIG, shine);
   });
   return { muzzle, eyes: at(log, [0.2, 0.82, 0]), top: at(log, [0, 1.1, 0]), turn: m };
 }
@@ -1226,7 +1206,7 @@ function inHands(st, arm, kick, sway, swing) {
   const o = add(add(add(st.eye, st.fwd, 0.72 - kick * 0.09 + strike * 0.22), st.right, (st.aspect < 0.8 ? 0.17 : 0.29) - strike * 0.12 + sway[0]), st.up, -0.30 + strike * 0.05 + sway[1] - thrown * 0.12);
   const m = within(place(st.fwd, st.up, st.right, o), within(spin([0, 0, 1], 0.03 + kick * 0.13), spin([0, 1, 0], 0.09 + strike * 0.8)));
   const far = gun(st, m, arm, 0);
-  const hand = (p, r) => st.part(within(m, place([1, 0, 0], [0, 1, 0], [0, 0, 1], p)), r, [0.03, 0.03], 0.9, 1, TWIG, 0);
+  const hand = (p, r) => st.part(within(m, moved(p)), r, [0.03, 0.03], 0.9, 1, TWIG, 0);
   const fore = min(FORE, far * 0.5);
   hand([-0.01, -0.05, 0.005], [0.045, 0.05, 0.04]);
   st.limb(m, [-0.02, -0.07, 0.01], [-0.42, -0.24, 0.12], 0.034, 0.05, 1, TWIG, 0);
@@ -1246,7 +1226,7 @@ function hull(st, h, v) {
   const y = add(up.map((q) => q * cr), flat, sr);
   const m = place(x, y, cross(x, y), [v[0], v[1], v[2]]);
   const [L, H, W] = h.size.length === 3 ? h.size : [2.8, 0.9, 1.1];
-  const box = (p, s, r, taper, kind, color) => st.part(within(m, place([1, 0, 0], [0, 1, 0], [0, 0, 1], p)), s, r, taper, kind, color);
+  const box = (p, s, r, taper, kind, color) => st.part(within(m, moved(p)), s, r, taper, kind, color);
   const body = linear(rgb('8b8f94'));
   const paint = sideOf(h.team ?? 0);
   if (h.kind === 'truck') {
@@ -1282,8 +1262,7 @@ function hull(st, h, v) {
 function minion(st, v, team) {
   const [c, s] = [cos(v[3]), sin(v[3])];
   const m = place([c, 0, s], [0, 1, 0], [-s, 0, c], [v[0], v[1], v[2]]);
-  const id = place([1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 0]);
-  const box = (p, h, r, taper, kind, color) => { const q = id.slice(); q[9] = p[0]; q[10] = p[1]; q[11] = p[2]; st.part(within(m, q), h, r, taper, kind, color); };
+  const box = (p, h, r, taper, kind, color) => st.part(within(m, moved(p)), h, r, taper, kind, color);
   const paint = sideOf(team);
   box([0, 1.02, 0], [0.24, 0.26, 0.26], [0.14, 0.12], 0.8, 3, linear(rgb('5c6066')));
   box([0.0, 1.3, 0], [0.18, 0.05, 0.2], [0.1, 0.04], 0.7, 0, paint);
@@ -1345,7 +1324,7 @@ function flying(st, r, v, t) {
   const way = speed > 0.1 ? v.go.map((q) => q / speed) : [1, 0, 0];
   const m = () => { const y = norm(cross([0, 0, 1], way)); return place(way, len(y) < 0.5 ? [0, 1, 0] : y, cross(way, y), p); };
   if (r.kind === 'rocket' || r.kind === 'grenade' || r.kind === 'ball') {
-    st.limb(place([1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, 0]), add(p, way, -0.16), add(p, way, 0.16), 0.055, 0.04, 3, STEEL);
+    st.limb(moved([0, 0, 0]), add(p, way, -0.16), add(p, way, 0.16), 0.055, 0.04, 3, STEEL);
     if (r.kind !== 'ball') for (let i = 1; i < 14; i++) {
       const q = Kill.read(r, t - i * 24);
       if (!q || t - i * 24 < r.t) break;
@@ -1509,11 +1488,10 @@ class Film {
     const where = (x) => {
       const f = t >= x.t && this.fall(x.s, t);
       if (f) return add(f.p, f.dir, 0.8 * ease(f.age / FALL));
-      const b = this.kill.body(x.s, min(t, x.t));
-      return b && len(sub(b.p, x.p)) < 11 ? b.p : x.p;
+      return this.kill.body(x.s, min(t, x.t))?.p ?? x.p;
     };
     let p = where(this.targets[0]);
-    this.targets.slice(1).forEach((x, i) => { p = lerp3(p, where(x), ease((t - this.targets[i].t - 250) / 450)); });
+    this.targets.slice(1).forEach((x, i) => { p = lerp3(p, where(x), ease((t - this.targets[i].t - 250) / clamp(len(sub(x.p, p)) * 35, 450, 900))); });
     return p;
   }
 
@@ -1586,6 +1564,11 @@ class Film {
       for (const [x, y] of [[0, 0], [0.22, 0], [-0.22, 0], [0, 0.22], [0, -0.18]]) {
         room = min(room, this.map.ray(add(add(target, flat, x), [0, y, 0]), out, want + 0.35) - 0.3);
       }
+      // Out again slowly, in at once but for a blink: a pillar passing behind
+      // it is no jolt.
+      const dt = abs(t - (this.roomAt ?? 1e9));
+      if (dt < 100) room = mix(this.room, room, 1 - exp(-max(dt, 4) / (room < this.room ? 50 : 420)));
+      [this.room, this.roomAt] = [room, t];
       cam = this.basis(add(target, out, max(0.7, room)), out.map((q) => -q), [0, 1, 0], null, null);
       fov = base * 0.82;
     }
@@ -1966,6 +1949,7 @@ export function openMoment(o) {
       console.warn('oneshot: the kill is not drawn', e);
       film = null;
       state = 'nogl';
+      root.style.background = `#1b1916 url(k/${Number(kill.map.id) || 0}.jpg) center / cover`;
       tell("This browser can't draw it.");
       return;
     }
