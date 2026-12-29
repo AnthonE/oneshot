@@ -299,6 +299,15 @@ mod tests {
         assert_eq!(day.0[9].half_by(), Some(900));
         let t = table(&days, 1);
         assert!(!t.contains("2024-10-04") && t.contains("2024-10-05"), "{t}");
+        // Two came by a kill's link; one saw it, and one went on to play.
+        for step in ["open", "open", "watched", "match"] {
+            let by = json!({ "step": step, "s": 1, "link": true }).to_string();
+            other.note(a, by.as_bytes(), NOON + 2 * 86_400, now).unwrap();
+        }
+        let t = table(&super::days(&d), 1);
+        let row: Vec<_> = t.lines().nth(1).unwrap().split_whitespace().collect();
+        assert_eq!(row[..2], ["2024-10-06", "2"], "{t}");
+        assert_eq!((row[9], &row[row.len() - 2..]), ("1", &["2", "1"][..]), "{t}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
