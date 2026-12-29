@@ -559,7 +559,8 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
     for k in 0..n {
         let t = TAU * (k as f32 + fx.rand() * 0.6) / n as f32;
         let out = Vec3::new(t.cos(), 0.0, t.sin());
-        let p = base + out * 0.5 + Vec3::Y * 0.3;
+        // High enough that the ground doesn't cut its edge off square.
+        let p = base + out * 0.5 + Vec3::Y * 0.65;
         throw(fx, Layer::Plume, roll, 1, p, out, Color::WHITE, 1.0);
         // The same cold with a light of its own: white in a shadow too.
         let (life, speed) = (fx.range(0.7, 1.3), fx.range(2.5, 5.5));
