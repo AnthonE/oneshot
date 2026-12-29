@@ -5,8 +5,9 @@
 // markup in it reads as itself. Needs no build; `--samples` stops there.
 // Then the whole way (build first: ci/client.sh dev, and
 // `cargo build --release -p server`): a page plays a short match with bots,
-// its kill's link is copied from the report (L), a second page opens it, looks
-// from each side, presses PLAY and is in a match without a reload.
+// its kill's link is copied from the report (L) and watched over it (K), and
+// NEXT MATCH there brings the next; a second page opens the link, looks from
+// each side, presses PLAY and is in a match without a reload.
 // Pictures go to traces/kill-*.png.
 
 import { spawn } from 'node:child_process';
@@ -196,6 +197,22 @@ async function whole() {
     }, 60000);
     await a.screenshot({ path: 'traces/kill-report.png' });
     check(`the report's L copied ${link}`, true);
+    // K plays it over the report, which waits; the gold button there is the
+    // next match, and the kill stays till that is on the screen.
+    await until('K plays the kill over the report', async () => {
+      await a.focus('#game');
+      await a.keyboard.press('k', { delay: 250 });
+      await a.waitForTimeout(700);
+      return a.evaluate(() => document.body.classList.contains('moment') && window.__moment.over && window.__moment.frames > 3);
+    }, 90000);
+    const over = await a.evaluate(() => ({ go: document.querySelector('#moment .go').textContent, held: window.__oneshot.kill?.held }));
+    check(`K plays the kill over the report, which is held: ${JSON.stringify(over.go)}`, over.held && over.go === 'NEXT MATCH');
+    await a.click('#moment .go');
+    await until('the next match is there, the kill gone', async () => {
+      const [o, up] = [await game(a), await a.evaluate(() => document.body.classList.contains('moment'))];
+      return o?.in && !o.end && o.loaded && !up;
+    }, 400000);
+    check('NEXT MATCH under the kill is the next match', true);
     // Two games starve each other on a software GPU.
     await a.close();
     const card = await (await fetch(link)).text();

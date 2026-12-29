@@ -233,7 +233,13 @@ function killButton() {
     return;
   }
   if (kill.stuck) { p.button('TRY AGAIN', kill.stuck); return; }
-  // From a report: the next match, till the game says it is there.
+  // From a report: the next match, till the game says it is there. One it
+  // gave up on has left it on its title.
+  if (kill.next && atTitle(o)) {
+    kill.next = false;
+    if (!o.bad) { kill.want = false; p.button('PLAY', ''); return; }
+    kill.asked = true;
+  }
   if (kill.next) { killWait(p, o); return; }
   const up = (o?.frames ?? 0) > 3;
   if (up && o.in_match && o.screen === 'playing' && o.loaded) { killClose(); return; }
@@ -328,6 +334,7 @@ window.__oneshotShare = (url, title) => {
     done = true;
     clearTimeout(limit);
     for (const e of ends) removeEventListener(e, act, true);
+    if (ok === null) return;
     try { kill.game?.moment_shared?.(ok); } catch (e) { console.warn('oneshot: moment_shared', e); }
   };
   const refused = () => {
@@ -336,9 +343,10 @@ window.__oneshotShare = (url, title) => {
     if (done || trying) return;
     tell(false);
     const input = box.querySelector('input');
+    // (The game lets the mouse go when it hears: were it taken, that would
+    // be Esc, and its menu.)
     input.value = url;
     box.hidden = false;
-    try { document.exitPointerLock(); } catch { /* not locked */ }
     input.select();
   };
   const act = async (e) => {
@@ -351,7 +359,7 @@ window.__oneshotShare = (url, title) => {
       tell(true);
     } catch (err) {
       // They closed the sheet: nothing was sent, and nothing is wrong.
-      if (err?.name === 'AbortError') tell(false);
+      if (err?.name === 'AbortError') tell(null);
       else no = late || (e && e.type !== 'pointerup' && e.type !== 'touchend');
     }
     trying = false;

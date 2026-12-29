@@ -246,17 +246,33 @@ impl Kills {
         self.of == *commit && !self.list.is_empty()
     }
 
-    /// The title's line: how many of the last match's kills it has; `None`
-    /// without one, or with nowhere for a link to open.
-    pub fn title_line(&self) -> Option<String> {
+    /// That match's report has a line for them.
+    pub fn on_report(&self, commit: &[u8; 32]) -> bool {
+        here() && self.are_of(commit)
+    }
+
+    /// Whose they are, for the title: the last match's, unless we made none
+    /// in that.
+    pub fn heading(&self) -> &'static str {
+        if self.of == self.now.of {
+            "YOUR LAST MATCH"
+        } else {
+            "YOUR LAST KILLS"
+        }
+    }
+
+    /// The title's line: whose they are and how many; `None` without one, or
+    /// with nowhere for a link to open.
+    pub fn title_line(&self) -> Option<(&'static str, String)> {
         if !here() {
             return None;
         }
-        match self.offered().len() {
-            0 => None,
-            1 => Some("1 kill".into()),
-            n => Some(format!("{n} kills")),
-        }
+        let n = match self.offered().len() {
+            0 => return None,
+            1 => "1 kill".into(),
+            n => format!("{n} kills"),
+        };
+        Some((self.heading(), n))
     }
 
     /// Its link's card title, said as every page of it says it.
@@ -454,12 +470,15 @@ impl Copied {
         page::copy(url, kills.title(k));
     }
 
-    fn step(&mut self, shared: u8, now: f32) {
+    /// Hears what came of it; whether that is just now, and a no.
+    fn step(&mut self, shared: u8, now: f32) -> bool {
         if let Some((_, how @ How::Asked, at)) = &mut self.0 {
             if shared != 0 {
                 (*how, *at) = (if shared == 1 { How::Yes } else { How::No }, now);
+                return *how == How::No;
             }
         }
+        false
     }
 
     /// What the button for `id` says, in what ink. COPIED only once it is.
@@ -600,12 +619,16 @@ pub fn keys(
     (screen, in_match): (Res<State<Screen>>, Option<Res<InMatch>>),
     time: Res<Time<Real>>,
     shots: Res<crate::look::shot::Shots>,
+    mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let now = time.elapsed_secs();
-    copied.step(SHARED.load(Ordering::Relaxed), now);
+    if copied.step(SHARED.load(Ordering::Relaxed), now) {
+        // The page has the address up to be copied by hand.
+        crate::pause::free(&mut cursor);
+    }
     let s = link.0.session();
     let decided = in_match.is_some_and(|m| m.0) && s.ready && s.core.phase() == Phase::Over && !st.carnage.is_empty();
-    report.up(decided && here() && kills.are_of(&s.core.salt_commit), now);
+    report.up(decided && kills.on_report(&s.core.salt_commit), now);
     let Some(since) = report.since else {
         return;
     };
@@ -830,6 +853,10 @@ fn caps(p: &mut ChildSpawnerCommands, l: &Line, ui: f32) {
     };
     let keys = |p: &mut ChildSpawnerCommands| {
         let mut key = |cap: &str, what: &str, ink: Color, w: f32| {
+            // Their own bind has taken this one's key.
+            if cap == "UNBOUND" {
+                return;
+            }
             p.spawn(slot((cap_w(cap) + w) * k)).with_children(|p| {
                 p.spawn(words::cap(cap, px, ui, inks));
                 p.spawn((ui::strong(what, px, ink), one));
@@ -1069,7 +1096,7 @@ fn list(
         .with_children(|root| {
             root.spawn(ui::scrim());
             root.spawn((
-                ui::strong("YOUR LAST MATCH", 30.0, ui::TITLE),
+                ui::strong(kills.heading(), 30.0, ui::TITLE),
                 ui::TEXT_SHADOW,
                 Node {
                     margin: UiRect::new(Val::Px(34.0), Val::Px(0.0), Val::Px(26.0), Val::Px(4.0)),
@@ -1559,9 +1586,9 @@ mod tests {
             assert_eq!(links(), None, "{bad}");
         }
         set_links(Some(whole.trim_end_matches('/').into()));
-        assert_eq!(m.kills.title_line().as_deref(), Some("1 kill"));
+        assert_eq!(m.kills.title_line(), Some(("YOUR LAST MATCH", "1 kill".into())));
         m.kill(9_000, 7, SHOTGUN as u16, &[]);
-        assert_eq!(m.kills.title_line().as_deref(), Some("2 kills"));
+        assert_eq!(m.kills.title_line(), Some(("YOUR LAST MATCH", "2 kills".into())));
         let k = id(1_000, 5);
         let mut c = Copied(Some((k, How::Asked, 1.0)));
         c.step(0, 2.0);

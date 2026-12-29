@@ -312,7 +312,7 @@ pub fn carnage(
     link: NonSend<crate::LinkRes>,
     st: Res<HudState>,
     panel: Query<Entity, With<CarnagePanel>>,
-    touch: Res<crate::touch::Touch>,
+    (touch, kills): (Res<crate::touch::Touch>, Res<crate::moments::Kills>),
     mut shown: Local<usize>,
 ) {
     let s = link.0.session();
@@ -341,7 +341,7 @@ pub fn carnage(
     let width: f32 = cols.iter().map(|c| c.1).sum();
     // Sixteen seats over a finger's boxes fill a phone from edge to edge: the
     // table stays, what heads it and repeats it goes.
-    let tight = touch.on && lines.len() > 8;
+    let tight = touch.on && lines.len() > 8 && kills.on_report(&s.core.salt_commit);
     let mine = lines
         .iter()
         .find(|l| l.slot == me && !tight)

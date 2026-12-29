@@ -599,7 +599,7 @@ fn build(
     challenges: &crate::challenges::Challenges,
     pics: (&mut EmblemPics, &mut Assets<Image>),
     streamer: bool,
-    kills: Option<String>,
+    kills: Option<(&'static str, String)>,
 ) {
     let signin = door.signin();
     commands
@@ -803,7 +803,7 @@ fn panel(
     signin: &SignIn,
     knocking: bool,
     party: &PartyView,
-    kills: Option<String>,
+    kills: Option<(&'static str, String)>,
 ) {
     body.spawn(ui::panel(380.0)).with_children(|panel| {
         // The rows scroll under the wheel when the panel can't hold them;
@@ -1011,7 +1011,7 @@ fn look_row(p: &mut ChildSpawnerCommands, player: &Player, wardrobe: Option<&pro
 }
 
 /// The last match's kills, a click from their links (`moments.rs`).
-fn kills_row(p: &mut ChildSpawnerCommands, n: String) {
+fn kills_row(p: &mut ChildSpawnerCommands, (head, n): (&str, String)) {
     p.spawn((
         Button,
         Hit::Kills,
@@ -1031,7 +1031,7 @@ fn kills_row(p: &mut ChildSpawnerCommands, n: String) {
         ui::Hover::default(),
     ))
     .with_children(|r| {
-        r.spawn(ui::strong("YOUR LAST MATCH:", 12.5, ui::DIM));
+        r.spawn(ui::strong(format!("{head}:"), 12.5, ui::DIM));
         r.spawn((ui::strong(n, 12.5, ui::TEXT_COLOR), grow()));
         r.spawn(ui::strong("LINKS  >", 11.0, ui::ACCENT_HOVER));
     });
@@ -2760,6 +2760,8 @@ fn click(
             }
         }
         Hit::Friends => asks.0.push(Do::Act(pp::ACT_FRIENDS, 0)),
+        // Not over a match that came in this very frame.
+        Hit::Kills if in_match.0 => {}
         Hit::Kills => next.set(Screen::Kills),
         Hit::InviteJoin => {
             if let Some((_, code)) = party.invite.take() {
@@ -3375,7 +3377,9 @@ fn again(
         || keys.just_pressed(KeyCode::NumpadEnter)
         || touch.just() & crate::touch::bit(Action::Jump) != 0;
     let go = *screen.get() == Screen::Playing && (watched || (hand && now - since >= REPORT_S));
-    let busy = report.held(now);
+    // Nobody waits on a leader's kill: the rest would be shown the title.
+    let leads = party.connected && party.size() > 1 && party.leads();
+    let busy = report.held(now) && !leads;
     let holds = busy && !go;
     if go {
         report.let_go();
