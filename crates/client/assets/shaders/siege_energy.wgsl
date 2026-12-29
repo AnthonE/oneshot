@@ -141,8 +141,8 @@ fn fragment(in: Out, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         let inner = 3.56;
         let outer = 3.84;
         let bed = smoothstep(inner - px, inner + px, r) * (1.0 - smoothstep(outer - px, outer + px, r));
-        let step_ = abs(fract(a * 60.0) - 0.5);
-        let notch = 1.0 - smoothstep(0.40, 0.46, step_) * (1.0 - smoothstep(0.02, 0.08, px));
+        let tooth = abs(fract(a * 60.0) - 0.5);
+        let notch = 1.0 - smoothstep(0.40, 0.46, tooth) * (1.0 - smoothstep(0.02, 0.08, px));
         let full = step(a, load) * step(0.004, load);
         // Its head: where the overload has come to, white hot.
         let head = full * smoothstep(load - 0.035, load, a);

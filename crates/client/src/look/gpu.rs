@@ -223,6 +223,41 @@ pub fn hook_panics() {
 mod tests {
     use super::*;
 
+    /// WGSL's own functions a shader of ours is likely to call.
+    const OWN: &str = "abs acos all any asin atan atan2 ceil clamp cos cross degrees distance dot exp exp2 floor fma \
+         fract fwidth length log log2 max min mix modf normalize pow radians reflect refract round saturate select \
+         sign sin smoothstep sqrt step tan tanh transpose trunc dpdx dpdy";
+
+    /// No shader names a value as a function it calls, nor as one with an
+    /// underscore after it, which goes as the page's shader is written out.
+    /// The desktop and WebGL2 let it by; a browser's WebGPU refuses the
+    /// shader, and with it every frame it is in.
+    #[test]
+    fn no_shader_names_a_value_as_a_function_it_calls() {
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        for f in std::fs::read_dir("assets/shaders").unwrap().flatten() {
+            let text = std::fs::read_to_string(f.path()).unwrap();
+            let code: Vec<&str> = text.lines().filter_map(|l| l.split("//").next()).collect();
+            let code = code.join("\n");
+            for own in OWN.split_whitespace() {
+                let call = format!("{own}(");
+                let calls = code.match_indices(&call).any(|(i, _)| !code[..i].ends_with(word));
+                let names = ["let ", "var ", "const "].iter().any(|kind| {
+                    code.match_indices(kind).any(|(i, _)| {
+                        let rest = &code[i + kind.len()..];
+                        let name = &rest[..rest.find(|c| !word(c)).unwrap_or(rest.len())];
+                        name.trim_end_matches('_') == own
+                    })
+                });
+                assert!(
+                    !(calls && names),
+                    "{}: `{own}` is a value and a call",
+                    f.path().display()
+                );
+            }
+        }
+    }
+
     /// What SwiftShader's WebGPU adapter offers (measured in headless
     /// Chromium 153): the floor.
     const FLOOR: GpuCaps = GpuCaps {
