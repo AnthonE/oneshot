@@ -228,7 +228,8 @@ class Kill {
   // Seat `s` at `t`, as it was or (`seen`) as the killer's screen had it.
   body(s, t, seen) {
     const kept = seen && this.asSeen.has(s) ? this.asSeen.get(s) : this.runs.get(s);
-    for (const r of kept ?? []) {
+    // The life that holds it, or one that ends or begins a blink off.
+    for (const r of [...(kept ?? []).filter((r) => t >= r.t && t <= r.t + (r.count - 1) * r.step), ...(kept ?? [])]) {
       if (t < r.t - 40 || t > r.t + (r.count - 1) * r.step + 60) continue;
       const v = Kill.read(r, t);
       if (!v) continue;
@@ -1494,17 +1495,26 @@ class Film {
       dir[1] = 0;
       if (len(dir) < 0.05) dir = facing(at0.yaw, 0).map((q) => -q);
       dir = norm(dir);
-      const power = boom || k[3] === 104 ? 2.6 : 1.1;
-      // Room to lie in, too: turned to the clearest way if a wall is there.
-      let room = 0;
-      for (const w of [0, 0.5, -0.5, 1, -1, 1.6, -1.6]) {
+      // Out of a seat he is thrown clear of it.
+      const power = at0.f & RIDING ? 3.2 : boom || k[3] === 104 ? 2.6 : 1.1;
+      // To the clearest way near that one: with room to lie in, not over an
+      // edge, and in sight of who did it.
+      const from = this.kill.body(k[1], k[0]);
+      const eyes = from && this.kill.body(k[1], k[0] + 150) ? [0, 150].map((q) => add(this.kill.body(k[1], k[0] + q).p, [0, EYE, 0])) : [];
+      let best = -1e9;
+      for (const w of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.4, -2.4]) for (const far of [1, 0.3]) {
         const a = atan2(dir[2], dir[0]) + w;
-        const r = this.map.ray(add(at0.p, [0, 0.5, 0]), [cos(a), 0, sin(a)], power + 2);
-        if (r > room + 0.4) { room = r; f = { dir: [cos(a), 0, sin(a)] }; }
+        const way = [cos(a), 0, sin(a)];
+        const room = this.map.ray(add(at0.p, [0, 0.5, 0]), way, power * far + 2);
+        const slide = clamp(room - 1.9, 0, power * far);
+        const end = add(at0.p, way, slide);
+        const lies = this.map.ray(add(end, [0, 0.6, 0]), [0, -1, 0], 5.5) - 0.6;
+        const mid = add(end, way, 0.9);
+        mid[1] += 0.4 - lies;
+        const hid = eyes.filter((e) => { const d = sub(mid, e); const l = len(d); return this.map.ray(e, norm(d), l) < l - 0.3 || this.parked(e, mid, k[0] + 500, -1); }).length;
+        const score = min(room, 1.9) * 1.2 - abs(w) * 0.5 - (1 - far) * 0.6 - max(0, lies - 0.5) * 0.5 - hid * 1.2;
+        if (score > best) { best = score; f = { dir: way, slide, floor: end[1] - lies }; }
       }
-      f.slide = clamp(room - 1.9, 0, power);
-      const end = add(at0.p, f.dir, f.slide);
-      f.floor = end[1] + 0.6 - this.map.ray(add(end, [0, 0.6, 0]), [0, -1, 0], 5.5);
       f.from = at0.p;
       f.hop = power > 2 ? 1.1 : 0.12;
       this.fell.set(key, f);
@@ -1553,10 +1563,24 @@ class Film {
   }
 
   // Where on the clock a killer has come to `t` ms after his kill: he stops
-  // within a step or two, and before he dies.
+  // within a step or two, sooner if a wall would come between, and before he
+  // dies.
   stop(t) {
-    const next = this.kill.kills.find((k) => k[2] === this.kill.killer && k[0] > 0);
-    return min(280 * (1 - exp(-t / 280)), next ? next[0] - 20 : 1e9);
+    const { kill } = this;
+    if (this.steps === undefined) {
+      const next = kill.kills.find((k) => k[2] === kill.killer && k[0] > 0);
+      const f = this.fall(kill.victim, 800, true) ?? this.fall(kill.victim, 100, true);
+      const lies = f && add([f.p[0], f.floor + 0.35, f.p[2]], f.dir, 1);
+      const clear = (at) => {
+        const e = lies && kill.body(kill.killer, at);
+        if (!e) return false;
+        const d = sub(lies, add(e.p, [0, EYE, 0]));
+        return this.map.ray(add(e.p, [0, EYE, 0]), norm(d), len(d)) > len(d) - 0.3;
+      };
+      this.steps = [280, 120, 30].find(clear) ?? 280;
+      this.dies = next ? next[0] - 20 : 1e9;
+    }
+    return min(this.steps * (1 - exp(-t / this.steps)), this.dies);
   }
 
   // The camera turned toward `p`, only as far as has it well in the picture:
@@ -1595,6 +1619,12 @@ class Film {
     return { eye, fwd, right, up: cross(right, fwd), b, down };
   }
 
+  // The run of seat `s` that holds `t`: a life begins and ends with one.
+  life(s, t) {
+    const runs = this.kill.runs.get(s) ?? [];
+    return runs.find((r) => t >= r.t && t <= r.t + (r.count - 1) * r.step) ?? runs.find((r) => t >= r.t - 40 && t <= r.t + (r.count - 1) * r.step + 60);
+  }
+
   // Which of a leg's kills is being looked at, moving on after each falls and
   // there well before the next does.
   focus(t, leg = this.legsOf[this.leg(t)]) {
@@ -1602,8 +1632,8 @@ class Film {
       const f = t >= x.t && this.fall(x.s, t);
       if (f) return add(f.p, f.dir, 0.8 * ease(f.age / FALL));
       // Not where he was in the life before.
-      const run = (this.kill.runs.get(x.s) ?? []).find((r) => x.t >= r.t - 40 && x.t <= r.t + (r.count - 1) * r.step + 60);
-      return this.kill.body(x.s, clamp(t, run ? run.t : -1e9, x.t))?.p ?? x.p;
+      const v = Kill.read(this.life(x.s, x.t) ?? { count: 0 }, clamp(t, this.life(x.s, x.t)?.t ?? 0, x.t));
+      return v ? [v[0], v[1], v[2]] : x.p;
     };
     let p = where(leg.of[0]);
     leg.of.slice(1).forEach((x, i) => {
@@ -1616,7 +1646,7 @@ class Film {
   // The middle of the picture, looking round: his chest, lower as he falls.
   aimed(t, leg) {
     const x = leg.of[leg.of.length - 1];
-    return add(this.focus(t, leg), [0, mix(1.15, 0.75, t >= x.t ? ease((t - x.t) / 500) : 0), 0]);
+    return add(this.focus(t, leg), [0, mix(1.15, 0.5, t >= x.t ? ease((t - x.t) / 500) : 0), 0]);
   }
 
   // Where `camera` ('eyes', 'victim', 'around') is at `t` and what it takes in;
@@ -1694,7 +1724,8 @@ class Film {
       if (dt < 100 && this.cut === i) room = mix(this.pulled, room, 1 - exp(-max(dt, 4) / (room < this.pulled ? 50 : 160)));
       [this.pulled, this.roomAt, this.cut] = [room, t, i];
       cam = this.basis(add(target, out, max(0.7, room)), out.map((q) => -q), [0, 1, 0], null, null);
-      fov = base * 0.82;
+      // Close to, it takes in more.
+      fov = base * mix(1.3, 0.82, ease((this.pulled - 1) / 3));
     }
     return { ...cam, fov, cy, upright, own, scope, haze, focus, reach };
   }
@@ -1791,7 +1822,7 @@ class Film {
     if (cam.scope && hypot(q[0] - w / 2, q[1] - h * cam.cy) > min(w, h) * 0.45) return false;
     const d = sub(p, cam.eye);
     const far = len(d);
-    return this.map.ray(cam.eye, norm(d), far) > far - 0.3 && !this.parked(cam.eye, p, t, f ? null : s);
+    return this.map.ray(cam.eye, norm(d), far) > far - 0.3 && !this.parked(cam.eye, p, t, f ? -1 : s);
   }
 
   // Whether the kill can be watched by these eyes: he who falls, or for him
@@ -1799,19 +1830,20 @@ class Film {
   shows(camera) {
     const at = [-300, -200, -100, 0, 100, 200, 300, 400, 500, 600, 700, 800];
     const s = camera === 'eyes' ? this.kill.victim : this.kill.killer;
-    return at.filter((t) => this.sees(t, camera, s)).length > at.length * (camera === 'eyes' ? 0.9 : 0.7);
+    return at.filter((t) => this.sees(t, camera, s)).length > at.length * (camera === 'eyes' ? 0.9 : 0.8);
   }
 
   // Where on the clock a pass opens: as long before the first kill as there is
-  // somebody to see.
+  // somebody to see, and in the life it is about. A victim's is his own alone.
   opens(camera) {
     const { kill } = this;
     const own = camera === 'eyes' ? kill.killer : camera === 'victim' ? kill.victim : null;
-    const first = kill.chain[0];
-    for (let t = kill.start; t < first - 200; t += 100) {
-      for (const s of kill.runs.keys()) if (s !== own && this.sees(t, camera, s)) return max(kill.start, t - 300);
+    const first = camera === 'victim' ? 0 : kill.chain[0];
+    const start = max(kill.start, this.life(own ?? this.targets[0].s, first)?.t ?? kill.start);
+    for (let t = start; t < first - 200; t += 100) {
+      for (const s of kill.runs.keys()) if (s !== own && this.sees(t, camera, s)) return max(start, t - 300);
     }
-    return max(kill.start, first - 500);
+    return max(start, first - 500);
   }
 
   // A name behind a wall isn't told, but for the killer's: one looked at a frame.
