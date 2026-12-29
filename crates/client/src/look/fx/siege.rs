@@ -30,6 +30,7 @@ use super::table::{self, Layer, Matter};
 use super::tracers::{self, Tracer};
 use super::{blast, marks, FlashDef, Fx, Scene};
 use crate::look::shake;
+use crate::nodes::{BALL_R, BALL_Y, CELL_Y, SHIELD, SHIELD_Y};
 use crate::siege::{Cue, Ring, Siege};
 use ::fx::recipe::Recipe;
 
@@ -1312,10 +1313,10 @@ fn leap(fx: &mut Fx, ground: &Ground, feet: Vec3) {
 
 // ── Generators and cores ─────────────────────────────────────────────────
 
-/// How high a generator's and a core's works stand, and how wide: where
-/// their arcs start.
-const GEN_WORKS: (f32, f32) = (2.2, 0.55);
-const CORE_WORKS: (f32, f32) = (3.4, 1.0);
+/// Where a generator's and a core's arcs start: from this high to this over
+/// the foot and this far out, round the cell and round the ball (`nodes.rs`).
+const GEN_WORKS: (f32, f32, f32) = (CELL_Y - 0.5, CELL_Y + 0.6, 0.55);
+const CORE_WORKS: (f32, f32, f32) = (BALL_Y - 0.8, BALL_Y + 0.9, BALL_R + 0.35);
 /// Bursts of sparks and arcs a second, at the start of an overload and at
 /// its end.
 const LOAD_SPARKS_HZ: (f32, f32) = (3.0, 24.0);
@@ -1347,7 +1348,7 @@ pub fn overload(
     }
     let k = if held { LOAD_HELD } else { 1.0 } * if far > LOAD_FAR_M * 0.5 { 0.5 } else { 1.0 };
     let at = |(lo, hi): (f32, f32)| (lo + (hi - lo) * load * load.sqrt()) * k * dt;
-    let (tall, wide) = if core { CORE_WORKS } else { GEN_WORKS };
+    let (low, tall, wide) = if core { CORE_WORKS } else { GEN_WORKS };
     let h = hue(side);
     let (mut s, mut c) = fx.siege.owes[n];
     s += at(LOAD_SPARKS_HZ);
@@ -1356,7 +1357,7 @@ pub fn overload(
         s -= 1.0;
         let t = fx.range(0.0, TAU);
         let out = Vec3::new(t.cos(), 0.0, t.sin());
-        let p = foot + out * wide + Vec3::Y * fx.range(0.5, tall);
+        let p = foot + out * wide + Vec3::Y * fx.range(low, tall);
         sparks(
             fx,
             4 + (4.0 * load) as usize,
@@ -1376,7 +1377,7 @@ pub fn overload(
         c -= 1.0;
         let t = fx.range(0.0, TAU);
         let out = Vec3::new(t.cos(), 0.0, t.sin());
-        let from = foot + out * wide + Vec3::Y * fx.range(tall * 0.5, tall);
+        let from = foot + out * wide + Vec3::Y * fx.range(low, tall);
         // To the ground out in the ring, further as it climbs, or over to
         // another side of the works.
         if fx.rand() < 0.65 {
@@ -1411,8 +1412,6 @@ fn blip(at: Vec3, size: f32, life: f32, h: Hue) -> Particle {
     }
 }
 
-/// Where a generator breaks: this far over its foot.
-const GEN_UP_M: f32 = 2.0;
 const GEN_FLASH: FlashDef = FlashDef {
     lumens: 5_500_000.0,
     range: 24.0,
@@ -1430,7 +1429,7 @@ const SMOKE: Color = Color::srgb(0.24, 0.23, 0.23);
 /// a column of smoke.
 pub fn broken(fx: &mut Fx, ground: &Ground, foot: Vec3, side: u8) {
     let h = hue(side);
-    let at = foot + Vec3::Y * GEN_UP_M;
+    let at = foot + Vec3::Y * CELL_Y;
     let eye = fx.eye;
     let lod = table::lod_far(at.distance(eye));
     fx.shake
@@ -1552,17 +1551,11 @@ fn burst(fx: &mut Fx, ground: &Ground, at: Vec3, side: u8, big: f32) {
     }
 }
 
-/// The dome over a core (`nodes.rs`): its middle over the core's foot, its
-/// radius and how much taller it is than wide.
-const DOME_UP_M: f32 = 1.6;
-const DOME_R_M: f32 = 2.4;
-const DOME_TALL: f32 = 1.4;
-
-/// A core's shield falling: its shell bursting outward in pieces, the ring
-/// of it going out over the ground.
+/// A core's shield falling: its shell (`nodes::SHIELD`) bursting outward in
+/// pieces, the ring of it going out over the ground.
 pub fn shield_falls(fx: &mut Fx, foot: Vec3, side: u8) {
     let h = hue(side);
-    let mid = foot + Vec3::Y * DOME_UP_M;
+    let mid = foot + Vec3::Y * SHIELD_Y;
     let eye = fx.eye;
     let lod = table::lod_far(mid.distance(eye));
     fx.shake
@@ -1581,7 +1574,7 @@ pub fn shield_falls(fx: &mut Fx, foot: Vec3, side: u8) {
             at: mid,
             left: life,
             life,
-            r0: DOME_R_M,
+            r0: SHIELD.x,
             r1,
             color: Vec3::from(h.light) * k,
         };
@@ -1593,7 +1586,7 @@ pub fn shield_falls(fx: &mut Fx, foot: Vec3, side: u8) {
         let t = k as f32 * 2.399_963;
         let r = (1.0 - y * y).max(0.0).sqrt();
         let d = Vec3::new(t.cos() * r, y, t.sin() * r);
-        let p = mid + d * DOME_R_M * Vec3::new(1.0, DOME_TALL, 1.0);
+        let p = mid + d * SHIELD;
         let (life, speed) = (fx.range(0.5, 1.15), fx.range(3.0, 9.0));
         let w = fx.range(0.09, 0.2);
         let v = d * speed + fx.unit() * 1.2;
@@ -1616,7 +1609,7 @@ pub fn shield_falls(fx: &mut Fx, foot: Vec3, side: u8) {
         });
         if k % 7 == 0 {
             // Cracks of light across it as it goes.
-            let q = mid + (d + fx.unit() * 0.7).normalize_or(d) * DOME_R_M * Vec3::new(1.0, DOME_TALL, 1.0);
+            let q = mid + (d + fx.unit() * 0.7).normalize_or(d) * SHIELD;
             bolt(fx, p, q, 0.12, 0.024, 0.16, h);
         }
     }
@@ -1651,7 +1644,7 @@ const CORE_LATERS: [(f32, f32, f32); 6] = [
 /// it goes on breaking for a second and a half.
 pub fn core_breaks(fx: &mut Fx, ground: &Ground, foot: Vec3, side: u8) {
     let h = hue(side);
-    let at = foot + Vec3::Y * 2.4;
+    let at = foot + Vec3::Y * BALL_Y;
     let eye = fx.eye;
     fx.shock = Some(foot);
     fx.shake

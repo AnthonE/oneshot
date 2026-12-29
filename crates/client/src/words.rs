@@ -163,7 +163,8 @@ pub type KeyLine = (Vec<&'static str>, &'static str);
 /// The keys that matter, `key` naming each action's. `thumbs`: on a
 /// touchscreen, where the buttons say their own names, only what a word on
 /// a button doesn't tell. `pad`: a stick walks and the other one looks.
-pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool, pad: bool) -> Vec<KeyLine> {
+/// `cards`: the match deals them (Siege); on glass they are the buttons.
+pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool, pad: bool, cards: bool) -> Vec<KeyLine> {
     use Action as A;
     let one = |a: A, what: &'static str| (vec![key(a)], what);
     if thumbs {
@@ -186,7 +187,7 @@ pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool, pad: bool) -> Ve
             "MOUSE",
         )
     };
-    vec![
+    let mut lines = vec![
         (walk, "Move"),
         (vec![look], "Look"),
         one(A::Fire, "Fire"),
@@ -197,7 +198,12 @@ pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool, pad: bool) -> Ve
         one(A::Melee, "Melee"),
         one(A::Swap, "Change weapon"),
         one(A::Use, "Pick up, get in"),
-    ]
+    ];
+    if cards {
+        lines.push((vec![key(A::PickA), key(A::PickB)], "Take a card you are dealt"));
+        lines.push((vec![key(A::CardA), key(A::CardB)], "Play your cards"));
+    }
+    lines
 }
 
 /// A key's cap, `(ground, edge, ink)`, in a UI drawn at `scale`: its edge a
@@ -239,7 +245,7 @@ pub fn brief(p: &mut ChildSpawnerCommands, s: &Session, hands: &Hands, scale: f3
     if s.watch {
         return;
     }
-    let lines = keys(|a| hands.key(a), hands.thumbs(), hands.pad());
+    let lines = keys(|a| hands.key(a), hands.thumbs(), hands.pad(), r.siege);
     let px = legible(KEY_PX, scale);
     let half = lines.len().div_ceil(2);
     p.spawn(Node {
@@ -538,17 +544,20 @@ mod tests {
         let mut b = Binds::default();
         b.set(Action::Grenade, 0, crate::binds::Bind::from_token("KeyH"));
         let mut t = Touch::default();
-        let on_keys = keys(|a| crate::touch::key(&b, &t, a), false, false);
+        let on_keys = keys(|a| crate::touch::key(&b, &t, a), false, false, false);
+        let siege = keys(|a| crate::touch::key(&b, &t, a), false, false, true);
+        assert_eq!(siege[..on_keys.len()], on_keys);
+        assert_eq!(siege.len(), on_keys.len() + 2, "its cards' keys, to take and to play");
         assert_eq!(on_keys[0].0, ["W", "A", "S", "D"]);
         let throw = on_keys.iter().find(|l| l.1 == "Throw a grenade").unwrap();
         assert_eq!(throw.0, ["H"]);
         t.pad.on = true;
-        let on_pad = keys(|a| crate::touch::key(&b, &t, a), false, true);
+        let on_pad = keys(|a| crate::touch::key(&b, &t, a), false, true, false);
         assert_eq!((&on_pad[0].0[..], on_pad[0].1), (&["LEFT STICK"][..], "Move"));
         assert!(on_pad.iter().any(|l| l.0 == ["RT"]) && !on_pad.iter().any(|l| l.0 == ["MOUSE"]));
         t.pad.on = false;
         t.on = true;
-        let on_glass = keys(|a| crate::touch::key(&b, &t, a), true, false);
+        let on_glass = keys(|a| crate::touch::key(&b, &t, a), true, false, true);
         assert!(on_glass.iter().all(|l| l.0.len() == 1));
         assert!(on_glass.iter().any(|l| l.0 == ["SWAP"]));
         assert!(!on_glass.iter().any(|l| l.0 == ["W"] || l.0 == ["H"]));

@@ -23,6 +23,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use sim::bot::PUSH_ORDER;
 use sim::consts::{SIEGE_GENS, SIEGE_NODES, TICK_HZ};
 use sim::world::{Phase, World, NODE_CONTESTED, NODE_FALLING, NODE_RISING};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
@@ -131,18 +132,25 @@ const STALE_S: f32 = 8.0;
 
 // ---- what is said: the pure half ----
 
-/// The ring of theirs to go to: the one we stand in, their core once it is
-/// open, the one our side is on (the furthest gone), or the first standing,
-/// where our minions walk.
+/// The ring of theirs to go to: the one we stand in, the one our side is on
+/// (the furthest gone), or where our minions walk and our bots go: the
+/// first standing in the side's own order ([`PUSH_ORDER`]), their core after
+/// the last, in sudden death too (`sim::bot::push_target`).
 pub fn push_at(s: &Siege) -> Option<usize> {
     let open = || s.standing(false).filter(|(_, r)| !r.shielded);
     let most = |a: &(usize, &Ring), b: &(usize, &Ring)| a.1.load.total_cmp(&b.1.load).then(b.0.cmp(&a.0));
+    let us = s.team as usize & 1;
+    let theirs = (us ^ 1) * (SIEGE_GENS + 1);
     open()
         .find(|(_, r)| r.here)
-        .or_else(|| open().find(|(_, r)| r.core))
         .or_else(|| open().filter(|(_, r)| r.attacked()).max_by(most))
-        .or_else(|| open().next())
         .map(|(n, _)| n)
+        .or_else(|| {
+            let order = PUSH_ORDER[us].iter().copied().chain([SIEGE_GENS]);
+            order
+                .map(|k| theirs + k)
+                .find(|&n| !s.rings[n].broken && !s.rings[n].shielded)
+        })
 }
 
 /// The word over a mark to go to now; none for the quiet ones.
@@ -1549,13 +1557,20 @@ mod tests {
     #[test]
     fn the_ring_to_push_is_the_one_that_counts_now() {
         let mut s = siege();
-        assert_eq!(push_at(&s), Some(0), "where the minions walk");
+        let first = PUSH_ORDER[1][0];
+        assert_eq!(push_at(&s), Some(first), "where the minions walk");
         s.rings[2].held = NODE_RISING;
         assert_eq!(push_at(&s), Some(2));
         s.rings[1].here = true;
         assert_eq!(push_at(&s), Some(1));
         s.rings[1].here = false;
+        s.rings[2].held = NODE_QUIET;
+        // The clock out: where our side goes still, till they are all broken.
         s.rings[3].shielded = false;
+        assert_eq!(push_at(&s), Some(first));
+        for n in 0..SIEGE_GENS {
+            s.rings[n].broken = true;
+        }
         assert_eq!(push_at(&s), Some(3));
         assert_eq!(call(&s, 3, Some(3)), Some("BREAK"));
         assert_eq!(call(&s, 4, Some(3)), None);

@@ -40,14 +40,15 @@ use crate::siege::Ring;
 // ------------------------------------------------------------- the numbers
 
 /// The generator's cell and the core's ball over their feet, metres
-/// (`siege.py`), and the ball's radius.
-const CELL_Y: f32 = 2.34;
-const BALL_Y: f32 = 3.1;
-const BALL_R: f32 = 0.6;
+/// (`siege.py`), and the ball's radius: where they arc and burst from too
+/// (`look/fx/siege.rs`).
+pub(crate) const CELL_Y: f32 = 2.34;
+pub(crate) const BALL_Y: f32 = 3.1;
+pub(crate) const BALL_R: f32 = 0.6;
 /// The core's shield: its half width and half height, and its middle over
 /// the core's foot. It clears the ribs.
-const SHIELD: Vec3 = Vec3::new(2.62, 3.05, 2.62);
-const SHIELD_Y: f32 = 1.75;
+pub(crate) const SHIELD: Vec3 = Vec3::new(2.62, 3.05, 2.62);
+pub(crate) const SHIELD_Y: f32 = 1.75;
 /// The glow round a cell and round a core's ball, metres out.
 const HALO_R: (f32, f32) = (1.15, 2.0);
 /// The thread of light from a foot up to a cell: its radius, and from where
