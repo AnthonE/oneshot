@@ -59,6 +59,34 @@ fn a_runner_whose_snapshots_stop_runs_on_a_little_then_holds() {
     }
 }
 
+/// A rewind puts someone 20 m off between two snapshots: they are drawn
+/// where they were, then where they are, and never on the way.
+#[test]
+fn somebody_put_elsewhere_is_never_drawn_on_the_way() {
+    let mut c = running(200);
+    let x = |t: u32| {
+        if t <= 200 {
+            t as f32 * 5.0 / TICK_HZ as f32
+        } else {
+            -20.0
+        }
+    };
+    let mut t = 202;
+    let (mut before, mut after) = (0, 0);
+    for k in 0..400 {
+        let now = 200.0 * TICK_MS + LATE_MS + k as f64;
+        while t <= 260 && t as f64 * TICK_MS + LATE_MS <= now {
+            c.on_snapshot(now, &snap(t, x(t)));
+            t += 2;
+        }
+        let at = x_at(&c, now);
+        before += (at > 6.0) as u32;
+        after += (at < -19.0) as u32;
+        assert!(!(-19.0..=6.0).contains(&at), "drawn at {at}, {k} ms in");
+    }
+    assert!(before > 10 && after > 10, "{before} before, {after} after");
+}
+
 #[test]
 fn a_long_gap_is_not_drawn_across_nor_pulled_back() {
     // Snapshots to tick 200, then one a second later with them 30 m on:

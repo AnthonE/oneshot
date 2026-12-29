@@ -138,6 +138,7 @@ fn main() {
     // ring stood rising, contested, falling; per side, seat-seconds in an
     // enemy ring (one that can be overloaded) and in its own.
     let mut broke: Vec<(f32, usize)> = Vec::new();
+    let mut cards = [0u32; sim::card::KINDS as usize];
     let mut held_s = [[0u32; 4]; SIEGE_NODES];
     let mut in_ring_s = [[0u32; 2]; 2];
     let (mut minion_kills, mut by_tower, mut by_minion) = (0u32, 0u32, 0u32);
@@ -291,6 +292,7 @@ fn main() {
                 }
                 (Ev::Ride, _) if e.c == 0 => boarded += 1,
                 (Ev::Wreck, _) => wrecks += 1,
+                (Ev::Card, 0) => cards[e.c as usize] += 1,
                 (Ev::Node, 0) => {
                     let k = e.b as usize;
                     broke.push((t as f32 / TICK_HZ as f32, k));
@@ -570,12 +572,18 @@ fn main() {
                 .filter(|b| !World::is_core(b.1) && World::node_side(b.1) != by)
                 .count()
         };
+        let played: Vec<String> = (1..sim::card::KINDS)
+            .map(|c| format!("{} {}", sim::card::name(c), cards[c as usize]))
+            .collect();
+        println!("  cards played: {}", played.join(", "));
         println!(
-            "SIEGE map={map} seed={seed} end={end:.0} how={how} winner={winner} breaks={}-{} first={first} score={}-{}",
+            "SIEGE map={map} seed={seed} end={end:.0} how={how} winner={winner} breaks={}-{} first={first} score={}-{} push={}-{}",
             gens(0),
             gens(1),
             w.score[0],
-            w.score[1]
+            w.score[1],
+            w.pushed[0] / TICK_HZ,
+            w.pushed[1] / TICK_HZ
         );
     }
     let (a, st, sp) = by_job.values().fold((0u64, 0u64, 0u64), |(a, b, c), &(x, y, z)| {

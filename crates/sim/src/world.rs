@@ -12,6 +12,7 @@ use crate::geom::{aim_dir, ray_cylinder, ray_sphere, V3};
 use crate::hash::Fnv;
 use crate::input::Input;
 use crate::map::{Map, ANY_TEAM};
+use crate::nav::Nav;
 use crate::pool::Pool;
 use crate::rewind::{Pose, Rewind};
 use crate::rng::{sip24, Pcg32};
@@ -455,10 +456,13 @@ pub struct Minion {
     pub hp: i32,
     /// Ticks till it may fire again.
     pub cool: u16,
-    /// Ticks it has pushed at something going nowhere, and ticks left going
-    /// round by the roam points instead of straight.
+    /// Ticks it has pushed at something going nowhere, and how often that has
+    /// stopped it: from the first on it goes by the map's waypoints, not
+    /// straight (`World::minion_way`), and first walks `along` what did for
+    /// as many ticks, the other way each time.
     pub stuck: u16,
-    pub round: u16,
+    pub stops: u8,
+    pub along: u16,
 }
 
 impl Thing for Minion {
@@ -476,7 +480,8 @@ impl Thing for Minion {
         h.i32(self.hp);
         h.u16(self.cool);
         h.u16(self.stuck);
-        h.u16(self.round);
+        h.u8(self.stops);
+        h.u16(self.along);
     }
 }
 
@@ -502,6 +507,10 @@ pub struct World {
     /// Siege's nodes, as the map's (`Map::siege`): red's generators, red's
     /// core, then blue's; untouched outside that mode.
     pub nodes: [Node; SIEGE_NODES],
+    /// Ticks each side has had someone in a ring of the other's, overloading
+    /// it (one ring or more at once is the same; its minions alone are not
+    /// someone), what was wound back after counted too: who has been pushing.
+    pub pushed: [u32; 2],
     /// Siege's minions, red's slots then blue's ([`MINION_SIDE`] each), and
     /// ticks till the next wave.
     pub minions: [Minion; MAX_MINIONS],
@@ -543,13 +552,17 @@ pub struct World {
     /// Siege's cards: what each seat's play has earned toward its next
     /// offer, and its ticks overloading an enemy ring toward the next
     /// merit's worth.
-    merit: [u16; MAX_FIGHTERS],
+    pub merit: [u16; MAX_FIGHTERS],
     ring_t: [u16; MAX_FIGHTERS],
     /// Where each seat stood, kept every `REWIND_EVERY_MS` for the rewind:
     /// the tick, its feet, its shields and health. The tick its life began.
     /// Not hashed: it is the fighters', which are.
     kept: Box<[[Kept; REWIND_KEPT]; MAX_FIGHTERS]>,
     born: [u32; MAX_FIGHTERS],
+    /// The tick a rewind last took each seat somewhere else (0: none): who
+    /// saw it leave didn't see where it went (`room::fog`). Not hashed, as
+    /// `kept`.
+    pub jumped: [u32; MAX_FIGHTERS],
 }
 
 /// What one shooter saw of each target (by [`TARGETS`] index): its share of
@@ -593,6 +606,10 @@ impl Lag {
 
 impl World {
     pub fn new(map: Map, rules: Rules, seed: u64, salt: (u64, u64)) -> World {
+        // A minion's way, there before the first tick asks for it.
+        if rules.siege {
+            Nav::of(&map);
+        }
         let mut vehicles = Pool::default();
         for (i, v) in map.vehicles.iter().enumerate().take(MAX_VEHICLES) {
             vehicles[i] = Vehicle::new_kind(v.pos, v.yaw, i as u8, v.turret, v.kind);
@@ -606,6 +623,7 @@ impl World {
         World {
             flags,
             nodes: [Node::default(); SIEGE_NODES],
+            pushed: [0; 2],
             minions: [Minion::default(); MAX_MINIONS],
             wave_in: ticks(MINION_FIRST_MS),
             tick: 0,
@@ -635,6 +653,7 @@ impl World {
             ring_t: [0; MAX_FIGHTERS],
             kept: Box::new([[(0, V3::ZERO, 0, 0); REWIND_KEPT]; MAX_FIGHTERS]),
             born: [0; MAX_FIGHTERS],
+            jumped: [0; MAX_FIGHTERS],
         }
     }
 
@@ -1510,9 +1529,7 @@ impl World {
             let v = f.body.vel;
             f.body.vel = V3::new(0.0, v.y.min(0.0), 0.0);
         }
-        f.lunge = 0;
-        f.lunge_left = 0;
-        f.lunge_melee = false;
+        f.unlunge();
     }
 
     /// The sword lands on `q`: a kill, unless `q` was lunging back at `s`
@@ -2716,7 +2733,7 @@ impl World {
         v.charging = false;
         v.camo = 0;
         v.flare = 0;
-        v.hooked = 0;
+        v.unhook();
         // What they held leaves their hands with some of how they moved.
         let toss = v.body.vel * DROP_CARRY + V3::new(0.0, DROP_TOSS, 0.0);
         v.body.vel = V3::ZERO;
@@ -2989,9 +3006,10 @@ impl World {
         ticks(ms) as u16
     }
 
-    /// Seat `s`'s cards played this tick (`played`, a bit a hand: the
-    /// world's, the rewind and the frost bird), and an offer's pick
-    /// (`pick`, a bit each for its first and second card).
+    /// Seat `s`'s cards played this tick (`played`, a bit a hand; the
+    /// grapple and the leap have moved it already, the rest are done here),
+    /// each told as it is (`Ev::Card`), and an offer's pick (`pick`, a bit
+    /// each for its first and second card).
     fn cards_play(&mut self, s: usize, played: u8, pick: u8) {
         if !self.cards_on() {
             return;
@@ -3005,12 +3023,47 @@ impl World {
             if played & (1 << k) == 0 || !self.fighters[s].active() {
                 continue;
             }
-            match f.cards[k] {
+            let c = f.cards[k];
+            let mut told = Event {
+                kind: Ev::Card,
+                a: s as u8,
+                b: NO_WINNER,
+                c: c as u16,
+                pos: self.fighters[s].body.pos,
+                end: self.fighters[s].body.pos,
+                ..Event::default()
+            };
+            match c {
+                // Played out of a lunge, it is where the hook or the leap
+                // takes it, not at its target still. (One that bit at arm's
+                // length has let go already.)
+                crate::card::GRAPPLE | crate::card::LEAP => {
+                    let f = &mut self.fighters[s];
+                    f.unlunge();
+                    if f.hooked > 0 {
+                        told.end = f.hook;
+                    }
+                }
                 crate::card::REWIND => {
                     if !self.rewind_to(s) {
                         // Nowhere to go back to: the card waits for none.
                         self.fighters[s].card_cool[k] = 0;
+                        continue;
                     }
+                    self.events.push(told);
+                    let at = self.fighters[s].body.pos;
+                    told = Event {
+                        part: 2,
+                        pos: at,
+                        end: at,
+                        ..told
+                    };
+                }
+                crate::card::SHOCK => self.shock(s),
+                crate::card::CLOAK => {
+                    let f = &mut self.fighters[s];
+                    f.camo = f.camo.max(ticks(CLOAK_MS) as u16);
+                    f.flare = 0;
                 }
                 crate::card::BIRD => {
                     let eye = f.eye();
@@ -3029,9 +3082,63 @@ impl World {
                     );
                     if !made {
                         self.fighters[s].card_cool[k] = 0;
+                        continue;
                     }
                 }
                 _ => {}
+            }
+            self.events.push(told);
+        }
+    }
+
+    /// Seat `s`'s shock: every enemy on foot in reach and clear line (and
+    /// every minion of theirs) thrown away from it and up, out of a lunge
+    /// too, hurting nobody.
+    /// Whoever stands on the same spot goes the way `s` faces; whoever it
+    /// throws off the map is `s`'s kill, as by a blast.
+    fn shock(&mut self, s: usize) {
+        let me = self.fighters[s];
+        let mid = V3::new(0.0, 0.9, 0.0);
+        let (sn, cs) = crate::geom::yaw_sincos(me.yaw);
+        let thrown = |map: &Map, body: &crate::movement::Body| -> Option<V3> {
+            let d = body.pos - me.body.pos;
+            if d.len() >= SHOCK_RADIUS || !map.clear(me.body.pos + mid, body.pos + mid) {
+                return None;
+            }
+            let flat = d.flat();
+            let n = flat.len();
+            let away = if n > 0.05 {
+                flat * (1.0 / n)
+            } else {
+                V3::new(cs, 0.0, sn)
+            };
+            // On the wire's grid, as every speed told.
+            let v = away * SHOCK_PUSH;
+            let q = crate::movement::quant;
+            Some(V3::new(q(v.x), q(SHOCK_UP), q(v.z)))
+        };
+        for q in 0..MAX_FIGHTERS {
+            let f = self.fighters[q];
+            if q == s || !f.active() || f.riding().is_some() || self.mate(s, q) {
+                continue;
+            }
+            if let Some(v) = thrown(&self.map, &f.body) {
+                let f = &mut self.fighters[q];
+                f.body.vel = v;
+                f.body.grounded = false;
+                f.unhook();
+                f.unlunge();
+                f.hurt_by = s as u8 + 1;
+                f.hurt_t = ticks(FALL_CREDIT_MS) as u16;
+            }
+        }
+        for m in self.minions.iter_mut() {
+            if !m.alive || (self.rules.teams && m.team == me.team & 1) {
+                continue;
+            }
+            if let Some(v) = thrown(&self.map, &m.body) {
+                m.body.vel = v;
+                m.body.grounded = false;
             }
         }
     }
@@ -3076,9 +3183,11 @@ impl World {
         f.body.pos = at;
         f.body.vel = V3::ZERO;
         f.body.grounded = false;
-        f.hooked = 0;
+        f.unhook();
+        f.unlunge();
         f.shield = f.shield.max(shield);
         f.health = f.health.max(health);
+        self.jumped[s] = self.tick;
         true
     }
 
@@ -3099,10 +3208,11 @@ impl World {
     }
 
     /// Siege's cards' tick: each offer runs down; where everyone stands is
-    /// kept for the rewind; overloading an enemy ring earns; and whoever
-    /// has earned an offer, alive with none open, is dealt one: two cards
-    /// from the deck it doesn't hold, keyed by the salt (nothing a client
-    /// could know before).
+    /// kept for the rewind; overloading an enemy ring earns, and so does
+    /// standing in one both sides are in; and whoever has earned an offer,
+    /// with none open, is dealt one, dead or alive: two cards from the deck
+    /// it doesn't hold, keyed by the salt (nothing a client could know
+    /// before).
     fn cards_tick(&mut self) {
         if !self.cards_on() || self.phase != Phase::Playing {
             return;
@@ -3122,21 +3232,11 @@ impl World {
                     f.offer = [crate::card::NONE; 2];
                 }
             }
-            if !f.active() {
-                continue;
-            }
-            if keep && f.riding().is_none() {
+            if keep && f.active() && f.riding().is_none() {
                 self.kept[s][slot] = (self.tick, f.body.pos, f.shield, f.health);
             }
             if let Some(at) = rings {
-                let pushing = (0..SIEGE_NODES).any(|n| {
-                    !self.nodes[n].broken
-                        && Self::node_side(n) != f.team as usize & 1
-                        && self.nodes[n].held == NODE_RISING
-                        && f.riding().is_none()
-                        && in_ring(f.body.pos, at[n])
-                });
-                if pushing {
+                if self.contends(&f, &at) {
                     self.ring_t[s] += 1;
                     if self.ring_t[s] as u32 >= ticks(MERIT_RING_MS) {
                         self.ring_t[s] = 0;
@@ -3160,10 +3260,23 @@ impl World {
                 f.offer_left = if a == crate::card::NONE {
                     0
                 } else {
-                    ticks(OFFER_MS) as u16
+                    crate::card::offer_ticks(held) as u16
                 };
             }
         }
+    }
+
+    /// Whether `f` is on foot in a ring that is being fought for: an enemy's
+    /// it is overloading, or either side's with both in it.
+    pub fn contends(&self, f: &Fighter, at: &[V3; SIEGE_NODES]) -> bool {
+        f.active()
+            && f.riding().is_none()
+            && (0..SIEGE_NODES).any(|n| {
+                let theirs = Self::node_side(n) != f.team as usize & 1;
+                !self.nodes[n].broken
+                    && (self.nodes[n].held == NODE_CONTESTED || theirs && self.nodes[n].held == NODE_RISING)
+                    && in_ring(f.body.pos, at[n])
+            })
     }
 
     /// Ticks of one enemy's overload that break node `n`.
@@ -3200,6 +3313,7 @@ impl World {
         let Some(at) = self.map.siege.filter(|_| self.siege_on()) else {
             return;
         };
+        let mut rose = [false; 2];
         for (n, &ring) in at.iter().enumerate() {
             if self.nodes[n].broken {
                 continue;
@@ -3223,6 +3337,7 @@ impl World {
                     }
                 }
             }
+            let someone = theirs > 0;
             // Minions in it count as one more of their side, however many.
             let (mut our_m, mut their_m) = (false, false);
             for m in self.minions.iter().filter(|m| m.alive && in_ring(m.body.pos, ring)) {
@@ -3245,6 +3360,10 @@ impl World {
             let full = Self::node_full(n);
             node.load = load.min(full);
             node.held = held;
+            if held == NODE_RISING && someone && !rose[side ^ 1] {
+                rose[side ^ 1] = true;
+                self.pushed[side ^ 1] += 1;
+            }
             if load < full {
                 continue;
             }
@@ -3428,6 +3547,25 @@ impl World {
         }
     }
 
+    /// Where minion `m` steers for its place `goal` in node `n`'s ring:
+    /// straight, or by a roam point it sees. To a core, or once stopped, by
+    /// the waypoints, which know the way round a rock and in at a base's
+    /// door, and straight for the last of it.
+    fn minion_way(&self, m: &Minion, n: usize, goal: V3) -> V3 {
+        let p = m.body.pos;
+        let by = m.stops > 0 || Self::is_core(n);
+        let nav = by.then(|| Nav::of(&self.map)).flatten();
+        let Some(nav) = nav else {
+            return crate::bot::Bot::toward_by(self, p, goal, m.stops > 0);
+        };
+        if (goal - p).flat().len() < 2.0 * NODE_REACH && nav.foot.clear(&self.map, p, goal) {
+            return goal;
+        }
+        let mut near = u16::MAX;
+        let on = nav.foot.toward(&self.map, nav.siege(n), p, &mut near);
+        on.unwrap_or(goal)
+    }
+
     /// One tick of minion `i`.
     fn minion_step(&mut self, i: usize, at: &[V3; SIEGE_NODES]) {
         let m = self.minions[i];
@@ -3455,30 +3593,37 @@ impl World {
                 best = Some((d, chest, Target::Minion(j)));
             }
         }
-        // Where it is going: the enemy's core once it is open, else their
-        // first generator standing; each a little apart in the ring.
-        let per = SIEGE_GENS + 1;
-        let theirs = side ^ 1;
-        let n = if self.core_open(theirs) {
-            theirs * per + SIEGE_GENS
-        } else {
-            (theirs * per..theirs * per + SIEGE_GENS)
-                .find(|&n| !self.nodes[n].broken)
-                .unwrap_or(theirs * per + SIEGE_GENS)
-        };
+        // Where it is going: what its side pushes (their core last, sudden
+        // death or not), so whoever goes in behind the wave goes with their
+        // side; each a little apart in the ring.
+        let n = crate::bot::push_target(self, side);
         let a = i as f32 * 1.3;
         let goal = at[n] + V3::new(crate::fmath::cos(a) * 1.8, 0.0, crate::fmath::sin(a) * 1.8);
         // It walks on whatever it sees (a wave pushes; it is for the
         // other side to stop it), and shoots on the way.
         let mut inp = Input::default();
         if (goal - m.body.pos).flat().len() > 0.8 {
-            let way = crate::bot::Bot::toward_by(self, m.body.pos, goal, m.round > 0) - m.body.pos;
+            let way = self.minion_way(&m, n, goal) - m.body.pos;
             inp.yaw = crate::geom::rad_to_yaw(crate::fmath::atan2(way.z, way.x));
+            if m.along > 0 {
+                let quarter = 1 << 14;
+                inp.yaw = inp
+                    .yaw
+                    .wrapping_add(if m.stops & 1 == 1 { quarter } else { 3 * quarter });
+            }
             inp.mz = MINION_WALK;
         }
         let mut body = m.body;
         crate::movement::step(&mut body, &inp, &self.map);
         let walking = inp.mz != 0;
+        // It never jumps: up off the ground, a lift has thrown it. The one
+        // in the enemy's door throws it back where it came from, for ever:
+        // such a one it walks over.
+        let thrown = m.body.grounded && !body.grounded && body.vel.y > 0.0;
+        if thrown && body.vel.flat().dot(goal - m.body.pos) < 0.0 {
+            body.vel = m.body.vel;
+            body.grounded = true;
+        }
         // It faces what it shoots at, else the way it walks.
         let (face, fire) = match best {
             Some((_, chest, who)) => {
@@ -3493,13 +3638,15 @@ impl World {
         mm.body = body;
         mm.yaw = face;
         mm.cool = mm.cool.saturating_sub(1);
-        mm.round = mm.round.saturating_sub(1);
-        // Pushing at a wall going nowhere: round by the roam points a while.
+        mm.along = mm.along.saturating_sub(1);
+        // Pushing at a wall going nowhere.
         if walking && body.grounded && body.vel.flat().len() < 0.5 {
             mm.stuck += 1;
             if mm.stuck as u32 > TICK_HZ / 2 {
                 mm.stuck = 0;
-                mm.round = (3 * TICK_HZ) as u16;
+                // Odd and even for ever, and never none again.
+                mm.stops = if mm.stops == u8::MAX { 2 } else { mm.stops + 1 };
+                mm.along = ticks(MINION_ALONG_MS) as u16;
             }
         } else {
             mm.stuck = 0;
@@ -3587,6 +3734,10 @@ impl World {
             } else if sc == best {
                 who = NO_WINNER;
             }
+        }
+        // Siege level on what was broken: the side that spent longer pushing.
+        if who == NO_WINNER && self.siege_on() && self.pushed[0] != self.pushed[1] {
+            who = (self.pushed[1] > self.pushed[0]) as u8;
         }
         self.winner = who;
     }
@@ -3902,6 +4053,10 @@ impl World {
             if teams && sp.team != team && sp.team != ANY_TEAM {
                 continue;
             }
+            let nodes = self.map.siege.filter(|_| self.siege_on());
+            if nodes.is_some_and(|at| at.iter().any(|n| (sp.pos - *n).len() < SPAWN_NODE_M)) {
+                continue;
+            }
             let eye = sp.pos + V3::new(0.0, EYE, 0.0);
             let mut near = far_cap;
             let mut seen = false;
@@ -3985,7 +4140,9 @@ impl World {
                 }
                 thing::Kind::Node => {
                     if self.rules.siege {
-                        hash_all(&self.nodes, &mut h)
+                        hash_all(&self.nodes, &mut h);
+                        h.u32(self.pushed[0]);
+                        h.u32(self.pushed[1]);
                     }
                 }
                 thing::Kind::Minion => {
@@ -4030,7 +4187,7 @@ enum Target {
 }
 
 /// A body at `at` stands in the ring of a node at `node`.
-fn in_ring(at: V3, node: V3) -> bool {
+pub fn in_ring(at: V3, node: V3) -> bool {
     let d = at - node;
     d.flat().len() < NODE_REACH && crate::fmath::fabs(d.y) < NODE_RISE
 }

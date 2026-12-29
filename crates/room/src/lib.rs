@@ -716,6 +716,9 @@ impl Room {
             damage: c16(t.damage),
             taken: c16(t.taken),
             best_spree: t.best_spree,
+            gens: t.gens,
+            ring_s: t.ring_s(),
+            cards: t.cards,
             best_multi: t.best_multi,
             medals,
         }
@@ -1732,7 +1735,8 @@ fn add_flags(snap: &mut Snapshot, w: &World) {
 
 /// Siege's nodes are public, as Halo's territories are: how far each is
 /// overloaded, and whether its ring is being overloaded, held or wound back
-/// (the HUD's "under attack"), never by whom or how many.
+/// (the HUD's "under attack"), never by whom or how many; and how long each
+/// side has been at the other's.
 fn add_nodes(snap: &mut Snapshot, w: &World) {
     if !w.rules.siege || w.map.siege.is_none() {
         return;
@@ -1747,6 +1751,7 @@ fn add_nodes(snap: &mut Snapshot, w: &World) {
         };
     }
     snap.n_nodes = sim::consts::SIEGE_NODES as u8;
+    snap.pushed = w.pushed.map(|t| (t / TICK_HZ).min(proto::PUSHED_MAX as u32) as u16);
 }
 
 /// Whether seat `s` (its eye at `eye`) may see minion `i`: its own side's,
@@ -1843,8 +1848,10 @@ fn hide_victim(e: &mut EventState) {
 fn refog(e: &mut EventState, known: &impl Fn(usize) -> bool) -> bool {
     use sim::events::Kind as Ev;
     let a = e.a as usize;
+    // A rewind is told by its places, not by who may be known.
+    let card = |k: u8| k == Ev::Card as u8 && e.c != sim::card::REWIND as u16;
     match e.kind {
-        k if (k == Ev::Shot as u8 || k == Ev::Throw as u8) && e.part != HEARD && !known(a) => {
+        k if (k == Ev::Shot as u8 || k == Ev::Throw as u8 || card(k)) && e.part != HEARD && !known(a) => {
             let at = coarse(e.pos);
             e.part = HEARD;
             e.pos = at;
@@ -1942,6 +1949,22 @@ fn filter_event(w: &World, s: usize, eye: V3, e: &Event, known: &impl Fn(usize) 
         // A node broken, a core's shield down, sudden death: everyone's;
         // who broke it is named (a kill feed's line) but never placed.
         Ev::Node => Some(full),
+        // A card played: whole to whoever may know who played it (a hook is a
+        // rope to where it bit), heard near by the rest. A rewind is told
+        // where it can be seen: the place left and the place come back to
+        // each by its own clear line, never one by the other.
+        Ev::Card => {
+            let seen = if e.c == sim::card::REWIND as u16 {
+                a == s || w.map.clear(eye, e.pos + V3::new(0.0, 0.9, 0.0))
+            } else {
+                known(a)
+            };
+            if seen {
+                Some(full)
+            } else {
+                heard(HEAR_THROW_M)
+            }
+        }
         // A tower's needle: only if this client may know whom it was at
         // (where it ends is where they are).
         Ev::Tower => {

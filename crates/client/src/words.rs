@@ -44,6 +44,7 @@ const COLUMNS_GAP: f32 = 54.0;
 const BANNER_TOP_PCT: f32 = 21.0;
 const BANNER_SIDE_PX: f32 = 30.0;
 const BANNER_GOAL_PX: f32 = 16.0;
+const BANNER_TIP_PX: f32 = 14.0;
 pub const BANNER_S: f32 = 6.0;
 const BANNER_FADE_S: f32 = 0.8;
 /// CLICK TO PLAY: its type, the band behind it, and its place: over the HUD,
@@ -121,7 +122,10 @@ pub fn goal(r: &Rules) -> String {
     // clock decides it.
     let most = r.score_limit == i32::MAX;
     let what = if r.siege {
-        format!("Break their {} generators, then their core", sim::consts::SIEGE_GENS)
+        format!(
+            "Stand in their rings to break {} generators, then the core",
+            sim::consts::SIEGE_GENS
+        )
     } else if r.gun_game {
         format!("First to kill with all {} guns", r.score_limit)
     } else if r.ctf && most {
@@ -137,6 +141,19 @@ pub fn goal(r: &Rules) -> String {
         0 => format!("{what} \u{b7} No clock"),
         ms => format!("{what} \u{b7} {}", span(ms)),
     }
+}
+
+/// How it is won, where that isn't plain from the goal: a line of its own.
+pub fn tip(r: &Rules) -> Option<&'static str> {
+    r.siege
+        .then_some("Generators shoot back: go in behind your minions, play your cards")
+}
+
+/// What settles it if the clock ends it level, where something does
+/// (`World::end`).
+pub fn level(r: &Rules) -> Option<&'static str> {
+    (r.siege && r.time_limit_ms > 0)
+        .then_some("Level on generators at the end? The side that spent more time breaking rings wins")
 }
 
 fn counted(n: u32, what: &str) -> String {
@@ -160,7 +177,8 @@ pub type KeyLine = (Vec<&'static str>, &'static str);
 /// The keys that matter, `key` naming each action's. `thumbs`: on a
 /// touchscreen, where the buttons say their own names, only what a word on
 /// a button doesn't tell. `pad`: a stick walks and the other one looks.
-pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool, pad: bool) -> Vec<KeyLine> {
+/// `cards`: the match deals them (Siege); on glass they are the buttons.
+pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool, pad: bool, cards: bool) -> Vec<KeyLine> {
     use Action as A;
     let one = |a: A, what: &'static str| (vec![key(a)], what);
     if thumbs {
@@ -183,7 +201,7 @@ pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool, pad: bool) -> Ve
             "MOUSE",
         )
     };
-    vec![
+    let mut lines = vec![
         (walk, "Move"),
         (vec![look], "Look"),
         one(A::Fire, "Fire"),
@@ -194,7 +212,12 @@ pub fn keys(key: impl Fn(Action) -> &'static str, thumbs: bool, pad: bool) -> Ve
         one(A::Melee, "Melee"),
         one(A::Swap, "Change weapon"),
         one(A::Use, "Pick up, get in"),
-    ]
+    ];
+    if cards {
+        lines.push((vec![key(A::PickA), key(A::PickB)], "Take a card you are dealt"));
+        lines.push((vec![key(A::CardA), key(A::CardB)], "Play your cards"));
+    }
+    lines
 }
 
 /// A key's cap, `(ground, edge, ink)`, in a UI drawn at `scale`: its edge a
@@ -233,10 +256,13 @@ pub fn brief(p: &mut ChildSpawnerCommands, s: &Session, hands: &Hands, scale: f3
         ));
     }
     p.spawn(ui::strong(goal(r), legible(GOAL_PX, scale), ui::TEXT_COLOR));
+    for t in [tip(r), level(r)].into_iter().flatten() {
+        p.spawn(ui::strong(t, legible(KEY_PX, scale), ui::DIM));
+    }
     if s.watch {
         return;
     }
-    let lines = keys(|a| hands.key(a), hands.thumbs(), hands.pad());
+    let lines = keys(|a| hands.key(a), hands.thumbs(), hands.pad(), r.siege);
     let px = legible(KEY_PX, scale);
     let half = lines.len().div_ceil(2);
     p.spawn(Node {
@@ -274,7 +300,8 @@ pub fn brief(p: &mut ChildSpawnerCommands, s: &Session, hands: &Hands, scale: f3
     });
 }
 
-/// The banner over the HUD, and its two lines (0 the side, 1 the goal).
+/// The banner over the HUD, and its lines (0 the side, 1 the goal, 2 the
+/// tip, if there is one).
 #[derive(Component)]
 pub struct Banner;
 #[derive(Component)]
@@ -314,6 +341,13 @@ pub fn setup(mut commands: Commands, root: Query<Entity, With<HudRoot>>) {
                 BannerText(1),
                 Text::new(""),
                 ui::bold(BANNER_GOAL_PX),
+                TextColor(ui::TITLE),
+                hud::SHADOW,
+            ),
+            (
+                BannerText(2),
+                Text::new(""),
+                ui::bold(BANNER_TIP_PX),
                 TextColor(ui::TITLE),
                 hud::SHADOW,
             ),
@@ -399,7 +433,14 @@ pub fn banner(
     (time, scale): (Res<Time>, Res<UiScale>),
     mut was: Local<(Option<(u32, u32)>, f32)>,
     mut root: Query<(&mut Visibility, &mut BackgroundGradient), With<Banner>>,
-    mut texts: Query<(&BannerText, &mut Text, &mut TextFont, &mut TextColor, &mut TextShadow)>,
+    mut texts: Query<(
+        &BannerText,
+        &mut Text,
+        &mut TextFont,
+        &mut TextColor,
+        &mut TextShadow,
+        &mut Node,
+    )>,
 ) {
     let Ok((mut vis, mut band)) = root.single_mut() else {
         return;
@@ -423,18 +464,25 @@ pub fn banner(
     *was = (seat.of, a);
     *band = crate::scores::band(a);
     let (line, ink) = side(&core.rules, core.team);
-    for (which, mut t, mut font, mut c, mut shadow) in &mut texts {
+    let tip = tip(&core.rules);
+    for (which, mut t, mut font, mut c, mut shadow, mut node) in &mut texts {
         let ink = if which.0 == 0 { ink } else { ui::TITLE };
         c.0 = ink.with_alpha(ink.alpha() * a);
         shadow.color = hud::SHADOW.color.with_alpha(hud::SHADOW.color.alpha() * a);
         if !fresh {
             continue;
         }
-        if which.0 == 0 {
-            t.0.clone_from(&line);
-        } else {
-            t.0 = goal(&core.rules);
-            font.font_size = legible(BANNER_GOAL_PX, scale.0);
+        match which.0 {
+            0 => t.0.clone_from(&line),
+            1 => {
+                t.0 = goal(&core.rules);
+                font.font_size = legible(BANNER_GOAL_PX, scale.0);
+            }
+            _ => {
+                t.0 = tip.unwrap_or_default().into();
+                font.font_size = legible(BANNER_TIP_PX, scale.0);
+                node.display = if tip.is_some() { Display::Flex } else { Display::None };
+            }
         }
     }
 }
@@ -490,7 +538,7 @@ mod tests {
         );
         assert_eq!(
             goal(&Rules::siege()),
-            "Break their 3 generators, then their core \u{b7} 25 minutes"
+            "Stand in their rings to break 3 generators, then the core \u{b7} 25 minutes"
         );
         // Sides without flags at any size, as a mode not made yet would be.
         let four = Rules {
@@ -535,17 +583,20 @@ mod tests {
         let mut b = Binds::default();
         b.set(Action::Grenade, 0, crate::binds::Bind::from_token("KeyH"));
         let mut t = Touch::default();
-        let on_keys = keys(|a| crate::touch::key(&b, &t, a), false, false);
+        let on_keys = keys(|a| crate::touch::key(&b, &t, a), false, false, false);
+        let siege = keys(|a| crate::touch::key(&b, &t, a), false, false, true);
+        assert_eq!(siege[..on_keys.len()], on_keys);
+        assert_eq!(siege.len(), on_keys.len() + 2, "its cards' keys, to take and to play");
         assert_eq!(on_keys[0].0, ["W", "A", "S", "D"]);
         let throw = on_keys.iter().find(|l| l.1 == "Throw a grenade").unwrap();
         assert_eq!(throw.0, ["H"]);
         t.pad.on = true;
-        let on_pad = keys(|a| crate::touch::key(&b, &t, a), false, true);
+        let on_pad = keys(|a| crate::touch::key(&b, &t, a), false, true, false);
         assert_eq!((&on_pad[0].0[..], on_pad[0].1), (&["LEFT STICK"][..], "Move"));
         assert!(on_pad.iter().any(|l| l.0 == ["RT"]) && !on_pad.iter().any(|l| l.0 == ["MOUSE"]));
         t.pad.on = false;
         t.on = true;
-        let on_glass = keys(|a| crate::touch::key(&b, &t, a), true, false);
+        let on_glass = keys(|a| crate::touch::key(&b, &t, a), true, false, true);
         assert!(on_glass.iter().all(|l| l.0.len() == 1));
         assert!(on_glass.iter().any(|l| l.0 == ["SWAP"]));
         assert!(!on_glass.iter().any(|l| l.0 == ["W"] || l.0 == ["H"]));

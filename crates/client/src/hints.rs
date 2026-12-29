@@ -1,6 +1,7 @@
 //! Hints: the few things people new to this miss, said one at a time low on
 //! the screen in their first casual matches: a grenade, a blow, the other
-//! gun, the scope. (Getting into a vehicle and picking up a gun have the USE
+//! gun, the scope; and in Siege what its rings, its towers and its cards
+//! want of you, before those. (Getting into a vehicle and picking up a gun have the USE
 //! prompt already, `hud::prompt`.)
 //!
 //! A hint goes the moment its thing is done, and a thing done is never told
@@ -17,30 +18,53 @@
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use sim::arms::{arm, NONE};
+use sim::card;
+use sim::consts::{TOWER_EYE, TOWER_RANGE};
 use sim::fighter::Fighter;
+use sim::geom::V3;
 use sim::world::Phase;
 
 use crate::binds::Action;
 use crate::hud::{self, HudRoot, HudState};
 use crate::settings::Settings;
+use crate::siege::Siege;
 use crate::words::{cap, legible, Hands, Seat};
 use crate::{ui, LinkRes, Screen};
 
 /// What is told, in the order it is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hint {
+    /// Siege's: an offered card taken (first: an offer closes), an enemy
+    /// ring stood in, a card in hand played, a tower come to behind minions.
+    Take,
+    Ring,
+    Play,
+    Wave,
     Grenade,
     Melee,
     Swap,
     Zoom,
 }
 
-pub const HINTS: [Hint; 4] = [Hint::Grenade, Hint::Melee, Hint::Swap, Hint::Zoom];
+pub const HINTS: [Hint; 8] = [
+    Hint::Take,
+    Hint::Ring,
+    Hint::Play,
+    Hint::Wave,
+    Hint::Grenade,
+    Hint::Melee,
+    Hint::Swap,
+    Hint::Zoom,
+];
 
 impl Hint {
     /// Its key in the settings file.
     pub fn token(self) -> &'static str {
         match self {
+            Hint::Take => "hint.take",
+            Hint::Ring => "hint.ring",
+            Hint::Play => "hint.play",
+            Hint::Wave => "hint.wave",
             Hint::Grenade => "hint.grenade",
             Hint::Melee => "hint.melee",
             Hint::Swap => "hint.swap",
@@ -48,13 +72,19 @@ impl Hint {
         }
     }
 
-    /// The control that does it, and what it says beside that.
-    fn says(self) -> (Action, &'static str) {
+    /// The control that does it, if one does, for `f` as it is, and what it
+    /// says beside that.
+    fn says(self, f: &Fighter) -> (Option<Action>, &'static str) {
+        let hand = if ready(f, 0) { Action::CardA } else { Action::CardB };
         match self {
-            Hint::Grenade => (Action::Grenade, "THROW A GRENADE"),
-            Hint::Melee => (Action::Melee, "HIT THEM UP CLOSE"),
-            Hint::Swap => (Action::Swap, "CHANGE WEAPON: YOU CARRY TWO"),
-            Hint::Zoom => (Action::Zoom, "LOOK DOWN THE SCOPE"),
+            Hint::Take => (None, "PICK ONE OF THE TWO: KILLS AND RINGS EARN MORE"),
+            Hint::Ring => (None, "FOLLOW THE BREAK MARK AND STAND IN THEIR RING"),
+            Hint::Play => (Some(hand), "PLAY YOUR CARD: IT COMES BACK"),
+            Hint::Wave => (None, "GENERATORS SHOOT MINIONS FIRST: GO IN BEHIND YOURS"),
+            Hint::Grenade => (Some(Action::Grenade), "THROW A GRENADE"),
+            Hint::Melee => (Some(Action::Melee), "HIT THEM UP CLOSE"),
+            Hint::Swap => (Some(Action::Swap), "CHANGE WEAPON: YOU CARRY TWO"),
+            Hint::Zoom => (Some(Action::Zoom), "LOOK DOWN THE SCOPE"),
         }
     }
 }
@@ -97,8 +127,12 @@ const UNHURT_S: f32 = 5.0;
 const HELD_FIRE_S: f32 = 2.0;
 /// What we do is learnt from this long into our playing.
 const SETTLED_S: f32 = 1.0;
-/// The line, up from the bottom over Siege's cards (`cards.rs`) and a
-/// phone's scores (`hud::score_corner`), and its type.
+/// Towers are told of from this near one, metres: on the way in, and not
+/// yet under its fire.
+const WAVE_M: f32 = 75.0;
+/// The line, up from the bottom over a phone's scores
+/// (`hud::score_corner`), and its type. In Siege it is over the cards and
+/// the ring's bar (`marks::foot`).
 const BOTTOM_PX: f32 = 158.0;
 const LINE_PX: f32 = 15.0;
 
@@ -144,12 +178,41 @@ impl Coach {
     }
 }
 
+/// Hand `k` holds a card that may be played.
+fn ready(f: &Fighter, k: usize) -> bool {
+    f.cards[k] != card::NONE && f.card_cool[k] == 0
+}
+
+/// What of Siege's `f`, at `at`, could do now, and what it does: their ring
+/// to stand in, and stood in; a tower of theirs ahead, and come under with
+/// one of our `minions` nearer to it.
+fn siege_now(s: &Siege, f: &Fighter, at: V3, minions: impl Iterator<Item = V3> + Clone) -> (HintSet, HintSet) {
+    let none = HintSet::default();
+    if !s.on || !f.alive || f.riding().is_some() {
+        return (none, none);
+    }
+    let open = || s.standing(false).filter(|(_, r)| !r.shielded);
+    let within = open().any(|(_, r)| r.here);
+    let far = |r: V3, p: V3| (p - (r + V3::new(0.0, TOWER_EYE, 0.0))).len();
+    let mut can = none.with_if(Hint::Ring, !within && open().next().is_some());
+    let mut done = none.with_if(Hint::Ring, within);
+    for (_, r) in s.standing(false) {
+        let d = far(r.at, at);
+        can = can.with_if(Hint::Wave, (TOWER_RANGE..WAVE_M).contains(&d));
+        let led = d < TOWER_RANGE && minions.clone().any(|m| far(r.at, m) < d);
+        done = done.with_if(Hint::Wave, led);
+    }
+    (can, done)
+}
+
 /// What `f` could do of them now: on foot, its hands free, with a grenade
-/// to throw, a second gun, a scope.
+/// to throw, a second gun, a scope; a card to take (dead, too) or to play.
 fn can(f: &Fighter) -> HintSet {
     let free = f.alive && f.riding().is_none() && !f.flag;
     let one = free && !f.dual();
     HintSet::default()
+        .with_if(Hint::Take, f.offer_left > 0)
+        .with_if(Hint::Play, free && (ready(f, 0) || ready(f, 1)))
         .with_if(Hint::Grenade, one && f.grenades + f.stickies > 0)
         .with_if(Hint::Melee, free)
         .with_if(Hint::Swap, one && back(f) != NONE)
@@ -166,7 +229,11 @@ fn back(f: &Fighter) -> u8 {
 /// Gun Game's next rung change hands too, and are none.
 fn did(was: &Fighter, f: &Fighter) -> HintSet {
     let alive = was.alive && f.alive;
+    let took = was.offer_left > 0 && f.offer_left == 0 && f.cards != was.cards;
+    let played = |k: usize| ready(was, k) && f.cards[k] == was.cards[k] && f.card_cool[k] > 0;
     HintSet::default()
+        .with_if(Hint::Take, took)
+        .with_if(Hint::Play, alive && (played(0) || played(1)))
         .with_if(Hint::Grenade, alive && f.gren_cool > was.gren_cool)
         .with_if(Hint::Melee, alive && f.melee_cool > was.melee_cool)
         .with_if(
@@ -203,7 +270,7 @@ pub struct Watch {
     coach: Coach,
     was: Option<((u32, u32), Fighter)>,
     fired_at: f32,
-    drawn: Option<(Hint, &'static str)>,
+    drawn: Option<(Hint, Option<&'static str>)>,
 }
 
 /// Learns what is done, and puts up what isn't.
@@ -214,21 +281,29 @@ pub(crate) fn draw(
     hands: Hands,
     (time, scale, screen): (Res<Time>, Res<UiScale>, Res<State<Screen>>),
     (seat, st, seen): (Res<Seat>, Res<HudState>, Res<crate::Seen>),
-    (look, opts): (Res<crate::Look>, Res<crate::Opts>),
+    (look, opts, siege): (Res<crate::Look>, Res<crate::Opts>, Res<Siege>),
     front: Option<Res<crate::front::Front>>,
-    cursor: Query<&CursorOptions, With<PrimaryWindow>>,
+    window: Query<(&CursorOptions, &Window), With<PrimaryWindow>>,
     prompt: Query<&Visibility, With<hud::PromptRow>>,
     mut settings: ResMut<Settings>,
-    line: Query<Entity, With<HintLine>>,
+    mut line: Query<(Entity, &mut Node), With<HintLine>>,
     mut w: Local<Watch>,
 ) {
-    let Ok(line) = line.single() else {
+    let Ok((line, mut place)) = line.single_mut() else {
         return;
     };
     let w = &mut *w;
     let now = time.elapsed_secs();
     let core = &link.0.session().core;
-    let f = core.own().0;
+    let (f, at) = core.own();
+    let side = core.team & 1;
+    let minions = core
+        .latest()
+        .minions()
+        .iter()
+        .filter(|m| m.team & 1 == side)
+        .map(|m| m.pos);
+    let (field, held) = siege_now(&siege, f, at, minions);
     let was = w.was.filter(|(of, _)| seat.of == Some(*of)).map(|(_, f)| f);
     w.was = seat.of.map(|of| (of, *f));
     if was.is_some_and(|was| was.shots != f.shots) {
@@ -241,12 +316,12 @@ pub(crate) fn draw(
     // it was (`Session::awaited`), a snapshot behind the stream.
     if ours && seat.since.is_some_and(|at| now - at >= SETTLED_S) {
         let done = was.map_or(HintSet::default(), |was| did(&was, f));
-        let learnt = settings.learnt.or(done).with_if(Hint::Zoom, look.zoom);
+        let learnt = settings.learnt.or(done).or(held).with_if(Hint::Zoom, look.zoom);
         if settings.learnt != learnt {
             settings.learnt = learnt;
         }
     }
-    let taken = cursor.single().is_ok_and(|c| c.grab_mode != CursorGrabMode::None);
+    let taken = window.single().is_ok_and(|(c, _)| c.grab_mode != CursorGrabMode::None);
     let quiet = opts.hints
         || (ours
             && front.is_some_and(|f| !crate::front::rated(f.mode))
@@ -260,10 +335,22 @@ pub(crate) fn draw(
     let hint = w.coach.step(&Moment {
         now,
         quiet: quiet && seat.since.is_some() && *screen.get() == Screen::Playing && core.phase() == Phase::Playing,
-        can: can(f),
+        can: can(f).or(field),
         learnt: settings.learnt,
     });
-    let want = hint.map(|h| (h, hands.key(h.says().0)));
+    if hint.is_some() {
+        let tall = window.single().map_or(0.0, |(_, w)| w.height() / scale.0);
+        let (offer, bar) = (f.offer_left > 0, siege.here().is_some());
+        let bottom = Val::Px(if siege.on {
+            crate::marks::foot(tall, offer, hands.thumbs(), bar)
+        } else {
+            BOTTOM_PX
+        });
+        if place.bottom != bottom {
+            place.bottom = bottom;
+        }
+    }
+    let want = hint.map(|h| (h, h.says(f).0.map(|a| hands.key(a))));
     if w.drawn == want {
         return;
     }
@@ -285,8 +372,10 @@ pub(crate) fn draw(
             BackgroundColor(hud::KEY_BG),
         ))
         .with_children(|c| {
-            c.spawn(cap(key, px, scale.0, (hud::KEY_BG, hud::KEY_EDGE, hud::INK)));
-            c.spawn((ui::strong(h.says().1, px, hud::INK), hud::SHADOW));
+            if let Some(key) = key {
+                c.spawn(cap(key, px, scale.0, (hud::KEY_BG, hud::KEY_EDGE, hud::INK)));
+            }
+            c.spawn((ui::strong(h.says(f).1, px, hud::INK), hud::SHADOW));
         });
     });
 }
@@ -298,6 +387,11 @@ mod tests {
 
     fn all() -> HintSet {
         HINTS.into_iter().fold(HintSet::default(), HintSet::with)
+    }
+
+    /// What Siege tells first, done with: any other mode's hints.
+    fn slayer() -> HintSet {
+        HINTS[..4].iter().fold(HintSet::default(), |s, &h| s.with(h))
     }
 
     fn at(now: f32, learnt: HintSet) -> Moment {
@@ -333,8 +427,8 @@ mod tests {
     #[test]
     fn done_is_done() {
         let mut c = Coach::default();
-        assert_eq!(c.step(&at(0.0, HintSet::default())), Some(Hint::Grenade));
-        let thrown = HintSet::default().with(Hint::Grenade);
+        assert_eq!(c.step(&at(0.0, slayer())), Some(Hint::Grenade));
+        let thrown = slayer().with(Hint::Grenade);
         assert_eq!(c.step(&at(1.0, thrown)), None);
         assert_eq!(c.step(&at(1.0 + SOON_S, thrown)), Some(Hint::Melee));
         // The next match, with the rest learnt but the scope.
@@ -350,7 +444,7 @@ mod tests {
     #[test]
     fn it_waits_for_a_quiet_moment_and_for_the_thing_to_be_possible() {
         let mut c = Coach::default();
-        let none = HintSet::default();
+        let none = slayer();
         assert_eq!(c.step(&at(0.0, none)), Some(Hint::Grenade));
         let hit = Moment {
             quiet: false,
@@ -367,6 +461,42 @@ mod tests {
         c.step(&at(0.0, none));
         c.step(&hit);
         assert_eq!(c.step(&at(20.0, none)), Some(Hint::Grenade));
+    }
+
+    #[test]
+    fn what_a_fighter_did_and_could_do_in_siege() {
+        let mut was = Fighter {
+            alive: true,
+            ..Fighter::default()
+        };
+        assert!(!can(&was).has(Hint::Take) && !can(&was).has(Hint::Play));
+        (was.offer, was.offer_left) = ([card::LEAP, card::SHOCK], 90);
+        assert!(can(&was).has(Hint::Take));
+        let mut f = was;
+        f.offer_left = 0;
+        assert!(!did(&was, &f).has(Hint::Take), "it ran out");
+        f.cards[0] = card::LEAP;
+        assert!(did(&was, &f).has(Hint::Take) && can(&f).has(Hint::Play));
+        was = f;
+        f.card_cool[0] = 300;
+        assert!(did(&was, &f).has(Hint::Play) && !can(&f).has(Hint::Play));
+        // Their generator at the origin, ours far off; we are blue.
+        let mut s = Siege::default();
+        (s.on, s.team) = (true, 1);
+        for (n, r) in s.rings.iter_mut().enumerate() {
+            r.ours = n >= 4;
+            r.broken = n != 0;
+        }
+        let p = |x: f32| V3::new(x, 0.0, 0.0);
+        let now = |s: &Siege, me: f32, minion: f32| siege_now(s, &f, p(me), [p(minion)].into_iter());
+        let (can, done) = now(&s, 50.0, 60.0);
+        assert!(can.has(Hint::Ring) && can.has(Hint::Wave) && done == HintSet::default());
+        let (can, done) = now(&s, 20.0, 25.0);
+        assert!(!can.has(Hint::Wave) && !done.has(Hint::Wave), "ahead of them");
+        assert!(now(&s, 20.0, 10.0).1.has(Hint::Wave));
+        s.rings[0].here = true;
+        let (can, done) = now(&s, 2.0, 60.0);
+        assert!(!can.has(Hint::Ring) && done.has(Hint::Ring));
     }
 
     #[test]

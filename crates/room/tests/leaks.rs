@@ -84,6 +84,8 @@ struct Gate {
     near_seen: usize,
     /// Snapshots our fighter held a card in (Siege).
     cards_seen: usize,
+    /// Cards told as they were played, ours or anyone's.
+    plays_seen: usize,
     share_seen: usize,
     foot_seen: usize,
     /// The last snapshot's: each hull's share if near, which were sent,
@@ -233,6 +235,12 @@ impl Gate {
                 sim::thing::Kind::Node => {
                     let siege = w.rules.siege && w.map.siege.is_some();
                     assert_eq!(s.nodes().len(), if siege { SIEGE_NODES } else { 0 });
+                    let pushed = if siege {
+                        w.pushed.map(|p| (p / TICK_HZ) as u16)
+                    } else {
+                        [0; 2]
+                    };
+                    assert_eq!(s.pushed, pushed, "tick {}: how long each side has pushed", w.tick);
                     for (n, x) in s.nodes().iter().enumerate() {
                         let truth = &w.nodes[n];
                         assert_eq!(x.broken, truth.broken, "tick {}: node {n}", w.tick);
@@ -470,7 +478,13 @@ impl Gate {
                     0.25,
                     0.3,
                 ];
-                let near = self.history.iter().any(|h| {
+                // A rewind took it away: nothing before it counts, for who
+                // saw it leave didn't see where it went.
+                let since = match w.jumped[q] {
+                    0 => self.history.len(),
+                    t => (w.tick - t).max(1) as usize,
+                };
+                let near = self.history.iter().take(since).any(|h| {
                     leads.iter().any(|&l| {
                         [room::fog::PEEK_M, 0.7]
                             .iter()
@@ -533,6 +547,22 @@ impl Gate {
             }
             if kind(Ev::Tower) || kind(Ev::Minion) {
                 continue;
+            }
+            // 21. A card played: whole only by someone this client knows,
+            // a rewind's two places only where each is in clear line; else
+            // heard (rounded, within earshot).
+            if kind(Ev::Card) {
+                let whole = if e.c == sim::card::REWIND as u16 {
+                    a == self.me || seen_at(e.pos + V3::new(0.0, 0.9, 0.0))
+                } else {
+                    known(a)
+                };
+                assert!(
+                    whole || heard_ok(e, room::HEAR_THROW_M),
+                    "tick {}: an unseen card: {e:?}",
+                    w.tick
+                );
+                self.plays_seen += 1;
             }
             // 3. An unseen fighter's shot or throw: heard, rounded, no aim.
             if (kind(Ev::Shot) || kind(Ev::Throw)) && !known(a) {
@@ -756,6 +786,7 @@ fn gate_at(map: Map, rules: Rules, every: u32) -> usize {
         stuck_seen: 0,
         near_seen: 0,
         cards_seen: 0,
+        plays_seen: 0,
         share_seen: 0,
         foot_seen: 0,
         near_last: [None; sim::consts::MAX_VEHICLES],
@@ -875,6 +906,7 @@ fn gate_at(map: Map, rules: Rules, every: u32) -> usize {
             "only {} snapshots with a card to check",
             g.cards_seen
         );
+        assert!(g.plays_seen > 10, "only {} cards played to check", g.plays_seen);
     }
     assert!(medals > 0, "no medal to check");
     assert_eq!(

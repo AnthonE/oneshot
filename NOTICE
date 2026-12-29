@@ -16,7 +16,8 @@ Blender: sized, turned, its maps made smaller and re-encoded as JPEG); no
 attribution is owed. The one-seaters (models/skimmer.glb, flier.glb) are
 ours outright: each is built in Blender by the script of its name
 (tools/models/skimmer.py, flier.py, on veil.py's and craft.py's kits) from
-numbers alone, no mesh, picture or map of anyone's in it. The
+numbers alone, no mesh, picture or map of anyone's in it; so are Siege's
+generator, core and minion (models/siege, tools/models/siege.py). The
 boulders and the sea stack (models/rock,
 boulder_*.glb, sea_stack.glb) and the bases' pylon (models/base/pylon.glb)
 are ours on the same terms: commissioned from Meshy from our own prompts
@@ -51,14 +52,20 @@ Its steel panels and its tyres wear photographed materials from ambientCG
 The sound effects (crates/client/assets/sound) are ours: made with
 ElevenLabs' sound-effects model (eleven_text_to_sound_v3) on a paid plan
 (Starter, 2026-11-04, 2026-11-06 and 2026-11-09) from the prompts in
-tools/sfx.mjs; the thump under a gun's shot is made there.
+tools/sfx.mjs; the thump under a gun's shot is made there. Siege's own are
+made by rule in tools/siege_sfx.py, from noise, tones and those same cuts.
 
 The announcer (crates/client/assets/sound/voice) is ours: made with
 ElevenLabs' text to speech (eleven_v4, the library voice Kallixis) on a paid
-plan (Starter, 2026-11-04 and 2026-11-06) and cut by tools/voice.sh.
+plan (Starter, 2026-11-04, 2026-11-06 and 2026-12-28) and cut by
+tools/voice.sh.
 
 The theme (crates/client/assets/sound/music) is ours: made with ElevenLabs'
 music model on a paid plan (Starter, 2026-11-04).
+
+Siege's card pictures (crates/client/assets/cards) are ours: built and
+rendered by rule in tools/cards.py, with no mesh, photograph or font of
+anybody's in them.
 
 Fonts (crates/client/assets/fonts, FONTS.md), CC0 1.0:
   - Unitblock, by GGBotNet (ggbot.net, github.com/ggbotnet/fonts-cc0)

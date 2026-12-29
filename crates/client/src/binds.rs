@@ -424,13 +424,13 @@ pub static SPECS: [Spec; COUNT] = [
     Spec {
         action: Action::PickA,
         token: "pick_a",
-        name: "Take an offer's first card",
+        name: "Take the left card (Siege)",
         default: [k(KeyCode::Digit4), None],
     },
     Spec {
         action: Action::PickB,
         token: "pick_b",
-        name: "Take an offer's second card",
+        name: "Take the right card (Siege)",
         default: [k(KeyCode::Digit5), None],
     },
     Spec {

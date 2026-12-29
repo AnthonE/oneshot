@@ -226,9 +226,10 @@ const DROP_M: f32 = 40.0;
 const BAIL_HEALTH: i32 = 4;
 /// On foot this fast (flat), a body is in the air off a launcher.
 const THROWN: f32 = RUN * 2.0;
-/// Siege: each side's order of the enemy's generators to push; gen 0 (the
-/// minions' first, on Dry Fork under two towers) last.
-const PUSH_ORDER: [[usize; SIEGE_GENS]; 2] = [[1, 2, 0], [1, 2, 0]];
+/// Siege: each side's order of the enemy's generators to push, its bots, its
+/// minions and the HUD's mark alike; gen 0 (on Dry Fork under two towers)
+/// last.
+pub const PUSH_ORDER: [[usize; SIEGE_GENS]; 2] = [[1, 2, 0], [1, 2, 0]];
 /// An enemy generator overloaded this far (percent of its full) is
 /// finished first.
 const FINISH_PCT: u32 = 25;
@@ -1174,7 +1175,8 @@ impl Bot {
     }
 
     /// Siege's cards as a bot plays them: an offer taken a moment after it
-    /// comes (either card), the rewind when it is hurt low, the frost bird
+    /// comes (either card), the rewind when it is hurt low, the shock up
+    /// close, the leap and the cloak on its way, the frost bird
     /// at whom it fights from afar (its aim, on them, steers it), and the
     /// grapple at the ground by where it walks to when that is far.
     fn cards(&mut self, w: &World, slot: usize, inp: &mut Input) {
@@ -1183,7 +1185,7 @@ impl Bot {
             return;
         }
         let last = f.last_buttons;
-        if f.offer_left > 0 && f.offer_left as u32 + ticks(BOT_PICK_MS) <= ticks(OFFER_MS) {
+        if f.offer_left > 0 && f.offer_left as u32 + ticks(BOT_PICK_MS) <= crate::card::offer_ticks(f.cards) {
             let b = if self.rng.next_bounded(2) == 0 { PICK_A } else { PICK_B };
             if last & b == 0 {
                 inp.buttons |= b;
@@ -1213,6 +1215,23 @@ impl Bot {
                         true
                     }
                 }
+                crate::card::SHOCK => fighting.is_some_and(|d| d < BOT_SHOCK_M),
+                // Along its stick, which is the way it walks.
+                crate::card::LEAP => {
+                    let to = self.steer - f.body.pos;
+                    fighting.is_none()
+                        && f.body.grounded
+                        && inp.mz > 0
+                        && to.flat().len() > BOT_LEAP_M
+                        && fmath::fabs(to.y) < NODE_RISE
+                        && w.map.clear(f.eye(), self.steer + V3::new(0.0, 0.9, 0.0))
+                }
+                crate::card::CLOAK => match (self.job, w.map.siege) {
+                    (Job::Push(n), Some(at)) => {
+                        fighting.is_none() && (at[n as usize] - f.body.pos).flat().len() < BOT_CLOAK_M
+                    }
+                    _ => false,
+                },
                 _ => false,
             };
             if go && last & b == 0 {

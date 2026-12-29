@@ -147,9 +147,15 @@ pub const PERFECTION: u8 = 42;
 /// A No Scope after turning a full circle: the killer's yaw went round at
 /// least once, one way, in the last moment before it (`room::medals`).
 pub const NO_SCOPE_360: u8 = 43;
+/// Siege: in the ring of an enemy generator as it broke, or of their core.
+/// These two are for no kill: the medal's `victim` is its earner.
+pub const GENERATOR_DOWN: u8 = 44;
+pub const CORE_DOWN: u8 = 45;
+/// Siege: killed an enemy in one of our rings.
+pub const RING_GUARD: u8 = 46;
 
 /// Every id, `NONE` (0) first.
-pub const COUNT: usize = 44;
+pub const COUNT: usize = 47;
 pub const NONE: u8 = 0;
 /// A Perfection's kills: a duel's whole score.
 pub const PERFECTION_KILLS: u16 = 15;
@@ -203,6 +209,9 @@ pub static MEDALS: [Info; COUNT] = [
     m("Game Winner", Style, false, true),
     m("Perfection", Style, true, true),
     m("360 No Scope", Style, false, false),
+    m("Generator Down", Style, false, false),
+    m("Core Down", Style, false, false),
+    m("Ring Guard", Style, false, false),
 ];
 
 /// Medal `id`'s entry; `NONE`'s for an id past the table.
@@ -229,6 +238,8 @@ pub fn rare(id: u8) -> bool {
                 | DISTRACTION
                 | HAIL_MARY
                 | GAME_WINNER
+                | GENERATOR_DOWN
+                | CORE_DOWN
         )
 }
 

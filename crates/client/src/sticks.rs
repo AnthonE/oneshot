@@ -298,6 +298,19 @@ impl Held {
         place(a).1[self.make as usize]
     }
 
+    /// Which way of the D-pad `a` is while the pad is what is used, right
+    /// and down: drawn as one, where its words are too long (`cards.rs`).
+    pub fn way(&self, a: Action) -> Option<Vec2> {
+        let way = match place(a).0? {
+            GamepadButton::DPadUp => Vec2::NEG_Y,
+            GamepadButton::DPadDown => Vec2::Y,
+            GamepadButton::DPadLeft => Vec2::NEG_X,
+            GamepadButton::DPadRight => Vec2::X,
+            _ => return None,
+        };
+        self.on.then_some(way)
+    }
+
     /// What it calls the button that is Esc.
     pub fn menu(&self) -> &'static str {
         ["START", "OPTIONS", "PLUS"][self.make as usize]

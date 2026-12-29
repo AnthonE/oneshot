@@ -36,6 +36,7 @@ pub mod level;
 pub mod link;
 pub mod loading;
 pub mod look;
+pub mod marks;
 pub mod medals;
 pub mod night;
 pub mod nodes;
@@ -50,6 +51,7 @@ pub mod scope;
 pub mod scores;
 pub mod settings;
 pub mod shot;
+pub mod siege;
 pub mod sound;
 pub mod stages;
 pub mod sticks;
@@ -558,8 +560,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     .init_resource::<hud::HudState>()
     .init_resource::<items::Items>()
     .init_resource::<flags::Flags>()
-    .init_resource::<nodes::Nodes>()
-    .init_resource::<nodes::Minions>()
+    .init_resource::<siege::Siege>()
     .init_resource::<challenges::Challenges>()
     .init_resource::<look::rag::Blows>()
     .init_resource::<look::rag::OwnRag>()
@@ -600,6 +601,8 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     .add_plugins(look::truck::plugin)
     .add_plugins(look::turret::plugin)
     .add_plugins(look::craft::plugin)
+    // Siege's generators, cores and minions (`nodes.rs`).
+    .add_plugins(nodes::plugin)
     .add_plugins(look::cloud_sea::plugin)
     .add_plugins(look::isle_stone::plugin)
     .add_plugins(look::snow_stone::plugin)
@@ -732,7 +735,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
         (
             grab,
             (touch::read, sticks::read.run_if(pad::ours), pump, see).chain(),
-            happened,
+            (happened, siege::read).chain(),
             rebuild,
             look::textures::prepare,
             (look::textures::mip_models, look::fx::sheets::mip_sheets),
@@ -779,7 +782,13 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
             )
                 .chain(),
             look::viewmodel::shimmer,
-            (look::fx::ambient::drive, look::fx::draw, look::fx::tracers::draw).chain(),
+            (
+                look::fx::ambient::drive,
+                (look::fx::siege::drive, look::fx::siege::birds).chain(),
+                look::fx::draw,
+                look::fx::tracers::draw,
+            )
+                .chain(),
             // The HUD is hidden off a match (`front::hud_shown`): nothing
             // to draw into it there.
             hud::draw.run_if(in_match),
@@ -886,9 +895,10 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
                 scores::setup,
                 scope::setup.after(hud::setup),
                 visor::setup.after(hud::setup),
-                cards::setup.after(hud::setup),
+                cards::setup.after(hud::setup).after(scores::setup),
                 words::setup.after(hud::setup),
                 hints::setup.after(hud::setup),
+                marks::setup.after(visor::setup),
             ),
         )
         .add_systems(
@@ -905,6 +915,19 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
                 .after(hud::draw)
                 .run_if(in_match),
         )
+        // Siege's rings on the screen, after the camera is placed.
+        .add_systems(
+            Update,
+            (
+                (marks::marks, marks::strip, marks::bar, marks::banner),
+                (marks::paint, marks::beat),
+            )
+                .chain()
+                .after(view)
+                .after(hud::draw)
+                .after(scores::board)
+                .run_if(in_match),
+        )
         // Not gated: they go with the match they are about.
         .add_systems(
             Update,
@@ -914,7 +937,10 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
         );
     }
     if opts.fxdemo {
-        app.add_systems(Update, look::fx::demo::run.after(happened).before(look::fx::draw));
+        app.add_systems(
+            Update,
+            look::fx::demo::run.after(happened).before(look::fx::siege::drive),
+        );
     }
     app
 }
@@ -1144,6 +1170,11 @@ fn pump(
     // BOOST (Shift) there, and crouch's own key does nothing.
     if pilot {
         buttons &= !CROUCH;
+        // A pad's boost is its first card's button too, and no card is
+        // played from a seat.
+        if touch.pad.on {
+            buttons &= !sim::input::CARD_A;
+        }
         if held(binds::Action::Boost) {
             buttons |= CROUCH;
         }
@@ -1467,6 +1498,8 @@ fn rebuild(
     if let Some(mut fx) = fx {
         fx.marks.clear();
         fx.chips.clear();
+        // Nor does a broken generator smoke on over the next one.
+        fx.siege.clear();
     }
     // The map's mood first: the level's sun and its wet are the mood's.
     look::mood::set(&mut mood, s.map_id);
@@ -2234,6 +2267,7 @@ fn expose(
     party: Option<Res<party::PartyView>>,
     ear: Res<sound::Ear>,
     real: Res<Time<Real>>,
+    siege: Res<siege::Siege>,
     (look, touch, pad, again): (Res<Look>, Res<touch::Touch>, Res<pad::Pad>, Option<Res<front::Again>>),
     (mut frames, mut described, mut wrote): (Local<u32>, Local<Option<String>>, Local<f64>),
 ) {
@@ -2314,6 +2348,35 @@ fn expose(
     set(&o, "in_match", matched.into());
     // The next match on its way, as the report says it (`front::Again`).
     set(&o, "next", again.map_or_else(String::new, |a| a.line.clone()).into());
+    // Siege: each ring as the HUD reads it, [ours, load, state, x, y, z]; our
+    // two cards and their cools, the offer open and its ticks left.
+    if siege.on {
+        let so = js_sys::Object::new();
+        let rings = js_sys::Array::new();
+        for r in &siege.rings {
+            let state = match (r.broken, r.shielded, r.attacked()) {
+                (true, ..) => "broken",
+                (_, true, _) => "shielded",
+                (.., true) => "attacked",
+                _ => "whole",
+            };
+            let row = js_sys::Array::of3(&r.ours.into(), &r.load.into(), &state.into());
+            for x in [r.at.x, r.at.y, r.at.z] {
+                row.push(&x.into());
+            }
+            rings.push(&row);
+        }
+        set(&so, "rings", rings.into());
+        let hand = |k: usize| js_sys::Array::of2(&f.cards[k].into(), &f.card_cool[k].into());
+        set(&so, "hands", js_sys::Array::of2(&hand(0), &hand(1)).into());
+        let [a, b] = f.offer;
+        set(
+            &so,
+            "offer",
+            js_sys::Array::of3(&a.into(), &b.into(), &f.offer_left.into()).into(),
+        );
+        set(&o, "siege", so.into());
+    }
     // Watching one (`MODE_WATCH`), in nobody's seat.
     set(&o, "watching", (matched && s.watch).into());
     // The party as this page sees it (ci/party.mjs).
@@ -2428,16 +2491,7 @@ fn fly(
         &mut parts,
         kit.as_deref(),
     );
-    // Our grapple's line, from a little under the eye to where it bit.
-    let (f, p) = core.own();
-    if f.hooked > 0 && f.alive {
-        let from = Vec3::new(p.x, p.y + f.body.eye_h() - ROPE_DROP_M, p.z);
-        look::fx::flying::rope(&mut fx, from, Vec3::new(f.hook.x, f.hook.y, f.hook.z));
-    }
 }
-
-/// How far under the eye our grapple's line starts: from the hand.
-const ROPE_DROP_M: f32 = 0.35;
 
 #[cfg(target_arch = "wasm32")]
 mod web_start {

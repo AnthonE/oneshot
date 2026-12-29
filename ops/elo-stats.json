@@ -688,6 +688,21 @@
     },
     {
       "agg": "sum",
+      "id": "team_slayer_wins",
+      "name": "Team Slayer wins"
+    },
+    {
+      "agg": "sum",
+      "id": "siege_wins",
+      "name": "Siege wins"
+    },
+    {
+      "agg": "sum",
+      "id": "generators",
+      "name": "Generators and cores broken"
+    },
+    {
+      "agg": "sum",
       "id": "captures",
       "name": "Flags captured"
     },
@@ -960,6 +975,21 @@
       "agg": "sum",
       "id": "medal.360_no_scope",
       "name": "360 No Scope"
+    },
+    {
+      "agg": "sum",
+      "id": "medal.generator_down",
+      "name": "Generator Down"
+    },
+    {
+      "agg": "sum",
+      "id": "medal.core_down",
+      "name": "Core Down"
+    },
+    {
+      "agg": "sum",
+      "id": "medal.ring_guard",
+      "name": "Ring Guard"
     }
   ]
 }

@@ -82,6 +82,19 @@ fn accelerate(vel: V3, w: V3, wish: f32, acc: f32) -> V3 {
     V3::new(x, vel.y, z)
 }
 
+/// The way the stick points on the ground (unit), or ahead when it is let go.
+pub fn wish_dir(inp: &Input) -> V3 {
+    let (s, c) = yaw_sincos(inp.yaw);
+    let (fwd, side) = (inp.mz as f32, inp.mx as f32);
+    let w = V3::new(c * fwd - s * side, 0.0, s * fwd + c * side);
+    let len = w.len();
+    if len > 0.0 {
+        w * (1.0 / len)
+    } else {
+        V3::new(c, 0.0, s)
+    }
+}
+
 /// One tick of a body under one input.
 pub fn step(b: &mut Body, inp: &Input, map: &Map) {
     step_paced(b, inp, map, 1.0);

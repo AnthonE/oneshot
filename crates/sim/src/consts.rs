@@ -184,6 +184,9 @@ pub const SPAWN_SEEN_M: f32 = 25.0;
 pub const SPAWN_MATE_R: f32 = 15.0;
 pub const SPAWN_MATE_M: f32 = 10.0;
 pub const SPAWN_JITTER_M: f32 = 3.0;
+/// In Siege no spawn this near a node's foot is used: its machine would be
+/// all that whoever stands there sees.
+pub const SPAWN_NODE_M: f32 = 3.5;
 
 /// A blow, in Halo's proportion to our body (Halo 3's 70 is its whole
 /// shield, Halo 2's 75 at a run more than it): the shields and a little
@@ -633,11 +636,11 @@ pub const TOWER_DMG: i32 = 4;
 pub const TOWER_MINION_DMG: i32 = 2;
 /// Minions: each side's wave comes out of its base this often (the first
 /// after `MINION_FIRST_MS`), `MINION_WAVE` of them, while it has fewer
-/// than `MINION_SIDE` alive. They walk to the enemy's first generator
-/// standing (then the core once it is open) and stand in its ring, which
-/// counts as one attacker more however many there are; on the way they stop to shoot whatever enemy
-/// they see near: a weak gun that hits half the time. No shields; a burst
-/// or two of the rifle kills one.
+/// than `MINION_SIDE` alive. They walk to the generator their side pushes
+/// (`bot::push_target`; the core once it is open) and stand in its ring,
+/// which counts as one attacker more however many there are; on the way
+/// they shoot whatever enemy they see near: a weak gun that hits half the
+/// time. No shields; a burst or two of the rifle kills one.
 pub const MAX_MINIONS: usize = 16;
 pub const MINION_SIDE: usize = MAX_MINIONS / 2;
 pub const MINION_WAVE: usize = 3;
@@ -646,6 +649,8 @@ pub const MINION_WAVE_MS: u32 = 30_000;
 pub const MINION_HP: i32 = 45 * PT;
 /// How fast one walks, of a fighter's run (127 is the stick's full tilt).
 pub const MINION_WALK: i8 = 80;
+/// How long one walks along what has stopped it before it goes on.
+pub const MINION_ALONG_MS: u32 = 1000;
 pub const MINION_RANGE: f32 = 22.0;
 pub const MINION_FIRE_MS: u32 = 700;
 pub const MINION_DMG: i32 = 6;
@@ -705,26 +710,50 @@ pub const BIRD_FULL: f32 = 2.5;
 pub const BIRD_STEER_RANGE: f32 = 150.0;
 pub const BIRD_LEAD: f32 = 6.0;
 pub const BIRD_COOL_MS: u32 = 60_000;
+/// The leap: thrown this fast along the stick (ahead, let go) and this fast
+/// up, as off a launcher, from the ground or the air.
+pub const LEAP_FLAT: f32 = 13.0;
+pub const LEAP_UP: f32 = 8.5;
+pub const LEAP_COOL_MS: u32 = 12_000;
+/// The shock: every enemy on foot this near, in clear line, thrown away from
+/// its holder this fast and this fast up, their hook let go; minions too.
+/// Nobody is hurt: it empties a ring, it doesn't win a fight.
+pub const SHOCK_RADIUS: f32 = 8.0;
+pub const SHOCK_PUSH: f32 = 13.0;
+pub const SHOCK_UP: f32 = 5.0;
+pub const SHOCK_COOL_MS: u32 = 25_000;
+/// The cloak: the camouflage power-up's own rules (`CAMO_WALK` and the
+/// rest) for this long.
+pub const CLOAK_MS: u32 = 15_000;
+pub const CLOAK_COOL_MS: u32 = 45_000;
 /// Offers: what play earns toward one (a kill; each fighter of the side in
 /// a generator's ring when it breaks; each `MERIT_RING_MS` overloading an
-/// enemy ring), and at this much one is dealt: two cards from the deck,
-/// open this long. Everyone starts with one's worth.
+/// enemy ring, or standing in either side's while both are in it), and at
+/// this much one is dealt: two cards from the deck, open this long, or the
+/// longer while whoever it is for holds none yet, and has to read what they
+/// are (`card::offer_ticks`). Everyone starts with one's worth.
 pub const MERIT_KILL: u16 = 2;
 pub const MERIT_BREAK: u16 = 3;
 pub const MERIT_RING_MS: u32 = 5000;
 pub const OFFER_MERIT: u16 = 4;
-pub const OFFER_MS: u32 = 12_000;
+pub const OFFER_MS: u32 = 20_000;
+pub const OFFER_FIRST_MS: u32 = 30_000;
 /// Siege's respawn grows as the match goes on: a second more each this
 /// long played, to this at most (and this in sudden death), from the
 /// mode's own (`Rules::respawn_ms`).
 pub const SIEGE_RESPAWN_STEP_MS: u32 = 240_000;
 pub const SIEGE_RESPAWN_MAX_MS: u32 = 9_000;
 /// A bot's cards: it takes an offer this long after it comes, throws the
-/// frost bird at whom it fights past this far, and grapples toward where
-/// it walks when that is past this far (and in the hook's reach).
+/// frost bird at whom it fights past this far, grapples toward where it
+/// walks when that is past this far (and in the hook's reach), shocks whom
+/// it fights nearer than this, leaps on when its way is clear this far, and
+/// cloaks this near the ring it is off to push, with nobody to fight.
 pub const BOT_PICK_MS: u32 = 1200;
 pub const BOT_BIRD_M: f32 = 14.0;
 pub const BOT_GRAPPLE_M: f32 = 14.0;
+pub const BOT_SHOCK_M: f32 = 6.0;
+pub const BOT_LEAP_M: f32 = 20.0;
+pub const BOT_CLOAK_M: f32 = 45.0;
 /// Skiing (docs/DESIGN.md §16, milestone 9's experiment): on a terrain map,
 /// a body crouched on the ground at this speed or more slides: this much of
 /// its speed lost a second instead of a run's friction, and the slope's

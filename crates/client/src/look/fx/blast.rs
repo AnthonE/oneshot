@@ -5,7 +5,8 @@
 //! smoke, a ring along the ground and dust rolled out along it, a scorch,
 //! a light; a wreck's is bigger and leaves its hull burning in baked
 //! flames. A sticky's is energy: no fire, a blue-white crack, a plasma
-//! burst, lightning, blue sparks and a little vapour. A blast near us
+//! burst, lightning, blue sparks and a little vapour. Siege's frost bird's
+//! is ice (`siege::frost`). A blast near us
 //! shakes the drawn camera (`shake.rs`; never where we aim).
 
 use bevy::prelude::*;
@@ -292,6 +293,10 @@ pub fn blast(fx: &mut Fx, scene: &Scene, at: Vec3, c: u16, heard: bool) {
     }
     if c == Cause::Sticky as u16 {
         sticky(fx, scene, at);
+        return;
+    }
+    if c == Cause::Bird as u16 {
+        super::siege::frost(fx, &super::siege::Ground::Map(scene.map), at);
         return;
     }
     let big = if c == Cause::Grenade as u16 { GRENADE_BIG } else { 1.0 };
@@ -625,7 +630,7 @@ fn boom(fx: &mut Fx, scene: &Scene, at: Vec3, big: f32) {
 
 /// A piece of debris flung from `at` at `vel`, trailing smoke until it
 /// meets `floor` or burns out.
-fn launch(fx: &mut Fx, at: Vec3, vel: Vec3, floor: f32) {
+pub(super) fn launch(fx: &mut Fx, at: Vec3, vel: Vec3, floor: f32) {
     let i = (0..fx.trailers.len())
         .min_by(|&a, &b| fx.trailers[a].left.total_cmp(&fx.trailers[b].left))
         .unwrap_or(0);

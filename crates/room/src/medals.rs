@@ -13,6 +13,8 @@
 //!   Protector and Distraction read it.
 //! - **Perfect:** a precision gun's fewest trigger pulls, none missed,
 //!   every round of the fight the killer's with that gun, from full.
+//! - **Siege:** in the ring as an enemy generator or core broke, and an enemy
+//!   killed in one of ours.
 //! - **How and when:** the cause on the kill (melee from the front or
 //!   behind, a splatter, a grenade stuck or not, a sniper scoped or not,
 //!   and unscoped after a full turn: the 360),
@@ -21,12 +23,12 @@
 
 use proto::medal as md;
 use sim::arms::{arm, Head, Kind as ArmKind, BEAM_RIFLE, NONE, SNIPER};
-use sim::consts::{ticks, HEALTH_MAX, MAX_FIGHTERS, PT, SHIELD_DELAY_MS, SHIELD_MAX};
+use sim::consts::{ticks, HEALTH_MAX, MAX_FIGHTERS, PT, SHIELD_DELAY_MS, SHIELD_MAX, SIEGE_NODES, TICK_HZ};
 use sim::events::{Cause, Kind as Ev};
 use sim::geom::V3;
 use sim::input::ZOOM;
 use sim::vehicle::PASSENGER;
-use sim::world::{Phase, ProjKind, World};
+use sim::world::{in_ring, Phase, ProjKind, World};
 
 /// The most between two kills of a chain.
 pub const MULTI_MS: u32 = 4000;
@@ -83,6 +85,18 @@ pub struct Tally {
     /// Capture the Flag: flags scored, and our own flag sent home by a touch.
     pub captures: u16,
     pub returns: u16,
+    /// Siege: enemy generators and cores broken with it in the ring, ticks in
+    /// rings being fought for (`World::contends`), cards played.
+    pub gens: u16,
+    pub ring: u32,
+    pub cards: u16,
+}
+
+impl Tally {
+    /// Whole seconds in rings.
+    pub fn ring_s(&self) -> u16 {
+        (self.ring / TICK_HZ).min(u16::MAX as u32) as u16
+    }
 }
 
 impl Default for Tally {
@@ -103,6 +117,9 @@ impl Default for Tally {
             medals: [0; md::COUNT],
             captures: 0,
             returns: 0,
+            gens: 0,
+            ring: 0,
+            cards: 0,
         }
     }
 }
@@ -330,6 +347,9 @@ impl Medals {
                 _ => {}
             }
         }
+        if w.rules.siege {
+            self.siege(w);
+        }
         for (i, e) in events.iter().enumerate() {
             let (a, b) = (e.a as usize, e.b as usize);
             if a >= MAX_FIGHTERS || b >= MAX_FIGHTERS {
@@ -408,6 +428,43 @@ impl Medals {
             }
         }
         &self.awards
+    }
+
+    /// Siege's tick: who stood in a ring being fought for, whose cards were
+    /// played, and a medal for everyone who broke a node (the world's own
+    /// rule for who earns by it: on foot in its ring, of the other side).
+    fn siege(&mut self, w: &World) {
+        let Some(at) = w.map.siege else {
+            return;
+        };
+        if w.phase == Phase::Playing {
+            for (s, f) in self.seats.iter_mut().zip(&w.fighters) {
+                s.tally.ring += w.contends(f, &at) as u32;
+            }
+        }
+        for e in w.events.as_slice() {
+            match e.kind {
+                Ev::Card if e.part == 0 && (e.a as usize) < MAX_FIGHTERS => {
+                    self.seats[e.a as usize].tally.cards += 1;
+                }
+                Ev::Node if e.part == 0 && (e.b as usize) < SIEGE_NODES => {
+                    let n = e.b as usize;
+                    let medal = if World::is_core(n) {
+                        md::CORE_DOWN
+                    } else {
+                        md::GENERATOR_DOWN
+                    };
+                    for (s, f) in w.fighters.iter().enumerate() {
+                        let theirs = f.team as usize & 1 != World::node_side(n);
+                        if f.active() && f.riding().is_none() && theirs && in_ring(f.body.pos, at[n]) {
+                            self.seats[s].tally.gens += 1;
+                            self.award(s, medal, s);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     fn award(&mut self, s: usize, medal: u8, victim: usize) {
@@ -490,7 +547,9 @@ impl Medals {
             }
         }
         if k == v {
-            self.seats[k].tally.suicides += 1;
+            // A tower's kill and a minion's are nobody's, not their own.
+            let own = cause != Cause::Tower as u16 && cause != Cause::Minion as u16;
+            self.seats[k].tally.suicides += own as u16;
             return;
         }
         if !enemies(k, v) {
@@ -555,6 +614,18 @@ impl Medals {
             self.award(k, md::STICK, v);
         } else if nade {
             self.award(k, md::GRENADE_KILL, v);
+        }
+        // In one of the killer's side's rings that can still be broken.
+        let guarded = w.map.siege.filter(|_| w.rules.siege).is_some_and(|at| {
+            (0..SIEGE_NODES).any(|n| {
+                World::node_side(n) == killer.team as usize & 1
+                    && !w.nodes[n].broken
+                    && (!World::is_core(n) || w.core_open(World::node_side(n)))
+                    && in_ring(w.fighters[v].body.pos, at[n])
+            })
+        });
+        if guarded {
+            self.award(k, md::RING_GUARD, v);
         }
         if nade && (ks.threw - w.fighters[v].body.pos).len() >= HAIL_MARY_M {
             self.award(k, md::HAIL_MARY, v);

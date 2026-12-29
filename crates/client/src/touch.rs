@@ -4,6 +4,9 @@
 //! The grenades in the HUD's corner are a button too (a tap switches
 //! them), and so are the clock and the scores, which move to the bottom's
 //! middle, between the thumbs (`hud::score_corner`): held, the board.
+//! Siege's cards are buttons as well, each there only while its card is
+//! ([`Shape::Box`]es `cards.rs` draws the cards in): the hands' two beside
+//! the right thumb, an offer's two over the scores.
 //!
 //! The first touch turns them on, a key or a mouse button off; `touch` in
 //! the page's options (`?touch=1`, or a device whose pointer is a finger:
@@ -45,9 +48,14 @@ pub enum Pad {
     GrenSwitch,
     /// The HUD's clock and scores, held: the board.
     Scores,
+    /// Siege's cards: the hands', each played, and an offer's, each taken.
+    CardA,
+    CardB,
+    PickA,
+    PickB,
 }
 
-pub const PADS: [Pad; 12] = [
+pub const PADS: [Pad; 16] = [
     Pad::Fire,
     Pad::Jump,
     Pad::Crouch,
@@ -60,7 +68,14 @@ pub const PADS: [Pad; 12] = [
     Pad::Menu,
     Pad::GrenSwitch,
     Pad::Scores,
+    Pad::CardA,
+    Pad::CardB,
+    Pad::PickA,
+    Pad::PickB,
 ];
+
+/// Siege's cards among [`PADS`], in the order of [`Layout::cards`].
+pub const CARDS: [Pad; 4] = [Pad::CardA, Pad::CardB, Pad::PickA, Pad::PickB];
 
 pub(crate) const fn bit(a: Action) -> u32 {
     1 << a as u32
@@ -85,7 +100,20 @@ impl Pad {
             Pad::Menu => 0,
             Pad::GrenSwitch => bit(Action::GrenSwitch),
             Pad::Scores => bit(Action::Scores),
+            Pad::CardA => bit(Action::CardA),
+            Pad::CardB => bit(Action::CardB),
+            Pad::PickA => bit(Action::PickA),
+            Pad::PickB => bit(Action::PickB),
         }
+    }
+
+    /// Drawn by the HUD, a frame and no word over it.
+    const fn zone(self) -> bool {
+        matches!(self, Pad::GrenSwitch | Pad::Scores) || self.card()
+    }
+
+    const fn card(self) -> bool {
+        matches!(self, Pad::CardA | Pad::CardB | Pad::PickA | Pad::PickB)
     }
 
     /// Its face's word, and what a prompt calls it (`key`).
@@ -103,6 +131,11 @@ impl Pad {
             Pad::Menu => "MENU",
             Pad::GrenSwitch => "GRENADES",
             Pad::Scores => "SCORES",
+            // Pictures with no word on them: what to do with them.
+            Pad::CardA => "TAP CARD 1",
+            Pad::CardB => "TAP CARD 2",
+            Pad::PickA => "TAP LEFT",
+            Pad::PickB => "TAP RIGHT",
         }
     }
 }
@@ -137,6 +170,10 @@ pub struct Layout {
     /// Left of this a finger off the buttons is the stick's; right, the
     /// view's.
     pub split: f32,
+    /// Where Siege's cards go, by [`CARDS`]' order, there or not, and how
+    /// far this screen's layout has grown from the phone's (`cards.rs`).
+    pub cards: [Rect; 4],
+    pub k: f32,
 }
 
 /// The phone the layout is drawn for (a landscape phone's CSS px), and how
@@ -161,6 +198,16 @@ const ARC: [(Pad, f32, f32, f32); 8] = [
     (Pad::Use, 152.0, 168.0, 26.0),
     (Pad::Swap, 112.0, 172.0, 26.0),
 ];
+/// Siege's cards in hand: their side, their middles from FIRE's, first and
+/// second: left of MELEE, right of the scores.
+const HAND: f32 = 44.0;
+const HANDS_AT: [Vec2; 2] = [Vec2::new(-174.0, 72.0), Vec2::new(-126.0, 72.0)];
+/// An offer's two cards: a card's size, the gap between, and the pair's
+/// middle foot from the screen's: over the scores, under the crosshair,
+/// left of the right thumb's buttons.
+const OFFER: Vec2 = Vec2::new(168.0, 80.0);
+const OFFER_GAP: f32 = 6.0;
+const OFFER_AT: Vec2 = Vec2::new(-22.0, -84.0);
 /// MENU, under the shield: its radius, and how far below it.
 const MENU_R: f32 = 19.0;
 const MENU_GAP: f32 = 8.0;
@@ -181,8 +228,9 @@ const DEAD: f32 = 0.14;
 const FULL: f32 = 0.85;
 
 /// The layout for a `w` by `h` window whose UI is drawn at `ui` (`ui.rs`),
-/// with the HUD's grenades and scores where they were last laid out.
-pub fn layout(w: f32, h: f32, ui: f32, gren: Option<Rect>, board: Option<Rect>) -> Layout {
+/// with the HUD's grenades and scores where they were last laid out, and
+/// which of Siege's cards are `there`, by [`CARDS`]' order.
+pub fn layout(w: f32, h: f32, ui: f32, gren: Option<Rect>, board: Option<Rect>, there: [bool; 4]) -> Layout {
     let k = (w / PHONE.x).min(h / PHONE.y).clamp(GROW_MIN, GROW_MAX);
     let m = EDGE * k;
     let fire = Vec2::new(w - m - FIRE_IN.x * k, h - m - FIRE_IN.y * k);
@@ -213,11 +261,23 @@ pub fn layout(w: f32, h: f32, ui: f32, gren: Option<Rect>, board: Option<Rect>) 
     if let Some(b) = board {
         put(Pad::Scores, Shape::Box(b));
     }
+    let hand = |i: usize| Rect::from_center_size(fire + HANDS_AT[i] * k, Vec2::splat(HAND * k));
+    let foot = Vec2::new(w * 0.5, h) + OFFER_AT * k;
+    let offer = |side: f32| {
+        let x = side * (OFFER.x + OFFER_GAP) * 0.5 * k;
+        Rect::from_center_size(foot + Vec2::new(x, -OFFER.y * 0.5 * k), OFFER * k)
+    };
+    let cards = [hand(0), hand(1), offer(-1.0), offer(1.0)];
+    for i in (0..CARDS.len()).filter(|&i| there[i]) {
+        put(CARDS[i], Shape::Box(cards[i]));
+    }
     Layout {
         pads,
         stick_home: Vec2::new(m + STICK_IN.x * k, h - m - STICK_IN.y * k),
         stick_r: STICK_R * k,
         split: w * SPLIT,
+        cards,
+        k,
     }
 }
 
@@ -229,7 +289,10 @@ impl Layout {
         for (i, s) in self.pads.iter().enumerate() {
             let near = match s {
                 Some(Shape::Round { at, r }) => p.distance(*at) / (r * HIT),
-                Some(Shape::Box(b)) if b.inflate(ZONE_SLOP).contains(p) => 0.5,
+                // Two cards lie nearer each other than a finger's slop:
+                // the one it is on, not the first.
+                Some(Shape::Box(b)) if b.contains(p) => 0.4,
+                Some(Shape::Box(b)) if b.inflate(ZONE_SLOP).contains(p) => 0.6,
                 _ => continue,
             };
             if near <= 1.0 && best.is_none_or(|(b, _)| near < b) {
@@ -451,7 +514,7 @@ pub fn read(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<(Entity, &Window), With<PrimaryWindow>>,
     ui: Res<UiScale>,
-    zones: Zones,
+    (zones, link): (Zones, NonSend<crate::LinkRes>),
     (screen, in_match): (Res<State<Screen>>, Option<Res<crate::front::InMatch>>),
     mut next: ResMut<NextState<Screen>>,
     mut wheel: MessageWriter<MouseWheel>,
@@ -474,7 +537,8 @@ pub fn read(
         let slot = if is_gren { &mut gren } else { &mut board };
         *slot = Some(slot.map_or(r, |s| s.union(r)));
     }
-    touch.lay = layout(win.width(), win.height(), ui.0, gren, board);
+    let cards = crate::cards::there(link.0.session());
+    touch.lay = layout(win.width(), win.height(), ui.0, gren, board, cards);
     touch.begin(live);
     for f in fingers.read() {
         // The first finger down in a match plays already.
@@ -612,13 +676,23 @@ fn draw(
                     Some(Shape::Box(b)) => place(&mut n, b.center(), b.size() + ZONE_SLOP, ui),
                     None => {}
                 }
+                let display = if lay.pads[i].is_some() {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+                if n.display != display {
+                    n.display = display;
+                }
                 let down = touch.is_down(p);
                 let f = face(p, s, &seen);
-                let zone = matches!(p, Pad::GrenSwitch | Pad::Scores);
+                let zone = p.zone();
                 let (fill, rim) = match (p, down) {
                     (Pad::Fire, true) => (FIRE_DOWN, FIRE_EDGE),
                     (Pad::Fire, false) => (FACE, FIRE_EDGE),
                     (_, true) => (FACE_DOWN, EDGE_ON),
+                    // A card has an edge of its own.
+                    _ if p.card() => (Color::NONE, Color::NONE),
                     _ if zone => (Color::NONE, ZONE_EDGE),
                     _ if f.lit => (FACE, crate::ui::MARK),
                     _ if f.on => (FACE, EDGE_ON),
@@ -719,7 +793,7 @@ fn spawn(commands: &mut Commands, lay: &Layout, ui: f32) {
                 ..default()
             },
         };
-        let zone = matches!(p, Pad::GrenSwitch | Pad::Scores);
+        let zone = p.zone();
         let mut e = commands.spawn((
             ChildOf(root),
             Part::Pad(*p),
@@ -757,7 +831,7 @@ mod tests {
     fn phone() -> Touch {
         Touch {
             on: true,
-            lay: layout(PHONE.x, PHONE.y, 0.54, None, None),
+            lay: layout(PHONE.x, PHONE.y, 0.54, None, None, [false; 4]),
             ..default()
         }
     }
@@ -777,6 +851,9 @@ mod tests {
         t.end();
     }
 
+    /// The crosshair's reach from the middle, px.
+    const RETICLE: f32 = 12.0;
+
     /// Every button is on the screen and none sits on another's face.
     #[test]
     fn the_buttons_fit_and_dont_overlap() {
@@ -787,7 +864,7 @@ mod tests {
             (1180.0, 820.0),
             (1280.0, 720.0),
         ] {
-            let lay = layout(w, h, 0.5, None, None);
+            let lay = layout(w, h, 0.5, None, None, [true; 4]);
             let rounds: Vec<(Pad, Vec2, f32)> = PADS
                 .iter()
                 .zip(lay.pads)
@@ -806,6 +883,25 @@ mod tests {
                     if p != q {
                         assert!(at.distance(bt) > r + br, "{p:?} on {q:?} at {w}x{h}");
                     }
+                }
+            }
+            // The cards, clear of them, of each other, of the crosshair and
+            // of the stick at rest.
+            let mid = Rect::from_center_size(Vec2::new(w, h) * 0.5, Vec2::splat(2.0 * RETICLE));
+            for (i, c) in lay.cards.iter().enumerate() {
+                let near = |at: Vec2| at.distance(at.clamp(c.min, c.max));
+                assert!(c.max.y <= h, "{:?} off a {w}x{h} screen", CARDS[i]);
+                for &(q, at, r) in &rounds {
+                    assert!(near(at) > r, "{:?} on {q:?} at {w}x{h}", CARDS[i]);
+                }
+                assert!(near(lay.stick_home) > lay.stick_r);
+                assert!(
+                    c.intersect(mid).is_empty(),
+                    "{:?} on the crosshair at {w}x{h}",
+                    CARDS[i]
+                );
+                for o in &lay.cards[i + 1..] {
+                    assert!(c.intersect(*o).is_empty(), "cards on each other at {w}x{h}");
                 }
             }
             let s = lay.stick_home;
@@ -906,11 +1002,36 @@ mod tests {
         assert!(stick_of(Vec2::new(55.0, 0.0), 60.0).abs_diff_eq(Vec2::X, 1e-6));
     }
 
+    /// A card is a button while it is there, and its place turns the view
+    /// when it isn't; a finger between two takes the one it is on.
+    #[test]
+    fn a_card_is_pressed_only_while_it_is_there() {
+        let mut t = phone();
+        let at = t.lay.cards.map(|c| c.center());
+        frame(&mut t, &[(1, TouchPhase::Started, at[1])]);
+        assert_eq!(t.just(), 0);
+        assert!(t.tapped, "the view's");
+        t.lay = layout(PHONE.x, PHONE.y, 0.54, None, None, [true; 4]);
+        for (i, a) in [Action::CardA, Action::CardB, Action::PickA, Action::PickB]
+            .into_iter()
+            .enumerate()
+        {
+            let c = t.lay.cards[i];
+            for x in [c.min.x + 1.0, at[i].x, c.max.x - 1.0] {
+                let p = Vec2::new(x, at[i].y);
+                frame(&mut t, &[(9, TouchPhase::Started, p), (9, TouchPhase::Ended, p)]);
+                assert_eq!(t.just(), bit(a), "{a:?} at {p}");
+            }
+        }
+    }
+
     #[test]
     fn the_prompts_name_the_buttons() {
         let b = Binds::default();
         let mut t = phone();
         assert_eq!(key(&b, &t, Action::Use), "USE");
+        assert_eq!(key(&b, &t, Action::PickA), "TAP LEFT");
+        assert_eq!(key(&b, &t, Action::CardB), "TAP CARD 2");
         t.on = false;
         assert_eq!(key(&b, &t, Action::Use), "E");
     }

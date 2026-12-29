@@ -24,9 +24,11 @@
 //!   grenades bouncing.
 //! - **The match:** the countdown's ticks and its start; wind on a big map,
 //!   the sea as we near it, a hum in an arena.
+//! - **Siege:** the alarm of our rings, a break, the towers, the minions and
+//!   the cards (`siege.rs`).
 //! - **The menus:** a button come onto or pressed, a match found, an invite.
 //!
-//! All of it is ours (`tools/sfx.mjs`). The announcer is apart: our voiced
+//! All of it is ours (`tools/sfx.mjs`, `tools/siege_sfx.py`). The announcer is apart: our voiced
 //! medals and its lines about the match (the mode, a flag, the lead, the clock's
 //! last calls, a betrayal, the end), one at a time (`assets/sound/voice`,
 //! `tools/voice.mjs`), a newer rung of a ladder taking the place of one still
@@ -40,6 +42,10 @@
 //! one-shots itself from [`Cues`], on its own frame clock (`film/mix.rs`).
 
 use bevy::prelude::*;
+
+#[cfg(test)]
+mod hear;
+mod siege;
 
 /// This frame's events, for the ear (`happened` in lib.rs fills it).
 #[derive(Resource, Default)]
@@ -55,7 +61,14 @@ impl Plugin for SoundPlugin {
             .add_systems(
                 Update,
                 // After the trucks: their sounds this frame (`look/truck.rs`).
-                (menus, decide.after(crate::happened).after(crate::look::truck::husks)).chain(),
+                (
+                    menus,
+                    decide
+                        .after(crate::happened)
+                        .after(crate::siege::read)
+                        .after(crate::look::truck::husks),
+                )
+                    .chain(),
             );
         #[cfg(any(target_arch = "wasm32", feature = "sound"))]
         on::build(app);
@@ -198,7 +211,10 @@ const SLOT_FIRE: u8 = SLOT_SKID + 1;
 /// The sea, and an arena's hum.
 const SLOT_SURF: u8 = SLOT_FIRE + 1;
 const SLOT_ROOM: u8 = SLOT_SURF + 1;
-const SLOT_PROJ: u8 = SLOT_ROOM + 1;
+/// Siege's overload at the nearest ring, and our hook's line drawing in.
+const SLOT_WHINE: u8 = SLOT_ROOM + 1;
+const SLOT_REEL: u8 = SLOT_WHINE + 1;
+const SLOT_PROJ: u8 = SLOT_REEL + 1;
 const PROJ_LOOPS: usize = mix::LOOPS - SLOT_PROJ as usize;
 
 /// A remote fighter, as last heard.
@@ -308,6 +324,7 @@ pub struct Ear {
     surf_gain: f32,
     surf_want: f32,
     surf_look: f32,
+    siege: siege::SiegeEar,
     /// The announcer's lines about the match waiting, said before a medal,
     /// and how many it has said, all told.
     lines: Vec<&'static str>,
@@ -512,16 +529,11 @@ impl Ear {
     fn chance(&mut self, pct: u8) -> bool {
         self.roll(100) < pct
     }
-    /// A line about the match for the announcer; news of the lead takes
-    /// the place of older news of it still waiting.
+    /// A line about the match for the announcer ([`queue`]), if it is
+    /// recorded.
     fn say(&mut self, line: &'static str) {
-        let lead = |l: &str| l.ends_with("_lead");
-        match self.lines.iter_mut().find(|q| lead(q) && lead(line)) {
-            Some(q) => *q = line,
-            None => self.lines.push(line),
-        }
-        if self.lines.len() > VOICE_WAIT {
-            self.lines.remove(0);
+        if recorded(line) {
+            queue(&mut self.lines, line);
         }
     }
     fn clip(&self, name: &str) -> Option<u16> {
@@ -723,6 +735,30 @@ pub fn names() -> Vec<String> {
         "spawn_0",
         "tick_0",
         "go_0",
+        "siege_alarm_0",
+        "siege_push_0",
+        "siege_lost_0",
+        "siege_won_0",
+        "siege_whine_0",
+        "gen_break_0",
+        "core_open_0",
+        "core_break_0",
+        "sudden_horn_0",
+        "wave_call_0",
+        "card_offer_0",
+        "card_take_0",
+        "card_ready_0",
+        "card_wait_0",
+        "grapple_shot_0",
+        "grapple_bite_0",
+        "grapple_reel_0",
+        "card_leap_0",
+        "rewind_out_0",
+        "rewind_back_0",
+        "card_shock_0",
+        "bird_call_0",
+        "bird_fly_0",
+        "bird_burst_0",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -761,6 +797,9 @@ pub fn names() -> Vec<String> {
         ("shield_hit", 3),
         ("tink", 3),
         ("sword_swing", 2),
+        ("tower_needle", 3),
+        ("minion_shot", 3),
+        ("minion_end", 2),
     ] {
         for k in 0..n {
             names.push(format!("{base}_{k}"));
@@ -844,11 +883,12 @@ pub fn decide(
     mut trucks: ResMut<crate::look::truck::HullSound>,
     gen: Option<Res<crate::front::LinkGen>>,
     cover: Res<crate::loading::Cover>,
+    rings: Res<crate::siege::Siege>,
 ) {
     let ear = &mut *ear;
     ear.cues.clear();
     cues.0.clear();
-    ear.filming = film.is_some();
+    ear.filming = film.is_some() || cfg!(test);
     ear.world = settings.effects;
     let volume = if film.is_some() { 0.0 } else { settings.master * LIVE };
     if volume != ear.volume {
@@ -880,6 +920,7 @@ pub fn decide(
             ear.hulls = [Hull::default(); MAX_VEHICLES];
             ear.rounds.clear();
             ear.bodies = [Body::default(); MAX_FIGHTERS];
+            ear.siege = siege::SiegeEar::default();
         }
         ear.heard_of = of;
         if !here {
@@ -909,6 +950,7 @@ pub fn decide(
     };
 
     events(ear, &ears, &heard.0, me);
+    siege::events(ear, &ears, &heard.0, me, dt);
     own_body(ear, &ears, &f, feet, dt, look.level);
     everyone(ear, &ears, &seen.others, dt);
 
@@ -974,7 +1016,13 @@ pub fn decide(
     rounds(ear, &ears, s.core.latest());
     // Under the loading overlay the countdown isn't heard yet (nor the
     // room): the announcer calls the match as it lifts.
-    if !cover.up {
+    if cover.up {
+        siege::covered(ear);
+    } else {
+        let playing = s.core.phase() == sim::world::Phase::Playing;
+        siege::hands(ear, &ears, &f, playing);
+        siege::rings(ear, &ears, &rings, dt, playing);
+        // Last: the end it calls is said over nothing still waiting.
         the_match(ear, &s.core, s.core.map.terrain.is_some());
     }
     surf(ear, &ears, dt);
@@ -1109,7 +1157,7 @@ fn drop_still_moves(ear: &mut Ear) {
 const VOICE_WAIT: usize = 4;
 /// What the announcer says about the match, past the medals (recorded:
 /// `tools/voice.sh cut`).
-const LINES: [&str; 19] = [
+const LINES: [&str; 26] = [
     "slayer",
     "free_for_all",
     "team_slayer",
@@ -1129,9 +1177,97 @@ const LINES: [&str; 19] = [
     "game_over_you_lose",
     "betrayal",
     "betrayed",
+    "siege",
+    "generator_under_attack",
+    "generator_lost",
+    "generator_destroyed",
+    "core_exposed",
+    "defend_the_core",
+    "sudden_death",
 ];
+// The lines recorded: `VOICE`, the files in `assets/sound/voice` as the build
+// found them (`build.rs`), sorted. One that isn't there is never asked for;
+// record it, build, and it is said.
+include!(concat!(env!("OUT_DIR"), "/voice.rs"));
+
+/// Whether the announcer's `line` is in this build.
+fn recorded(line: &str) -> bool {
+    VOICE.binary_search(&line).is_ok()
+}
+
+/// How a line about the match waits: an attack's behind everything and only
+/// while there is nothing worse to say, what has changed for good (a break,
+/// a core open, sudden death) before the rest, in the order it came.
+fn rank(line: &str) -> u8 {
+    match line {
+        "generator_under_attack" => 0,
+        "generator_lost" | "generator_destroyed" | "core_exposed" | "defend_the_core" | "sudden_death" => 2,
+        _ => 1,
+    }
+}
+
+/// `line` onto those waiting: news of the lead takes the place of older news
+/// of it, Siege's news goes before what isn't ([`rank`]), and past
+/// [`VOICE_WAIT`] the oldest of the least goes.
+fn queue(lines: &mut Vec<&'static str>, line: &'static str) {
+    let lead = |l: &str| l.ends_with("_lead");
+    if let Some(q) = lines.iter_mut().find(|q| lead(q) && lead(line)) {
+        *q = line;
+        return;
+    }
+    let r = rank(line);
+    if lines.contains(&line) && r != 1 || r == 0 && lines.iter().any(|l| rank(l) == 2) {
+        return;
+    }
+    if r == 2 {
+        lines.retain(|l| rank(l) > 0);
+    }
+    let at = lines.iter().rposition(|l| rank(l) >= r).map_or(0, |i| i + 1);
+    lines.insert(at, line);
+    if lines.len() > VOICE_WAIT {
+        let least = lines.iter().map(|l| rank(l)).min();
+        if let Some(i) = lines.iter().position(|l| Some(rank(l)) == least) {
+            lines.remove(i);
+        }
+    }
+}
 /// The clock's last calls: seconds left, and the line.
 const CALLS: [(u32, &str); 2] = [(60, "one_minute"), (30, "thirty_seconds")];
+
+/// The announcer's level, and a breath between two of his lines, seconds.
+const VOICE_GAIN: f32 = 1.3;
+const VOICE_GAP_S: f32 = 0.15;
+
+/// The announcer says his next line at `now` once the last is done
+/// (`until`): one about the match before a medal of those waiting
+/// (`medals`, oldest first). What he says, if he does.
+#[cfg_attr(not(any(test, target_arch = "wasm32", feature = "sound")), allow(dead_code))]
+fn speak(ear: &mut Ear, medals: &mut Vec<u8>, until: &mut f32, now: f32) -> Option<String> {
+    if now < *until {
+        return None;
+    }
+    let (name, of_match) = if !ear.lines.is_empty() {
+        (ear.lines.remove(0).to_string(), true)
+    } else if !medals.is_empty() {
+        (proto::medal::slug(medals.remove(0)), false)
+    } else {
+        return None;
+    };
+    let clip = ear.clip(&format!("voice/{name}"))?;
+    if of_match {
+        ear.said = ear.said.wrapping_add(1);
+    }
+    *until = now + ear.secs[clip as usize] + VOICE_GAP_S;
+    // The level it had through Bevy, in both ears: the mixer's master
+    // carries the player's volume and LIVE already.
+    let gain = VOICE_GAIN * MASTER / LIVE * core::f32::consts::SQRT_2;
+    ear.cmds.push(Cmd::Play {
+        clip,
+        at: Place::centre(gain),
+        delay: 0,
+    });
+    Some(name)
+}
 
 /// The announcer's lines, by name: the voiced medals, then the match's.
 fn voices() -> impl Iterator<Item = String> {
@@ -1139,6 +1275,7 @@ fn voices() -> impl Iterator<Item = String> {
         .filter(|id| proto::medal::info(*id).voiced)
         .map(proto::medal::slug)
         .chain(LINES.iter().map(|l| l.to_string()))
+        .filter(|n| recorded(n))
         .map(|n| format!("voice/{n}"))
 }
 
@@ -1161,7 +1298,9 @@ pub const MENUS: [&str; 4] = ["ui_hover_0", "ui_click_0", "match_found_0", "invi
 
 /// What the announcer calls a match as its countdown starts.
 fn mode_line(r: &sim::world::Rules) -> &'static str {
-    if r.ctf {
+    if r.siege {
+        "siege"
+    } else if r.ctf {
         "capture_the_flag"
     } else if r.gun_game {
         "gun_game"
@@ -1361,6 +1500,10 @@ fn events(ear: &mut Ear, ears: &Ears, list: &[proto::EventState], me: u8) {
                     let secs = 0.04 + k as f32 * 0.07 + ear.roll(4) as f32 * 0.01;
                     ear.at_rate(ears, &n, at, 0.5, SMALL, secs, rate);
                 }
+            }
+            // Siege's frost bird: ice, not fire.
+            k if k == Kind::Blast as u8 && e.c == sim::events::Cause::Bird as u16 => {
+                ear.at(ears, "bird_burst_0", at, BLAST_GAIN, BLAST);
             }
             k if k == Kind::Blast as u8 => {
                 let n = ear.take("blast", 3);
@@ -1679,6 +1822,8 @@ fn everyone(ear: &mut Ear, ears: &Ears, others: &[Drawn], dt: f32) {
 const STICKY_GAIN: f32 = 1.8;
 const STICKY_CLIMB: f32 = 0.5;
 const STICKY_WHINE_GAIN: f32 = 0.7;
+/// The frost bird's wings.
+const BIRD_FLY_GAIN: f32 = 0.9;
 /// A charged bolt in flight: the same sizzle, lower.
 const ORB_SIZZLE_GAIN: f32 = 1.4;
 const ORB_SIZZLE_RATE: f32 = 0.72;
@@ -1695,6 +1840,7 @@ fn rounds(ear: &mut Ear, ears: &Ears, snap: &proto::Snapshot) {
     const LOB: u8 = 5;
     const CANNON: u8 = 6;
     const STICKY: u8 = 7;
+    const BIRD: u8 = 8;
     let fresh = snap.tick != ear.snap_tick;
     if fresh {
         let gap = (snap.tick.wrapping_sub(ear.snap_tick)).min(TICK_HZ) as f32 / TICK_HZ as f32;
@@ -1770,7 +1916,7 @@ fn rounds(ear: &mut Ear, ears: &Ears, snap: &proto::Snapshot) {
     // The roar of what flies under its own power.
     for k in 0..ear.rounds.len() {
         let r = ear.rounds[k];
-        if r.kind != ROCKET && r.kind != CANNON && r.kind != STICKY && r.kind != CHARGED {
+        if r.kind != ROCKET && r.kind != CANNON && r.kind != STICKY && r.kind != CHARGED && r.kind != BIRD {
             continue;
         }
         let slot = match r.slot {
@@ -1790,6 +1936,7 @@ fn rounds(ear: &mut Ear, ears: &Ears, snap: &proto::Snapshot) {
                 1.0 + STICKY_CLIMB * (r.stuck / STICKY_FUSE_S).min(1.0),
             ),
             CHARGED => ("sticky_sizzle_0", ORB_SIZZLE_GAIN, ORB_SIZZLE_RATE),
+            BIRD => ("bird_fly_0", BIRD_FLY_GAIN, 1.0),
             _ => ("rocket_fly_0", 0.8, 1.0),
         };
         ear.hold(
@@ -1857,7 +2004,9 @@ fn the_match(ear: &mut Ear, net: &NetCore, big: bool) {
             .max();
         if let Some(best) = best {
             let now = mine.cmp(&best);
-            if let Some(line) = lead_line(ear.standing, now) {
+            // Siege's score is generators, each called as it goes.
+            let called = net.rules.siege && recorded("generator_destroyed");
+            if let Some(line) = lead_line(ear.standing, now).filter(|_| !called) {
                 ear.say(line);
             }
             ear.standing = Some(now);
@@ -1975,9 +2124,10 @@ pub mod on {
     use std::collections::BTreeMap;
 
     use bevy::prelude::*;
-    use mix::{Cmd, Place};
+    #[cfg(not(target_arch = "wasm32"))]
+    use mix::Cmd;
 
-    use super::{Ear, MASTER, VOICE_WAIT};
+    use super::{Ear, VOICE_WAIT};
 
     #[cfg(not(target_arch = "wasm32"))]
     pub use desktop::Sound;
@@ -1987,9 +2137,6 @@ pub mod on {
     /// Milliseconds a frame spends handing clips over (decoding them, on the
     /// desktop), past the first.
     const HAND_MS: f32 = 3.0;
-    const VOICE_GAIN: f32 = 1.3;
-    /// A breath between two of the announcer's lines.
-    const VOICE_GAP_S: f32 = 0.15;
     /// The theme (`assets/sound/music/intro.ogg`: the track as it came, its
     /// silent lead-in off, Vorbis at `-q:a 4`), against the master volume,
     /// and how long it takes to come and to go.
@@ -2109,33 +2256,9 @@ pub mod on {
             ear.say(line);
         }
         // Nothing said under the loading overlay: it waits for the match.
-        let now = time.elapsed_secs();
-        if now < *until || cover.up {
-            return;
+        if !cover.up {
+            super::speak(&mut ear, voice, until, time.elapsed_secs());
         }
-        // A line about the match goes before a medal.
-        let (name, of_match) = if !ear.lines.is_empty() {
-            (ear.lines.remove(0).to_string(), true)
-        } else if !voice.is_empty() {
-            (md::slug(voice.remove(0)), false)
-        } else {
-            return;
-        };
-        let Some(clip) = ear.clip(&format!("voice/{name}")) else {
-            return;
-        };
-        if of_match {
-            ear.said = ear.said.wrapping_add(1);
-        }
-        *until = now + ear.secs[clip as usize] + VOICE_GAP_S;
-        // The level it had through Bevy, in both ears: the mixer's master
-        // carries the player's volume and LIVE already.
-        let gain = VOICE_GAIN * MASTER / super::LIVE * core::f32::consts::SQRT_2;
-        ear.cmds.push(Cmd::Play {
-            clip,
-            at: Place::centre(gain),
-            delay: 0,
-        });
     }
 
     /// The desktop: the mixer as a Bevy audio source, its clips decoded here.
@@ -2398,7 +2521,7 @@ pub mod on {
 mod tests {
     use core::cmp::Ordering;
 
-    use super::{flag_line, lead_line, mode_line};
+    use super::{flag_line, lead_line, mode_line, names, queue, recorded, voices, Ear, VOICE_WAIT};
     use sim::world::Rules;
 
     #[test]
@@ -2410,6 +2533,7 @@ mod tests {
         );
         assert_eq!(mode_line(&ctf), "capture_the_flag");
         assert_eq!(flag_line(3), "flag_captured");
+        assert_eq!(mode_line(&Rules::siege()), "siege");
     }
 
     #[test]
@@ -2425,6 +2549,38 @@ mod tests {
         }
         let (taken, tied, lost) = (Some("taken_lead"), Some("tied_for_lead"), Some("lost_lead"));
         assert_eq!(said, [None, taken, None, tied, lost, None, None, tied, taken]);
+    }
+
+    /// Every cut asked for is there, and a line whose file isn't in the build is
+    /// never fetched and never waits.
+    #[test]
+    fn a_line_not_recorded_is_never_asked_for() {
+        for n in names().into_iter().chain(voices()) {
+            assert!(std::path::Path::new(&format!("assets/sound/{n}.ogg")).exists(), "{n}");
+        }
+        assert!(recorded("slayer") && voices().any(|n| n == "voice/slayer"));
+        let mut ear = Ear::new();
+        ear.say("a line nobody has said");
+        assert!(ear.lines.is_empty());
+        ear.say("slayer");
+        assert_eq!(ear.lines, ["slayer"]);
+    }
+
+    #[test]
+    fn a_break_goes_before_what_can_wait() {
+        let mut q = Vec::new();
+        for l in ["generator_under_attack", "one_minute", "taken_lead"] {
+            queue(&mut q, l);
+        }
+        assert_eq!(q, ["one_minute", "taken_lead", "generator_under_attack"]);
+        queue(&mut q, "generator_lost");
+        queue(&mut q, "defend_the_core");
+        // The attack it came of is no news now, nor the next one yet.
+        queue(&mut q, "generator_under_attack");
+        assert_eq!(q, ["generator_lost", "defend_the_core", "one_minute", "taken_lead"]);
+        queue(&mut q, "sudden_death");
+        assert_eq!(q.len(), VOICE_WAIT);
+        assert_eq!(q[2..], ["sudden_death", "taken_lead"]);
     }
 
     /// The announcer waits a line out by this: it must read the file's own

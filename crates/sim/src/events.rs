@@ -55,6 +55,10 @@ pub enum Kind {
     /// Siege: node `b` fired a needle from `pos` to `end`, at seat `a`
     /// (`part` 0) or at minion `a` (`part` 1).
     Tower,
+    /// Siege: `a` played card `c` (`card::GRAPPLE` and the rest) at `pos`,
+    /// its feet; a grapple's `end` is where its hook bit. A rewind is two:
+    /// `part` 0 where it left from, 2 where it came back to.
+    Card,
 }
 
 impl Kind {

@@ -470,6 +470,26 @@ pub fn card_words(st: &HudState, teams: bool, me: u8, d: hud::Death) -> (String,
     if d.head {
         what.push_str("  \u{b7}  HEADSHOT");
     }
+    // Siege's: nobody's kill, and no doing of ours. Theirs, whichever side
+    // that is; a generator's or a core's, which, and what to do about it.
+    if let Some(it) = crate::tally::no_ones(d.cause).filter(|_| d.killer == me) {
+        let tower = d.cause == sim::events::Cause::Tower as u16;
+        let tip = if tower {
+            "IT SHOOTS MINIONS FIRST: GO IN BEHIND YOURS"
+        } else {
+            ""
+        };
+        let it = match st.needled.filter(|_| tower) {
+            Some((n, _)) => format!("THEIR {}", crate::siege::name(n as usize)),
+            None => it.to_uppercase(),
+        };
+        return (
+            format!("{} BY", crate::tally::verb(d.cause).to_uppercase()),
+            it,
+            st.side(me).map(|t| t ^ 1).filter(|_| teams),
+            tip.into(),
+        );
+    }
     if d.killer == me {
         let fell = d.cause == sim::events::Cause::Fall as u16;
         let line = if fell { "FELL TO YOUR DEATH" } else { "SUICIDE" };
@@ -559,9 +579,11 @@ pub fn card(
         }
     }
     let (verb, name, side, how) = card_words(&st, core.rules.teams, core.slot, d);
+    // Our own doing: nobody's colour.
+    let own = d.killer == core.slot && side.is_none();
     if *shown != Some(d) {
         *shown = Some(d);
-        let ink = if d.killer == core.slot { ui::TITLE } else { colour(side) };
+        let ink = if own { ui::TITLE } else { colour(side) };
         for mut g in &mut rules {
             *g = rule(ink.with_alpha(0.8));
         }
@@ -590,10 +612,7 @@ pub fn card(
     for (k, mut t, mut c) in &mut texts {
         let (v, ink) = match k {
             CardText::Verb => (verb.as_str(), ui::DIM),
-            CardText::Name => (
-                name.as_str(),
-                if d.killer == core.slot { ui::TITLE } else { colour(side) },
-            ),
+            CardText::Name => (name.as_str(), if own { ui::TITLE } else { colour(side) }),
             CardText::How => (how.as_str(), ui::DIM),
             CardText::Respawn => (respawn.as_str(), INK),
         };
@@ -789,5 +808,19 @@ mod tests {
         st.set_seat_side(3, 1);
         let (verb, _, side, _) = card_words(&st, true, 0, d(3, sniper, false));
         assert_eq!((verb.as_str(), side), ("BETRAYED BY", Some(1)));
+        // A tower's and a minion's kills are told as our own seat's, and are
+        // the other side's.
+        let by = |cause: sim::events::Cause, killer| card_words(&st, true, 0, d(killer, cause as u16, false));
+        let (verb, name, side, how) = by(sim::events::Cause::Tower, 0);
+        assert_eq!(
+            (verb.as_str(), name.as_str(), side),
+            ("SHOT BY", "A GENERATOR", Some(0))
+        );
+        assert!(how.contains("MINIONS FIRST"), "{how}");
+        let (verb, name, ..) = by(sim::events::Cause::Minion, 0);
+        assert_eq!((verb.as_str(), name.as_str()), ("SHOT DOWN BY", "A MINION"));
+        st.set_seat_side(3, 0);
+        let (verb, _, _, how) = card_words(&st, true, 0, d(3, sim::events::Cause::Bird as u16, false));
+        assert_eq!((verb.as_str(), how.as_str()), ("FROZEN BY", "FROST BIRD"));
     }
 }

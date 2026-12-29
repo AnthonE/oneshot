@@ -174,6 +174,7 @@ fn snapshot() -> Snapshot {
     // Siege: red's first generator broken, its second half overloaded and
     // contested, blue's core being wound back.
     s.n_nodes = sim::consts::SIEGE_NODES as u8;
+    s.pushed = [192, 75];
     s.nodes[0] = NodeState {
         broken: true,
         load: NODE_LOAD_MAX,
@@ -465,6 +466,9 @@ fn msgs() -> Vec<Msg> {
             damage: 4321,
             taken: 1789,
             best_spree: 11,
+            gens: 2,
+            ring_s: 141,
+            cards: 17,
             best_multi: 3,
             medals: {
                 let mut m = [0u8; medal::COUNT];
@@ -776,13 +780,13 @@ fn the_bytes_match_their_goldens() {
     got.push(fnv(&buf[..n]));
     let want: &[u64] = &[
         0xb287_47c7_3c1e_0efc,
-        0xe43b_5bca_bba3_715d,
-        0xc9ff_38f4_8ccb_6ac6,
-        0x8ebc_36b9_e70c_9112,
+        0x268181322568ac6b,
+        0xcc3fd3eb56a6d117,
+        0x9dc410f6027600f1,
         0x7ebe_34b8_2c10_f2d0,
         0xec88_5efc_d9ac_e183,
         0x0f4a_a0e7_f967_a718,
-        0x3836_d892_49c3_8801,
+        0xa219df092508c6a6,
         0x0835_ec07_b4ee_4fb0,
         0x27e4_471c_ac0a_7864,
         0x0294_d707_7d31_6639,
@@ -794,7 +798,7 @@ fn the_bytes_match_their_goldens() {
         0x0862_2707_b513_eedc,
         0xdfb3_0ed7_79ac_056f,
         0x26d2_6718_97d8_1f69,
-        0xcf3f_7643_a904_811f,
+        0x7a898b6479071ef8,
         0x4627_86ee_7e74_8b4f,
         0x84e5_706c_e958_be03,
         0x519c_8b9c_47dc_7be6,

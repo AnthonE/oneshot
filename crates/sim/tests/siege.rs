@@ -16,7 +16,7 @@ use sim::geom::V3;
 use sim::input::*;
 use sim::map::Map;
 use sim::nav::Nav;
-use sim::world::{Phase, Rules, World, NODE_CONTESTED, NODE_FALLING, NODE_RISING, NO_WINNER};
+use sim::world::{in_ring, Phase, Rules, World, NODE_CONTESTED, NODE_FALLING, NODE_RISING, NO_WINNER};
 
 const NO_LAG: [u32; MAX_FIGHTERS] = [0; MAX_FIGHTERS];
 /// Red's generators along z at x = -30, its core at -40; blue's mirrored.
@@ -228,14 +228,19 @@ fn time_runs_out_and_it_is_sudden_death_with_every_core_open() {
     assert_eq!(w.winner, 0);
 
     // Nobody settles it: over at the end of sudden death, the side that
-    // broke more ahead. Blue loaded red's generator a little; nobody broke
-    // one: a draw.
-    let mut w = quiet_with(rules);
-    for _ in 0..ticks(2_000) + ticks(SIEGE_SUDDEN_DEATH_MS) + 2 {
-        idle(&mut w);
+    // broke more ahead; level, the side that spent longer in the other's
+    // rings; nobody in any, a draw.
+    for (reds, blues, want) in [(0, 0, NO_WINNER), (900, 600, 0), (300, 600, 1)] {
+        let mut w = quiet_with(rules);
+        for t in 0..ticks(2_000) + ticks(SIEGE_SUDDEN_DEATH_MS) + 2 {
+            w.fighters[0].body.pos = if t < reds { at[BLUE_CORE - 1] } else { AWAY };
+            w.fighters[1].body.pos = if t < blues { at[0] } else { AWAY };
+            idle(&mut w);
+        }
+        assert_eq!(w.phase, Phase::Over);
+        assert_eq!(w.score[..2], [0, 0], "nothing broken");
+        assert_eq!(w.winner, want, "red pushed {reds} ticks, blue {blues}: {:?}", w.pushed);
     }
-    assert_eq!(w.phase, Phase::Over);
-    assert_eq!(w.winner, NO_WINNER);
 }
 
 #[test]
@@ -306,12 +311,12 @@ fn waves_come_out_walk_to_the_enemy_generator_count_in_its_ring_and_die_to_a_rif
     assert_eq!(out, 2 * MINION_WAVE, "a wave a side");
     assert!(w.minions.iter().filter(|m| m.alive).all(|m| m.hp == MINION_HP));
     // Even waves trade in the middle; with blue's cleared (a player's
-    // work), red's walks on to blue's first generator and stands in it.
+    // work), red's walks on to the generator red pushes and stands in it.
     for m in w.minions[MINION_SIDE..].iter_mut() {
         m.alive = false;
     }
     w.wave_in = u32::MAX;
-    let blue_gen = SIEGE_GENS + 1;
+    let blue_gen = push_target(&w, 0);
     let mut seen_rising = false;
     for _ in 0..ticks(40_000) {
         w.step(&[Input::default(); MAX_FIGHTERS], &NO_LAG);
@@ -357,6 +362,72 @@ fn waves_come_out_walk_to_the_enemy_generator_count_in_its_ring_and_die_to_a_rif
     }
     assert!(dead, "a rifle killed it: {:?}", w.minions[j]);
     assert_eq!(w.fighters[0].kills, 0, "a minion is no kill");
+}
+
+/// Nobody comes back with a machine in their face: all of a base's core.
+#[test]
+fn nobody_spawns_in_a_machine() {
+    for map in [3, 9].map(|id| sim::map::by_id(id).unwrap()) {
+        let at = map.siege.expect("Siege's nodes");
+        let mut w = World::new(map, Rules::siege(), 1, (5, 6));
+        for _ in 0..20 {
+            for s in 0..MAX_FIGHTERS {
+                w.seat(s, (s & 1) as u8);
+                let p = w.fighters[s].body.pos;
+                let near = at.iter().map(|n| (p - *n).len()).fold(f32::INFINITY, f32::min);
+                assert!(near >= SPAWN_NODE_M, "map {}: {near} m off one, at {p:?}", w.map.id);
+            }
+        }
+    }
+}
+
+/// A wave gets there: on every map with the nodes, each side's walks to each
+/// thing it may be sent to, their core last, and stands in its ring. Nobody
+/// is about and the towers are held off, so it is the ground alone that
+/// could stop it.
+#[test]
+fn a_wave_gets_to_every_ring_on_every_map() {
+    std::thread::scope(|on| {
+        for (id, side) in [(3, 0), (3, 1), (9, 0), (9, 1)] {
+            on.spawn(move || (0..=CORE).for_each(|k| a_wave_gets_there(id, side, k)));
+        }
+    });
+}
+
+fn a_wave_gets_there(id: u8, side: usize, k: usize) {
+    let map = sim::map::by_id(id).unwrap();
+    let at = map.siege.expect("Siege's nodes");
+    let mut w = World::new(map, Rules::siege(), 1, (5, 6));
+    let theirs = (side ^ 1) * (CORE + 1);
+    for j in 0..CORE {
+        w.nodes[theirs + j].broken = j != k;
+    }
+    assert_eq!(push_target(&w, side), theirs + k);
+    // Two waves of them, not one who was lucky: a rock on the way held up
+    // most of a wave for as long as the match ran.
+    let (mut got, mut t) = ([false; MAX_MINIONS], 0);
+    let all = 2 * MINION_WAVE;
+    let there = |got: &[bool]| got.iter().filter(|g| **g).count();
+    while there(&got) < all && t < ticks(200_000) {
+        // Nobody shoots them, and the ring doesn't break under them.
+        for n in w.nodes.iter_mut() {
+            (n.cool, n.load) = (u16::MAX, 0);
+        }
+        idle(&mut w);
+        t += 1;
+        for m in w.minions.iter_mut().filter(|m| m.team as usize != side) {
+            m.alive = false;
+        }
+        for (g, m) in got.iter_mut().zip(w.minions.iter()) {
+            *g |= m.alive && in_ring(m.body.pos, at[theirs + k]);
+        }
+    }
+    let got = there(&got);
+    let are: Vec<V3> = w.minions.iter().filter(|m| m.alive).map(|m| m.body.pos).collect();
+    assert!(
+        got >= all,
+        "map {id}, side {side}: {got} of {all} got to {k}, they are at {are:?}"
+    );
 }
 
 /// How long each of the bots' Siege matches plays at most, and the seeds
