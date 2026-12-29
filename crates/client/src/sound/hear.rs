@@ -7,7 +7,9 @@
 //! ```
 //!
 //! Writes the tape's name with `.wav` and `.log` (each cue: seconds, its cut,
-//! its level and pitch, metres from us).
+//! its level and pitch, metres from us; and each of the announcer's lines
+//! about the match, as he says it. His medals are the HUD's to ask for, and
+//! there is none here).
 
 use std::io::Write;
 use std::sync::Arc;
@@ -15,7 +17,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use mix::{Clip, Cmd, Shared, Stream};
 
-use super::{decide, file, names, voices, Cues, Ear, Heard};
+use super::{decide, file, names, speak, voices, Cues, Ear, Heard};
 use crate::look::rig::EyeCam;
 
 const HZ: u32 = 60;
@@ -64,6 +66,8 @@ fn hear() {
     let mut log = std::io::BufWriter::new(std::fs::File::create(base.with_extension("log")).unwrap());
     let mut pcm: Vec<u8> = Vec::new();
     let dt = 1.0 / HZ as f64;
+    // Till when he is speaking, seconds.
+    let mut until = 0.0;
     for frame in 0..(end / 1000.0 * HZ as f64) as u64 {
         let w = app.world_mut();
         let at = {
@@ -89,17 +93,14 @@ fn hear() {
         w.resource_mut::<Time>()
             .advance_by(std::time::Duration::from_secs_f64(dt));
         app.update();
+        let now = frame as f64 * dt;
+        let mut ear = app.world_mut().resource_mut::<Ear>();
+        if let Some(line) = speak(&mut ear, &mut Vec::new(), &mut until, now as f32) {
+            writeln!(log, "{now:7.2} voice/{line}").unwrap();
+        }
         for c in &app.world().resource::<Cues>().0 {
             let far = c.at.map_or(0.0, |p| p.distance(at.translation));
-            writeln!(
-                log,
-                "{:7.2} {:20} {:.2} x{:.2} {far:5.0} m",
-                frame as f64 * dt,
-                c.name,
-                c.gain,
-                c.speed
-            )
-            .unwrap();
+            writeln!(log, "{now:7.2} {:20} {:.2} x{:.2} {far:5.0} m", c.name, c.gain, c.speed).unwrap();
         }
         for _ in 0..mix::RATE / HZ * 2 {
             let s = (out.next().unwrap() * 32767.0) as i16;

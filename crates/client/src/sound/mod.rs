@@ -1234,6 +1234,41 @@ fn queue(lines: &mut Vec<&'static str>, line: &'static str) {
 /// The clock's last calls: seconds left, and the line.
 const CALLS: [(u32, &str); 2] = [(60, "one_minute"), (30, "thirty_seconds")];
 
+/// The announcer's level, and a breath between two of his lines, seconds.
+const VOICE_GAIN: f32 = 1.3;
+const VOICE_GAP_S: f32 = 0.15;
+
+/// The announcer says his next line at `now` once the last is done
+/// (`until`): one about the match before a medal of those waiting
+/// (`medals`, oldest first). What he says, if he does.
+#[cfg_attr(not(any(test, target_arch = "wasm32", feature = "sound")), allow(dead_code))]
+fn speak(ear: &mut Ear, medals: &mut Vec<u8>, until: &mut f32, now: f32) -> Option<String> {
+    if now < *until {
+        return None;
+    }
+    let (name, of_match) = if !ear.lines.is_empty() {
+        (ear.lines.remove(0).to_string(), true)
+    } else if !medals.is_empty() {
+        (proto::medal::slug(medals.remove(0)), false)
+    } else {
+        return None;
+    };
+    let clip = ear.clip(&format!("voice/{name}"))?;
+    if of_match {
+        ear.said = ear.said.wrapping_add(1);
+    }
+    *until = now + ear.secs[clip as usize] + VOICE_GAP_S;
+    // The level it had through Bevy, in both ears: the mixer's master
+    // carries the player's volume and LIVE already.
+    let gain = VOICE_GAIN * MASTER / LIVE * core::f32::consts::SQRT_2;
+    ear.cmds.push(Cmd::Play {
+        clip,
+        at: Place::centre(gain),
+        delay: 0,
+    });
+    Some(name)
+}
+
 /// The announcer's lines, by name: the voiced medals, then the match's.
 fn voices() -> impl Iterator<Item = String> {
     (1..proto::medal::COUNT as u8)
@@ -2089,9 +2124,10 @@ pub mod on {
     use std::collections::BTreeMap;
 
     use bevy::prelude::*;
-    use mix::{Cmd, Place};
+    #[cfg(not(target_arch = "wasm32"))]
+    use mix::Cmd;
 
-    use super::{Ear, MASTER, VOICE_WAIT};
+    use super::{Ear, VOICE_WAIT};
 
     #[cfg(not(target_arch = "wasm32"))]
     pub use desktop::Sound;
@@ -2101,9 +2137,6 @@ pub mod on {
     /// Milliseconds a frame spends handing clips over (decoding them, on the
     /// desktop), past the first.
     const HAND_MS: f32 = 3.0;
-    const VOICE_GAIN: f32 = 1.3;
-    /// A breath between two of the announcer's lines.
-    const VOICE_GAP_S: f32 = 0.15;
     /// The theme (`assets/sound/music/intro.ogg`: the track as it came, its
     /// silent lead-in off, Vorbis at `-q:a 4`), against the master volume,
     /// and how long it takes to come and to go.
@@ -2223,33 +2256,9 @@ pub mod on {
             ear.say(line);
         }
         // Nothing said under the loading overlay: it waits for the match.
-        let now = time.elapsed_secs();
-        if now < *until || cover.up {
-            return;
+        if !cover.up {
+            super::speak(&mut ear, voice, until, time.elapsed_secs());
         }
-        // A line about the match goes before a medal.
-        let (name, of_match) = if !ear.lines.is_empty() {
-            (ear.lines.remove(0).to_string(), true)
-        } else if !voice.is_empty() {
-            (md::slug(voice.remove(0)), false)
-        } else {
-            return;
-        };
-        let Some(clip) = ear.clip(&format!("voice/{name}")) else {
-            return;
-        };
-        if of_match {
-            ear.said = ear.said.wrapping_add(1);
-        }
-        *until = now + ear.secs[clip as usize] + VOICE_GAP_S;
-        // The level it had through Bevy, in both ears: the mixer's master
-        // carries the player's volume and LIVE already.
-        let gain = VOICE_GAIN * MASTER / super::LIVE * core::f32::consts::SQRT_2;
-        ear.cmds.push(Cmd::Play {
-            clip,
-            at: Place::centre(gain),
-            delay: 0,
-        });
     }
 
     /// The desktop: the mixer as a Bevy audio source, its clips decoded here.
