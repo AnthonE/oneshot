@@ -6,6 +6,7 @@
 //! [--elo-pubkey <base64>] [--elo-origin https://elopros.com]
 //! [--elo-key server.pem --elo-key-id eu-1] [--replays dir] [--bugs dir] [--visits dir]
 //! [--night night.json] [--discord discord.json]
+//! [--moments dir] [--page https://…/play/] [--links https://…/k/]
 //! [--public-addr host:port] [--allow-origin https://elopros.com]…
 //! [--capacity 256] [--drain-max 900] [--big-snapshot-hz 64] [--no-delta] [--no-far-rates]
 //! [--nonce-key file] [--live-file file] [--roster-dir dir] [--roster-key file]
@@ -48,6 +49,11 @@
 //! `oneshot-server --print-stats` prints the stats, achievements and boards
 //! the game declares on Elo Pros (`ops/elo-stats.json`) and exits.
 //!
+//! `--moments` cuts every kill a person makes for its link (`moments.rs`) and
+//! serves them at `/k/`; `--page` is the page a link leads on to and
+//! `--links` the public address of `/k/`, both this server's own unless said.
+//! (`--cut <dir>`, alone, is the child that cuts one match.)
+//!
 //! Without `--elo-pubkey` nobody can sign in and only casual play is open.
 //! Without `--elo-key` ranked results aren't reported.
 //!
@@ -66,7 +72,16 @@ use base64::Engine;
 use sim::world::Rules;
 
 fn main() {
-    let mut cfg = server::Config::default();
+    let mut first = std::env::args_os().skip(1);
+    if let (Some(a), Some(dir)) = (first.next(), first.next()) {
+        if a == "--cut" {
+            std::process::exit(server::moments::child(std::path::Path::new(&dir)));
+        }
+    }
+    let mut cfg = server::Config {
+        cutter: server::moments::Cutter::this_binary(),
+        ..server::Config::default()
+    };
     let mut cert = None;
     let mut key = None;
     let mut elo_key = None;
@@ -79,6 +94,9 @@ fn main() {
     cfg.visits = std::env::var_os("ONESHOT_VISITS").map(Into::into);
     cfg.night = std::env::var_os("ONESHOT_NIGHT").map(Into::into);
     cfg.discord = std::env::var_os("ONESHOT_DISCORD").map(Into::into);
+    cfg.moments = std::env::var_os("ONESHOT_MOMENTS").map(Into::into);
+    cfg.page = std::env::var("ONESHOT_PAGE").ok();
+    cfg.links = std::env::var("ONESHOT_LINKS").ok();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         let mut val = || args.next().unwrap_or_else(|| die(&format!("{a} needs a value")));
@@ -144,6 +162,9 @@ fn main() {
             "--replays" => cfg.replays = Some(val().into()),
             "--bugs" => cfg.bugs = Some(val().into()),
             "--visits" => cfg.visits = Some(val().into()),
+            "--moments" => cfg.moments = Some(val().into()),
+            "--page" => cfg.page = Some(val()),
+            "--links" => cfg.links = Some(val()),
             "--night" => cfg.night = Some(val().into()),
             "--discord" => cfg.discord = Some(val().into()),
             "--public-addr" => cfg.public_addr = Some(val()),

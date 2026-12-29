@@ -27,6 +27,7 @@ pub mod eloqueue;
 pub mod health;
 pub mod http;
 pub mod lobby;
+pub mod moments;
 pub mod net;
 pub mod night;
 pub mod online;
@@ -150,6 +151,8 @@ pub struct Finished {
     pub files: Option<(PathBuf, String, serde_json::Value, bool)>,
     /// The result for Elo Pros, its `replay_sha256` left to fill in.
     pub report: Option<elo::Report>,
+    /// Its kills' links to cut, the replay left to fill in.
+    pub cut: Option<moments::Job>,
 }
 
 /// Writes a file whole or not at all: a reader (the review tool, a backup)
@@ -265,6 +268,15 @@ pub struct Config {
     pub bugs: Option<PathBuf>,
     /// Where how far visitors get is counted (`visits.rs`). None: nowhere.
     pub visits: Option<PathBuf>,
+    /// Where kills' links are kept (`moments.rs`), and how much. None: there
+    /// are none.
+    pub moments: Option<PathBuf>,
+    pub moments_caps: moments::Caps,
+    pub cutter: moments::Cutter,
+    /// The game's page, where a link leads on to (None: `/`, this server's
+    /// own), and the public address of `/k/` (None: beside that page).
+    pub page: Option<String>,
+    pub links: Option<String>,
     /// The file that sets the next match night (`night.rs`), and the one
     /// that names the Discord webhook told of it and of who plays
     /// (`bell.rs`). Either may come and go while the server runs.
@@ -364,6 +376,11 @@ impl Default for Config {
             replays: None,
             bugs: None,
             visits: None,
+            moments: None,
+            moments_caps: moments::Caps::default(),
+            cutter: moments::Cutter::Here(room::moment::cut),
+            page: None,
+            links: None,
             night: None,
             discord: None,
             public_addr: None,
@@ -441,6 +458,8 @@ pub struct Ctx {
     pub bugs: Option<bugs::Intake>,
     /// How far visitors get, if it is counted (`--visits`).
     pub visits: Option<visits::Visits>,
+    /// Kills' links, if they are kept (`--moments`).
+    pub moments: Option<Arc<moments::Moments>>,
     pub started: Instant,
     /// The threads rooms step on.
     pub sim_threads: usize,
@@ -496,6 +515,7 @@ impl Ctx {
             uptime_s: self.started.elapsed().as_secs(),
             sim_threads: self.sim_threads,
             elo: self.elo.counts(),
+            moments: self.moments.as_ref().map(|m| m.counts()),
         }
     }
 }
@@ -622,6 +642,14 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
         None => None,
     };
     let slot = cfg.http.map_or(String::new(), |a| a.port().to_string());
+    let (moments, cuts, notes) = match &cfg.moments {
+        Some(dir) => {
+            let (page, links) = (cfg.page.as_deref(), cfg.links.as_deref());
+            let (m, cuts, notes) = moments::start(dir.clone(), page, links, cfg.cutter.clone(), cfg.moments_caps)?;
+            (Some(m), Some(cuts), Some(notes))
+        }
+        None => (None, None, None),
+    };
     let ctx = Arc::new(Ctx {
         slug: cfg.slug.clone(),
         domains: cfg.domains.clone(),
@@ -653,6 +681,7 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
             .visits
             .clone()
             .map(|d| visits::Visits::new(d, &slot, auth::now_unix())),
+        moments: moments.clone(),
         started: Instant::now(),
         allow_origins: cfg.allow_origins.clone(),
         lobby: Arc::default(),
@@ -679,12 +708,13 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
         stop: stop.clone(),
         ctx: ctx.clone(),
         pool,
+        notes,
     };
     std::thread::Builder::new()
         .name("sim".into())
         .spawn(move || sim.run(from_net, inputs))
         .map_err(|e| e.to_string())?;
-    tokio::spawn(jobs(ctx.clone(), jobs_rx));
+    tokio::spawn(jobs(ctx.clone(), jobs_rx, cuts));
     tokio::spawn(journal(ctx.clone()));
     if let Some(f) = &cfg.night {
         // Once before anything reads it: a night not read yet isn't one
@@ -716,6 +746,9 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
         Some(at) => Some(http::serve(at, cfg.web_dir.clone(), addr, pin, ctx.clone()).await?),
         None => None,
     };
+    if let Some(m) = moments {
+        tokio::spawn(m.keep());
+    }
     Ok(Handle {
         addr,
         http,
@@ -730,19 +763,35 @@ pub async fn run(cfg: Config) -> Result<Handle, String> {
     })
 }
 
-async fn jobs(ctx: Arc<Ctx>, mut rx: tmpsc::UnboundedReceiver<Job>) {
+async fn jobs(ctx: Arc<Ctx>, mut rx: tmpsc::UnboundedReceiver<Job>, cuts: Option<moments::Queue>) {
     let mut reports = tokio::task::JoinSet::new();
     while let Some(j) = rx.recv().await {
         while reports.try_join_next().is_some() {}
         match j {
             Job::Flush(done) => {
-                while reports.join_next().await.is_some() {}
+                let cut = async {
+                    if let Some(c) = &cuts {
+                        c.flush().await;
+                    }
+                };
+                tokio::join!(async { while reports.join_next().await.is_some() {} }, cut);
                 let _ = done.send(());
             }
             Job::Write { path, bytes } => write_whole(&path, bytes).await,
             Job::Finished(f) => {
-                let Finished { replay, files, report } = *f;
+                let Finished {
+                    replay,
+                    files,
+                    report,
+                    cut,
+                } = *f;
                 let sha = elo::sha256_hex(&replay);
+                if let (Some(c), Some(job)) = (&cuts, cut) {
+                    c.push(moments::Job {
+                        replay: replay.clone(),
+                        ..job
+                    });
+                }
                 if let Some((dir, id, mut doc, flagged)) = files {
                     doc["replay_sha256"] = sha.clone().into();
                     let text = serde_json::to_vec_pretty(&doc).unwrap_or_default();
@@ -1171,6 +1220,8 @@ struct Sim {
     ctx: Arc<Ctx>,
     /// The threads rooms step on; None steps them on the sim thread.
     pool: Option<rayon::ThreadPool>,
+    /// Where each person's kill is told of, for its link (`moments`).
+    notes: Option<mpsc::Sender<moments::Note>>,
 }
 
 pub(crate) fn send_msg(tx: &outlet::Outlet, m: &Msg) {
@@ -1758,6 +1809,7 @@ impl Sim {
                                 if r.watchers.is_empty() {
                                     r.room.spectate = None;
                                     if r.links.iter().all(|l| l.is_none()) && r.cup.is_none() && !r.room.ranked {
+                                        self.left(r);
                                         rooms[i] = None;
                                     }
                                 }
@@ -1796,6 +1848,7 @@ impl Sim {
                             && r.watchers.is_empty()
                         {
                             // Nobody left to play or watch.
+                            self.left(r);
                             rooms[i] = None;
                         } else if !over {
                             // Once it is decided nobody is seated in it again,
@@ -2110,6 +2163,16 @@ impl Sim {
                 .fetch_add(lost - r.events_seen, Ordering::Relaxed);
         }
         r.events_seen = lost;
+        for fell in r.room.fell.drain(..) {
+            if let Some(n) = &self.notes {
+                let _ = n.send(moments::Note::Fell {
+                    of: r.id.clone(),
+                    fell,
+                    mode: r.mode,
+                    map: r.room.world.map.id,
+                });
+            }
+        }
         spectate(sessions, r);
         if r.room.world.phase == Phase::Over && r.over_at.is_none() {
             r.over_at = Some(now);
@@ -2262,14 +2325,48 @@ impl Sim {
             (dir.clone(), r.id.clone(), doc, flagged)
         });
         let report = self.report(r, salt_commit);
-        if files.is_none() && report.is_none() {
+        let cut = self.cut(r);
+        if files.is_none() && report.is_none() && cut.is_none() {
             return;
         }
         let _ = self.jobs.send(Job::Finished(Box::new(Finished {
             replay: r.room.take_replay(),
             files,
             report,
+            cut,
         })));
+    }
+
+    /// A match its last person left before its end: nothing is kept of it
+    /// but its kills' links.
+    fn left(&self, r: &mut Live) {
+        if r.over_at.is_some() {
+            return;
+        }
+        if let Some(cut) = self.cut(r) {
+            let _ = self.jobs.send(Job::Finished(Box::new(Finished {
+                replay: r.room.take_replay(),
+                files: None,
+                report: None,
+                cut: Some(cut),
+            })));
+        }
+    }
+
+    /// What cutting a match that has just ended takes beside its replay.
+    fn cut(&self, r: &mut Live) -> Option<moments::Job> {
+        self.notes.as_ref()?.send(moments::Note::Over(r.id.clone())).ok()?;
+        let (mode, mode_name) = moments::mode(r.mode);
+        Some(moments::Job {
+            of: r.id.clone(),
+            replay: Vec::new(),
+            log: std::mem::take(&mut r.room.told),
+            info: room::moment::Info {
+                mode: mode.into(),
+                mode_name: mode_name.into(),
+                day: bugs::date(auth::now_unix() / 86_400),
+            },
+        })
     }
 
     /// A ranked match's result, but for the replay's hash.
