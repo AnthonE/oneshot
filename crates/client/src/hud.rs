@@ -4,7 +4,8 @@
 //! magazine's rounds or the battery's heat under it); the shield top
 //! middle, long and thin, health a thin line beneath; the clock, the map
 //! and the two scores
-//! that matter bottom right. A crosshair, a hit marker on our hits (red on
+//! that matter bottom right. Siege's rings, over the feed and in the world,
+//! are `marks.rs`'s. A crosshair, a hit marker on our hits (red on
 //! a kill), an arc toward whoever hurt us, and a line in the middle for the
 //! countdown and the result; the screen's rim (red as
 //! health goes, gold as the shield takes a round, a crackle of blue as it
@@ -309,6 +310,18 @@ impl HudState {
             self.hit_at = now;
             self.hit_as = what;
         }
+    }
+
+    /// We are hit: the rim up, and the arc toward where it came `from`, if
+    /// that is known.
+    fn hurt(&mut self, s: &Session, from: Option<sim::geom::V3>, yaw: f32, now: f32) {
+        let (f, p) = s.core.own();
+        if let Some(from) = from {
+            self.hurt_angle = (from.z - p.z).atan2(from.x - p.x) - yaw;
+            self.arc_at = now;
+        }
+        self.hurt_at = now;
+        self.hurt_shield = f.shield > 0;
     }
 
     /// A new match's: nothing carried over but the net graph.
@@ -784,6 +797,7 @@ pub fn setup(mut commands: Commands) {
                 }
             });
             gun_panel(c, 1, false);
+            c.spawn(crate::marks::strip_bundle());
             // The feed: a pool of parts, each line a name, how (small and
             // dim) and a name, written and faded by `feed`.
             c.spawn((FeedText, tinted(crate::ui::semibold(15.0), INK)))
@@ -1209,7 +1223,7 @@ pub(crate) fn side_color(t: u8) -> Color {
     }
 }
 
-/// Whose a side's score, flag or generators are.
+/// Whose a side's score or flag is.
 fn whose(ours: bool) -> &'static str {
     if ours {
         "OURS"
@@ -1249,15 +1263,10 @@ fn flags_line(out: &mut String, st: &HudState, s: &proto::Snapshot, team: u8) {
     }
 }
 
-/// A Siege node's name: a side's generators A, B and C, then its core.
+/// A Siege node's name, its side's first.
 fn node_name(n: u8) -> String {
-    let k = n as usize % (sim::consts::SIEGE_GENS + 1);
-    let side = side_name((n as usize / (sim::consts::SIEGE_GENS + 1)) as u8);
-    if k == sim::consts::SIEGE_GENS {
-        format!("{side} CORE")
-    } else {
-        format!("{side} GENERATOR {}", (b'A' + k as u8) as char)
-    }
+    let side = side_name(sim::world::World::node_side(n as usize) as u8);
+    format!("{side} {}", crate::siege::name(n as usize))
 }
 
 /// What the feed says of a Siege event (`sim::events::Kind::Node`).
@@ -1270,34 +1279,10 @@ fn node_line(st: &HudState, part: u8, who: u8, n: u8) -> String {
     }
 }
 
-/// Siege: side `t`'s generators and core, one line of the feed, onto `out`
-/// (`ours`: the reader's side).
-fn nodes_line(out: &mut String, s: &proto::Snapshot, t: usize, ours: bool) {
-    let per = sim::consts::SIEGE_GENS + 1;
-    let _ = write!(out, "{} {}  ", whose(ours), side_name(t as u8));
-    for k in 0..per {
-        let n = t * per + k;
-        let x = s.nodes()[n];
-        let name = if k == sim::consts::SIEGE_GENS {
-            "CORE".to_string()
-        } else {
-            ((b'A' + k as u8) as char).to_string()
-        };
-        let pct = x.load as u32 * 100 / proto::NODE_LOAD_MAX as u32;
-        let what = if x.broken {
-            "BROKEN".to_string()
-        } else if crate::nodes::shielded(s, n) {
-            "SHIELDED".to_string()
-        } else {
-            match x.held {
-                sim::world::NODE_RISING => format!("{pct}% UNDER ATTACK"),
-                sim::world::NODE_CONTESTED => format!("{pct}% CONTESTED"),
-                _ if pct > 0 => format!("{pct}%"),
-                _ => "OK".to_string(),
-            }
-        };
-        let _ = write!(out, "{}{name} {what}", if k > 0 { "  ·  " } else { "" });
-    }
+/// A tower's needle at seat `a`, or a minion's shot that hit them: no
+/// `Kind::Hit` a fighter's round would have, and where it came from in it.
+fn struck(e: &EventState) -> bool {
+    (e.kind == Kind::Tower as u8 && e.part == 0) || (e.kind == Kind::Minion as u8 && e.part == 3 && e.c == 1)
 }
 
 /// This frame's events and stream messages: the markers, names, the feed.
@@ -1344,14 +1329,9 @@ pub fn on_events(
                 // Where it came from, relative to where we look: where the
                 // shooter is drawn, else where we last heard them fire (a
                 // hit's own place is ours). Neither: the rim alone.
-                let (_, p) = s.core.own();
                 let from = others.iter().find(|d| d.slot == e.a).map(|d| d.pos);
-                if let Some(from) = from.or_else(|| st.shot_from.get(&e.a).copied()) {
-                    st.hurt_angle = (from.z - p.z).atan2(from.x - p.x) - yaw;
-                    st.arc_at = now;
-                }
-                st.hurt_at = now;
-                st.hurt_shield = s.core.own().0.shield > 0;
+                let from = from.or_else(|| st.shot_from.get(&e.a).copied());
+                st.hurt(s, from, yaw, now);
             }
         } else if e.kind == Kind::Kill as u8 && e.a == me && e.b != me {
             st.mark(Marked::Kill, now);
@@ -1362,6 +1342,8 @@ pub fn on_events(
         } else if e.kind == Kind::Minion as u8 && e.a == me && e.part <= 1 {
             // Our round in a minion: the hit marker; the last one, red.
             st.mark(if e.part == 0 { Marked::Kill } else { Marked::Health }, now);
+        } else if e.a == me && struck(e) {
+            st.hurt(s, Some(e.pos), yaw, now);
         }
     }
     // Our shield breaking.
@@ -1419,7 +1401,9 @@ pub fn on_events(
                 let how = crate::tally::how(*cause);
                 let at_head = if *head { " \u{b7} HEAD" } else { "" };
                 // Name, how, name: the parts `feed` draws (a tab ends one).
-                let line = if killer == victim {
+                let line = if let Some(it) = crate::tally::no_ones(*cause).filter(|_| killer == victim) {
+                    format!("{}\tKILLED BY\t{it}", st.name(*victim))
+                } else if killer == victim {
                     format!("{} died\t{how}{at_head}", st.name(*victim))
                 } else {
                     format!("{}\t{how}{at_head}\t{}", st.name(*killer), st.name(*victim))
@@ -1578,6 +1562,10 @@ pub fn draw(
             } else {
                 write!(center, "{} wins", st.shown(w))
             };
+            if core.rules.siege && !snap.nodes().is_empty() {
+                let won = (w != sim::world::NO_WINNER).then_some(w & 1 == core.team & 1);
+                let _ = write!(center, ": {}", crate::marks::ended(snap, core.team, won));
+            }
             match core.verified {
                 Some(true) => center.push_str("  -  match verified"),
                 Some(false) => center.push_str("  -  verification FAILED"),
@@ -1738,11 +1726,6 @@ pub fn feed(
     }
     if snap.n_flags > 0 {
         put(&mut |o| flags_line(o, &st, snap, core.team), 1.0);
-    }
-    if snap.n_nodes as usize == sim::consts::SIEGE_NODES {
-        let ours = core.team as usize & 1;
-        put(&mut |o| nodes_line(o, snap, ours, true), 1.0);
-        put(&mut |o| nodes_line(o, snap, ours ^ 1, false), 1.0);
     }
     for (l, at) in &st.feed {
         let a = ((FEED_S - (now - at)) / FEED_FADE_S).clamp(0.0, 1.0);
@@ -2155,6 +2138,8 @@ pub fn vitals(
 #[derive(Clone, Copy, PartialEq)]
 pub struct CornerText {
     clock: Option<u32>,
+    /// Sudden death, and its seconds left where that is known.
+    sudden: Option<Option<u32>>,
     map: u8,
     rung: Option<(i32, i32)>,
     /// Each row's score, and whose it is.
@@ -2168,7 +2153,7 @@ pub struct CornerText {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn corner(
     link: NonSend<crate::LinkRes>,
-    st: Res<HudState>,
+    (st, siege): (Res<HudState>, Res<crate::siege::Siege>),
     mut texts: Query<(
         &mut Text,
         Option<&ClockText>,
@@ -2236,6 +2221,11 @@ pub fn corner(
     let shown = &*shown;
     let text = CornerText {
         clock: (playing && timed).then(|| clock.max(0.0) as u32),
+        sudden: if siege.on && siege.sudden {
+            Some(siege.sudden_left)
+        } else {
+            (playing && snap.clock == 0 && snap.n_flags > 0).then_some(None)
+        },
         map: s.map_id,
         rung: core.rules.gun_game.then(|| (score(core.slot), limit)),
         rows: [0, 1].map(|k| shown.get(k).map(|r| (r.0, word(r.2)))),
@@ -2255,8 +2245,9 @@ pub fn corner(
         }
         for (mut t, ck, md, num, who) in texts.iter_mut() {
             let v = if ck.is_some() {
-                if playing && snap.clock == 0 && snap.n_flags > 0 {
-                    "SUDDEN DEATH".to_string()
+                if let Some(left) = text.sudden {
+                    let left = left.map_or(String::new(), |t| format!("  {}", mmss(t as f32)));
+                    format!("SUDDEN DEATH{left}")
                 } else if playing && timed {
                     mmss(clock)
                 } else {
@@ -2599,6 +2590,21 @@ mod tests {
         assert_eq!(st.feed.len(), lines, "our own rungs aren't fed");
         on_medal(&mut st, 0, 0, md::ASSIST, 1, 1.0);
         assert_eq!((st.assists, st.earned[&md::ASSIST]), (1, 1));
+    }
+
+    /// A tower's needle at us and a minion's shot that landed raise the rim;
+    /// one at another minion, or that missed, doesn't.
+    #[test]
+    fn towers_and_minions_hurt() {
+        let e = |kind: Kind, part, c| EventState {
+            kind: kind as u8,
+            part,
+            c,
+            ..Default::default()
+        };
+        assert!(struck(&e(Kind::Tower, 0, 0)) && !struck(&e(Kind::Tower, 1, 0)));
+        assert!(struck(&e(Kind::Minion, 3, 1)) && !struck(&e(Kind::Minion, 3, 0)));
+        assert!(!struck(&e(Kind::Minion, 4, 1)) && !struck(&e(Kind::Hit, 0, 1)));
     }
 
     /// The flags' line says whose each is, ours first, on either side.

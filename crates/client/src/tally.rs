@@ -47,8 +47,18 @@ pub fn how(cause: u16) -> &'static str {
     causes.iter().find(|(c, _)| *c as u16 == cause).map_or("", |&(_, n)| n)
 }
 
+/// What killed somebody whose death is no fighter's doing (their own seat is
+/// its killer) nor their own: a tower or a minion of Siege's.
+pub fn no_ones(cause: u16) -> Option<&'static str> {
+    match cause {
+        c if c == Cause::Tower as u16 => Some("a tower"),
+        c if c == Cause::Minion as u16 => Some("a minion"),
+        _ => None,
+    }
+}
+
 /// What a death screen says was done to us by `cause`, after Halo 2's
-/// ("You were sniped by ...").
+/// ("You were sniped by ..."): a "by" and who follow it.
 pub fn verb(cause: u16) -> &'static str {
     use sim::arms::{BEAM_RIFLE, CANNON, LAUNCHER, ROCKET, SHOTGUN, SNIPER, SWORD};
     if (cause as usize) < sim::arms::COUNT {
@@ -69,11 +79,11 @@ pub fn verb(cause: u16) -> &'static str {
         (Cause::Wreck, "blown up"),
         (Cause::Sticky, "stuck"),
         (Cause::Minigun, "gunned down"),
-        (Cause::Tower, "needled by a tower"),
-        (Cause::Minion, "shot down by a minion"),
+        (Cause::Tower, "needled"),
+        (Cause::Minion, "shot down"),
         (Cause::Bolts, "strafed"),
         (Cause::WingBolts, "strafed from the air"),
-        (Cause::Bird, "frozen by a frost bird"),
+        (Cause::Bird, "frozen"),
     ];
     causes
         .iter()

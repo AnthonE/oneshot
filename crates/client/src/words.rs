@@ -121,7 +121,10 @@ pub fn goal(r: &Rules) -> String {
     // clock decides it.
     let most = r.score_limit == i32::MAX;
     let what = if r.siege {
-        format!("Break their {} generators, then their core", sim::consts::SIEGE_GENS)
+        format!(
+            "Break their {} generators, then their core \u{b7} Towers guard them: follow your minions, play your cards",
+            sim::consts::SIEGE_GENS
+        )
     } else if r.gun_game {
         format!("First to kill with all {} guns", r.score_limit)
     } else if r.ctf && most {
@@ -490,7 +493,7 @@ mod tests {
         );
         assert_eq!(
             goal(&Rules::siege()),
-            "Break their 3 generators, then their core \u{b7} 25 minutes"
+            "Break their 3 generators, then their core \u{b7} Towers guard them: follow your minions, play your cards \u{b7} 25 minutes"
         );
         // Sides without flags at any size, as a mode not made yet would be.
         let four = Rules {

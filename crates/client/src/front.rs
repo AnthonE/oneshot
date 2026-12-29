@@ -227,7 +227,7 @@ const MODES: [Mode; 11] = [
         id: proto::MODE_SIEGE,
         name: "SIEGE",
         short: "8V8 · GENERATORS",
-        about: "Stand in their generators' rings to overload them; with all three down their core's shield falls. Break the core to win. Bots fill the empty seats.",
+        about: "Stand in their three generators' rings to break them, then in their core's to win. Towers guard them: go in behind your minions, and play the cards you earn. Bots fill the empty seats.",
         ranked: false,
         tag: "mode10",
     },
