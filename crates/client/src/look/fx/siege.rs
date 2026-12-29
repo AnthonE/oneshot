@@ -384,8 +384,8 @@ fn dust() -> Recipe {
         drag: 3.0,
         size: (0.2, 0.32),
         grow: 2.4,
-        c0: [1.0, 1.0, 1.0, 0.42],
-        c1: [1.0, 1.0, 1.0, 0.0],
+        c0: [2.0, 2.0, 2.0, 0.4],
+        c1: [2.1, 2.1, 2.1, 0.0],
         ..table::recipe(Layer::Cloud)
     }
 }
@@ -432,7 +432,7 @@ const FROST_FLASH: FlashDef = FlashDef {
 /// Its shell, as far as it still hurts much.
 const FROST_SHELL_M: f32 = 4.6;
 /// Ice: chunks lit by the sun, and glints among them.
-const ICE: usize = 34;
+const ICE: usize = 44;
 const ICE_MPS: (f32, f32) = (4.0, 12.0);
 const ICE_S: (f32, f32) = (0.7, 1.4);
 const GLINTS: usize = 26;
@@ -470,7 +470,7 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
     for _ in 0..some(ICE, lod) {
         let d = (fx.unit() + Vec3::Y * 0.55).normalize_or(Vec3::Y);
         let (life, speed) = (fx.range(ICE_S.0, ICE_S.1), fx.range(ICE_MPS.0, ICE_MPS.1));
-        let w = fx.range(0.04, 0.085);
+        let w = fx.range(0.05, 0.13);
         let k = fx.range(0.75, 1.0);
         fx.soft.spawn(Particle {
             left: life,
@@ -485,8 +485,8 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
             c1: [1.0 * k, 1.45 * k, 1.9 * k, 0.6],
             cell: SHARD,
             orient: Orient::Stretch,
-            stretch: 0.05,
-            len_max: 0.42,
+            stretch: 0.06,
+            len_max: 0.6,
             plane_p: plane,
             plane_n: up,
             ..Particle::default()
@@ -539,7 +539,7 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
         life: (0.8, 1.3),
         ..cold()
     };
-    throw(fx, Layer::Cloud, puff, some(3, lod), at, Vec3::Y, Color::WHITE, 1.0);
+    throw(fx, Layer::Plume, puff, some(3, lod), at, Vec3::Y, Color::WHITE, 1.0);
     if !low {
         return;
     }
@@ -551,7 +551,7 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
         gravity: 0.1,
         drag: 2.0,
         life: (1.4, 2.4),
-        size: (0.3, 0.45),
+        size: (0.4, 0.6),
         grow: 2.6,
         ..cold()
     };
@@ -560,7 +560,7 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
         let t = TAU * (k as f32 + fx.rand() * 0.6) / n as f32;
         let out = Vec3::new(t.cos(), 0.0, t.sin());
         let p = base + out * 0.5 + Vec3::Y * 0.3;
-        throw(fx, Layer::Cloud, roll, 1, p, out, Color::WHITE, 1.0);
+        throw(fx, Layer::Plume, roll, 1, p, out, Color::WHITE, 1.0);
         // The same cold with a light of its own: white in a shadow too.
         let (life, speed) = (fx.range(0.7, 1.3), fx.range(2.5, 5.5));
         fx.glow.spawn(Particle {
@@ -571,8 +571,8 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
             drag: 2.0,
             size0: 0.35,
             size1: 1.0,
-            c0: [0.1, 0.2, 0.36, 0.8],
-            c1: [0.02, 0.06, 0.14, 0.0],
+            c0: [0.09, 0.2, 0.26, 0.7],
+            c1: [0.02, 0.06, 0.08, 0.0],
             cell: PUFF + (k % 3) as u8,
             roll: t,
             ..Particle::default()
@@ -604,13 +604,19 @@ pub fn frost(fx: &mut Fx, ground: &Ground, at: Vec3) {
     }
 }
 
-/// A puff of cold: the smoke's sheet, white, brighter than the light on it.
+/// A puff of cold: the generated sheet's, lit like the ground under it. The
+/// baked smoke's rims burn white in the sun at a brightness that is frost.
 fn cold() -> Recipe {
     Recipe {
-        c0: [1.5, 1.95, 2.5, 0.6],
-        c1: [1.6, 2.0, 2.4, 0.0],
+        speed: (0.4, 1.2),
+        drag: 2.0,
+        life: (0.8, 1.4),
+        size: (0.3, 0.5),
+        grow: 2.6,
+        c0: [1.15, 1.3, 1.5, 0.6],
+        c1: [1.2, 1.35, 1.5, 0.0],
         tinted: false,
-        ..table::recipe(Layer::Cloud)
+        ..table::recipe(Layer::Plume)
     }
 }
 
@@ -1020,7 +1026,7 @@ pub fn card(fx: &mut Fx, ground: &Ground, c: u8, slot: u8, part: u8, feet: Vec3,
         sim::card::BIRD if !own => {
             let at = feet + Vec3::Y * 1.5;
             flare(fx, at, 0.7, FROST_CORE, FROST_EDGE);
-            throw(fx, Layer::Cloud, cold(), 2, at, Vec3::Y, Color::WHITE, 0.6);
+            throw(fx, Layer::Plume, cold(), 2, at, Vec3::Y, Color::WHITE, 0.6);
         }
         _ => {}
     }
@@ -1631,12 +1637,12 @@ const CORE_FLASH: FlashDef = FlashDef {
 };
 /// The blasts after the first: when, how far out, how big.
 const CORE_LATERS: [(f32, f32, f32); 6] = [
-    (0.16, 1.8, 0.8),
-    (0.34, 2.6, 0.9),
-    (0.55, 1.2, 1.2),
-    (0.85, 3.0, 0.7),
-    (1.2, 1.6, 0.8),
-    (1.6, 2.2, 0.5),
+    (0.16, 1.8, 1.1),
+    (0.34, 3.0, 1.3),
+    (0.55, 1.2, 1.8),
+    (0.85, 3.4, 1.0),
+    (1.2, 1.6, 1.2),
+    (1.6, 2.2, 0.7),
 ];
 
 /// A core breaking: the end of the match, and the biggest thing in the
@@ -1661,7 +1667,7 @@ pub fn core_breaks(fx: &mut Fx, ground: &Ground, foot: Vec3, side: u8) {
         left: CORE_BEAM_S,
         side,
     };
-    burst(fx, ground, at, side, 2.3);
+    burst(fx, ground, at, side, 3.0);
     for (r1, life, k) in [(12.0, 0.45, 1.6), (20.0, 0.8, 0.9)] {
         *shell::claim(&mut fx.shocks) = Shock {
             at,

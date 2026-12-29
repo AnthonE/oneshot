@@ -284,9 +284,11 @@ struct Spot {
 
 impl Stage {
     /// In front of each card, or once on the map's ground.
-    fn spots(&self) -> [Option<Spot>; 2] {
+    fn spots(&self, map: &sim::map::Map) -> [Option<Spot>; 2] {
         let slot = |i: usize| STAND_IN + i as u8;
-        if let Some(foot) = self.ground {
+        if let Some(p) = self.ground {
+            // The floor there, however roughly its height was given.
+            let foot = p.with_y(map.floor(p.x, p.z, 0.1, p.y + ROUGH_M));
             let at = foot + Vec3::Y * GROUND_UP_M;
             return [
                 Some(Spot {
@@ -499,7 +501,7 @@ fn fire(link: NonSend<LinkRes>, stage: Res<Stage>, time: Res<Time>, mut fx: ResM
     // half born behind the card and never seen (a wall hides the same in
     // the game, but a blast sits on a floor, not in a wall).
     let standoff = dir * (0.25 * stage.staged.radius);
-    for Spot { at, foot, slot } in stage.spots().into_iter().flatten() {
+    for Spot { at, foot, slot } in stage.spots(&core.map).into_iter().flatten() {
         match stage.staged.fire {
             // The mark flat on the card's plane: no map is drawn here.
             Fire::Hit(w, m) => {
@@ -543,6 +545,8 @@ const FLOOR_DOWN: f32 = 0.75;
 const FLOOR_OUT: f32 = 0.6;
 /// A blow or a blast staged on a map's ground is this far over it.
 const GROUND_UP_M: f32 = 0.3;
+/// How far over the height it was given a map's floor is looked for.
+const ROUGH_M: f32 = 1.5;
 /// The first of the two slots its stand-in bodies have (no fighter's), and
 /// where a stand-in's hook bites, off its feet.
 const STAND_IN: u8 = 200;
@@ -562,7 +566,7 @@ fn lasts(link: NonSend<LinkRes>, stage: Res<Stage>, mut fx: ResMut<Fx>, mut seen
     let r = stage.staged.radius;
     let v3 = |v: Vec3| sim::geom::V3::new(v.x, v.y, v.z);
     let map = &link.0.session().core.map;
-    for (i, spot) in stage.spots().into_iter().flatten().enumerate() {
+    for (i, spot) in stage.spots(map).into_iter().flatten().enumerate() {
         let foot = spot.foot;
         let at = foot + Vec3::Y * FLOOR_DOWN * r;
         let ground = match stage.ground {
