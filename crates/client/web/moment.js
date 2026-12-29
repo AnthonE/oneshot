@@ -645,7 +645,7 @@ void main() {
   else if (kind > 4.5) { shine = .9; }
   float up = max(dot(n, uSun), 0.), ao = open(vP + vec3(0, .1, 0), n * .4 + vec3(0, .6, 0));
   float sun = up * mix(shade(vP, n), .8, uLit);
-  vec3 c = base * (uSunCol * sun * 1.15 + uFill * (.45 + .3 * n.y) * (ao * .8 + .2) + uSunCol * .1);
+  vec3 c = base * (uSunCol * sun * 1.15 + uFill * (.45 + .3 * n.y) * (ao * .8 + .2) + uSunCol * mix(.26, .1, vPaint.a));
   float edge = pow(1. - max(dot(n, v), 0.), 3.), flare = floor(vShape.y * .1) * .01, rim = vShape.y - floor(vShape.y * .1) * 10.;
   c += shine * pow(max(dot(n, normalize(uSun + v)), 0.), 40.) * uSunCol * (sun > 0. ? 1.6 : 0.) + shine * edge * uFill * .8;
   c += (uFill * .35 + uSunCol * .12) * edge;
@@ -1316,7 +1316,9 @@ function blast(st, b, age) {
   for (let i = 0; i < 9; i++) {
     const s = 0.4 + 1.5 * sqrt(age);
     const p = [b.p[0] + (dice(i + 50) * 2 - 1) * s * big, b.p[1] + dice(i + 70) * s * 1.1 * big, b.p[2] + (dice(i + 90) * 2 - 1) * s * big];
-    st.glow(p, big * (0.5 + 0.8 * sqrt(age)), SMOKE, clamp(age * 8, 0, 1) * (1 - age / 1.4) * 0.75, 3);
+    // Thin where it hangs before the lens: what it did is behind it.
+    const near = ease((dot(sub(p, st.eye), st.fwd) - 1.5) / 6);
+    st.glow(p, big * (0.5 + 0.8 * sqrt(age)), SMOKE, clamp(age * 8, 0, 1) * (1 - age / 1.4) ** 1.6 * 0.6 * near, 3);
     if (age < 0.3) st.glow(p, big * 0.75, c, (1 - age / 0.3) * 0.9);
   }
   burst(st, b.p, [0, 0.5, 0], age, 0.8, 26, 400, 13 * big, 0.02, cold ? BLUE : HOT, 9);
@@ -1461,7 +1463,7 @@ class Film {
       at.forEach((q, i) => { if (i < 8 && this.parked(add(on[i], facing(back + o, p), max(0.7, rooms[i])), on[i], q, s)) cars += 0.6; });
       way[2] = room * 1.6 - abs(abs(o) - off) * 1.3 - abs(p - 0.24) * 1.6 + sees * 0.8 - cars;
     };
-    for (const o of [off, -off, off * 1.5, -off * 1.5, off * 2.2, -off * 2.2, PI]) for (const p of [0.24, 0.05, 0.5, 0.95]) ways.push([o, p, 0]);
+    for (const o of [off, -off, off * 1.5, -off * 1.5, off * 2.2, -off * 2.2, PI, 1, -1, 2.4, -2.4, 0.5, -0.5]) for (const p of [0.24, 0.05, 0.5, 0.95]) ways.push([o, p, 0]);
     // All of them looked at once over, then the best few with care.
     for (const w of ways) score(w, SIDES.slice(0, 1));
     ways.sort((a, b) => b[2] - a[2]).length = 6;
@@ -1748,7 +1750,9 @@ class Film {
           fov = 2 * Math.atan(Math.tan(base / 2) / mix(zoom, max(zoom, 0.24 / tall), near(520, 480)));
         } else {
           // Far off with no scope: the picture closes in for the kill.
-          fov = 2 * Math.atan(Math.tan(base / 2) / mix(1, clamp(0.17 / tall, 1, 3), near(420, 420)));
+          // And a little more on who lies there, who is half as tall.
+          const more = last && t > 0 ? mix(1, clamp(d / 5, 1, 1.45), ease((t - 150) / 550)) : 1;
+          fov = 2 * Math.atan(Math.tan(base / 2) / mix(1, clamp(0.17 / tall, 1, 3), near(420, 420)) / more);
         }
       }
       if (!cam.down) {
@@ -1786,7 +1790,7 @@ class Film {
       [this.pulled, this.roomAt, this.cut] = [room, t, i];
       cam = this.basis(add(target, out, max(0.4, room)), out.map((q) => -q), [0, 1, 0], null, null);
       // Close to, it takes in more.
-      fov = base * mix(1.3, 0.82, ease((this.pulled - 1) / 3));
+      fov = base * mix(1.5, 0.82, ease((this.pulled - 0.7) / 3));
     }
     if (camera !== 'around') cam = this.steady(cam, t);
     return { ...cam, fov, cy, upright, own, scope, haze, focus, reach };
@@ -2276,7 +2280,7 @@ export function openMoment(o) {
     // The medal comes down on the last of a chain, and goes with the tail.
     const k = t / 60;
     slam.style.opacity = kill.chain.length > 1 && t >= 0 ? clamp(k * 1.5, 0, 1) * (1 - ease((t - 700) / 350)) : 0;
-    slam.style.transform = `scale(${1 + 1.3 * (1 - ease(k)) ** 2})`;
+    slam.style.transform = `scale(${1 + 0.35 * (1 - ease(k)) ** 2})`;
     title.style.opacity = 1 - slam.style.opacity;
     title.style.transform = t >= 0 && t < 260 ? `scale(${1 + 0.09 * (1 - t / 260)})` : '';
     done.style.transform = `scaleX(${clamp((t - kill.from) / (kill.to - kill.from), 0, 1)})`;
