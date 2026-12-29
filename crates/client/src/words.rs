@@ -44,6 +44,7 @@ const COLUMNS_GAP: f32 = 54.0;
 const BANNER_TOP_PCT: f32 = 21.0;
 const BANNER_SIDE_PX: f32 = 30.0;
 const BANNER_GOAL_PX: f32 = 16.0;
+const BANNER_TIP_PX: f32 = 14.0;
 pub const BANNER_S: f32 = 6.0;
 const BANNER_FADE_S: f32 = 0.8;
 /// CLICK TO PLAY: its type, the band behind it, and its place: over the HUD,
@@ -121,10 +122,7 @@ pub fn goal(r: &Rules) -> String {
     // clock decides it.
     let most = r.score_limit == i32::MAX;
     let what = if r.siege {
-        format!(
-            "Break their {} generators, then their core \u{b7} Towers guard them: follow your minions, play your cards",
-            sim::consts::SIEGE_GENS
-        )
+        format!("Break their {} generators, then their core", sim::consts::SIEGE_GENS)
     } else if r.gun_game {
         format!("First to kill with all {} guns", r.score_limit)
     } else if r.ctf && most {
@@ -140,6 +138,12 @@ pub fn goal(r: &Rules) -> String {
         0 => format!("{what} \u{b7} No clock"),
         ms => format!("{what} \u{b7} {}", span(ms)),
     }
+}
+
+/// How it is won, where that isn't plain from the goal: a line of its own.
+pub fn tip(r: &Rules) -> Option<&'static str> {
+    r.siege
+        .then_some("Towers guard them: follow your minions, play your cards")
 }
 
 fn counted(n: u32, what: &str) -> String {
@@ -242,6 +246,9 @@ pub fn brief(p: &mut ChildSpawnerCommands, s: &Session, hands: &Hands, scale: f3
         ));
     }
     p.spawn(ui::strong(goal(r), legible(GOAL_PX, scale), ui::TEXT_COLOR));
+    if let Some(t) = tip(r) {
+        p.spawn(ui::strong(t, legible(KEY_PX, scale), ui::DIM));
+    }
     if s.watch {
         return;
     }
@@ -283,7 +290,8 @@ pub fn brief(p: &mut ChildSpawnerCommands, s: &Session, hands: &Hands, scale: f3
     });
 }
 
-/// The banner over the HUD, and its two lines (0 the side, 1 the goal).
+/// The banner over the HUD, and its lines (0 the side, 1 the goal, 2 the
+/// tip, if there is one).
 #[derive(Component)]
 pub struct Banner;
 #[derive(Component)]
@@ -323,6 +331,13 @@ pub fn setup(mut commands: Commands, root: Query<Entity, With<HudRoot>>) {
                 BannerText(1),
                 Text::new(""),
                 ui::bold(BANNER_GOAL_PX),
+                TextColor(ui::TITLE),
+                hud::SHADOW,
+            ),
+            (
+                BannerText(2),
+                Text::new(""),
+                ui::bold(BANNER_TIP_PX),
                 TextColor(ui::TITLE),
                 hud::SHADOW,
             ),
@@ -408,7 +423,14 @@ pub fn banner(
     (time, scale): (Res<Time>, Res<UiScale>),
     mut was: Local<(Option<(u32, u32)>, f32)>,
     mut root: Query<(&mut Visibility, &mut BackgroundGradient), With<Banner>>,
-    mut texts: Query<(&BannerText, &mut Text, &mut TextFont, &mut TextColor, &mut TextShadow)>,
+    mut texts: Query<(
+        &BannerText,
+        &mut Text,
+        &mut TextFont,
+        &mut TextColor,
+        &mut TextShadow,
+        &mut Node,
+    )>,
 ) {
     let Ok((mut vis, mut band)) = root.single_mut() else {
         return;
@@ -432,18 +454,25 @@ pub fn banner(
     *was = (seat.of, a);
     *band = crate::scores::band(a);
     let (line, ink) = side(&core.rules, core.team);
-    for (which, mut t, mut font, mut c, mut shadow) in &mut texts {
+    let tip = tip(&core.rules);
+    for (which, mut t, mut font, mut c, mut shadow, mut node) in &mut texts {
         let ink = if which.0 == 0 { ink } else { ui::TITLE };
         c.0 = ink.with_alpha(ink.alpha() * a);
         shadow.color = hud::SHADOW.color.with_alpha(hud::SHADOW.color.alpha() * a);
         if !fresh {
             continue;
         }
-        if which.0 == 0 {
-            t.0.clone_from(&line);
-        } else {
-            t.0 = goal(&core.rules);
-            font.font_size = legible(BANNER_GOAL_PX, scale.0);
+        match which.0 {
+            0 => t.0.clone_from(&line),
+            1 => {
+                t.0 = goal(&core.rules);
+                font.font_size = legible(BANNER_GOAL_PX, scale.0);
+            }
+            _ => {
+                t.0 = tip.unwrap_or_default().into();
+                font.font_size = legible(BANNER_TIP_PX, scale.0);
+                node.display = if tip.is_some() { Display::Flex } else { Display::None };
+            }
         }
     }
 }
@@ -499,7 +528,7 @@ mod tests {
         );
         assert_eq!(
             goal(&Rules::siege()),
-            "Break their 3 generators, then their core \u{b7} Towers guard them: follow your minions, play your cards \u{b7} 25 minutes"
+            "Break their 3 generators, then their core \u{b7} 25 minutes"
         );
         // Sides without flags at any size, as a mode not made yet would be.
         let four = Rules {

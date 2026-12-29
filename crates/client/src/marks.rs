@@ -269,18 +269,8 @@ pub fn ended(snap: &proto::Snapshot, team: u8, won: Option<bool>) -> String {
         Some(false) if our_core => "your core was broken".into(),
         None if broke == 0 => "time ran out, no generator broken".into(),
         None => format!("time ran out, level: {broke} generators broken each"),
-        Some(_) if most > least => format!("time ran out, generators broken {most} to {least}"),
-        // Level on generators and a winner all the same: the time pushing.
-        Some(_) => {
-            let push = snap.pushed;
-            let (a, b) = (push[0].max(push[1]), push[0].min(push[1]));
-            format!("time ran out, time on their rings {} to {}", mmss(a), mmss(b))
-        }
+        Some(_) => format!("time ran out, generators broken {most} to {least}"),
     }
-}
-
-fn mmss(s: u16) -> String {
-    format!("{}:{:02}", s / 60, s % 60)
 }
 
 /// How fast a ring's overload goes, told from it going: whole paces, as many
@@ -1120,9 +1110,6 @@ pub struct Strip;
 /// The badge of our ring `k` (its generators, then its core), or theirs.
 #[derive(Component)]
 pub struct StripBadge(bool, usize);
-/// How long our side, or theirs, has spent on the other's rings.
-#[derive(Component)]
-pub struct StripPush(bool);
 
 /// The strip as it stands before the feed, empty off Siege.
 pub fn strip_bundle() -> impl Bundle {
@@ -1131,30 +1118,28 @@ pub fn strip_bundle() -> impl Bundle {
         Node {
             display: Display::None,
             // A grid, so the badges of both rows line up.
-            grid_template_columns: vec![GridTrack::auto(); SIEGE_GENS + 3],
+            grid_template_columns: vec![GridTrack::auto(); SIEGE_GENS + 2],
             align_items: AlignItems::Center,
             ..default()
         },
     )
 }
 
-/// Two rows of badges: our rings, theirs, and each side's time pushing.
-#[allow(clippy::type_complexity)]
+/// Two rows of badges: our rings, theirs.
 pub fn strip(
     mut commands: Commands,
     siege: Res<Siege>,
     scale: Res<UiScale>,
     mut root: Query<(Entity, &mut Node), With<Strip>>,
     mut badges: Query<(&StripBadge, &mut Badge)>,
-    mut push: Query<(&StripPush, &mut Text)>,
-    (mut was, mut pushed): (Local<Option<u32>>, Local<Option<(u8, [u16; 2])>>),
+    mut was: Local<Option<u32>>,
 ) {
     let Ok((root, mut node)) = root.single_mut() else {
         return;
     };
     let want = siege.on.then(|| scale.0.to_bits());
     if *was != want {
-        (*was, *pushed) = (want, None);
+        *was = want;
         node.display = if siege.on { Display::Grid } else { Display::None };
         commands.entity(root).despawn_related::<Children>();
         if !siege.on {
@@ -1177,15 +1162,6 @@ pub fn strip(
                 for k in 0..=SIEGE_GENS {
                     badge(c, StripBadge(ours, k), px * BADGE);
                 }
-                c.spawn((
-                    StripPush(ours),
-                    ui::strong("", px * 0.92, INK.with_alpha(0.78)),
-                    SHADOW,
-                    Node {
-                        margin: UiRect::left(Val::Px(px * 0.5)),
-                        ..default()
-                    },
-                ));
             }
         });
         return;
@@ -1197,16 +1173,6 @@ pub fn strip(
     for (b, mut badge) in &mut badges {
         let n = side(b.0) * (SIEGE_GENS + 1) + b.1;
         show(&mut badge, Face::of(n, &siege.rings[n], 1.0));
-    }
-    // Whose is whose turns round as a watcher goes over to the other side.
-    let of = Some((siege.team, siege.pushed));
-    if *pushed == of {
-        return;
-    }
-    *pushed = of;
-    for (p, mut t) in &mut push {
-        let line = format!("PUSH {}", mmss(siege.pushed[side(p.0)]));
-        set_text(&mut t, &line);
     }
 }
 
@@ -1629,12 +1595,7 @@ mod tests {
         assert_eq!(ended(&x, 1, Some(true)), "time ran out, generators broken 2 to 1");
         assert_eq!(ended(&x, 0, Some(false)), "time ran out, generators broken 2 to 1");
         x.nodes[5].broken = true;
-        x.pushed = [125, 61];
         assert_eq!(ended(&x, 0, None), "time ran out, level: 2 generators broken each");
-        assert_eq!(
-            ended(&x, 0, Some(true)),
-            "time ran out, time on their rings 2:05 to 1:01"
-        );
         x.nodes[7].broken = true;
         assert_eq!(ended(&x, 0, Some(true)), "their core is broken");
         assert_eq!(ended(&x, 1, Some(false)), "your core was broken");
