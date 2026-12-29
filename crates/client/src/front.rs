@@ -3406,10 +3406,7 @@ fn again(
         format!("{who} starts the next match")
     } else {
         let left = proto::REPORT_MS as f32 / 1000.0 - (now - since);
-        // Never from under a menu: it waits for whoever is reading one, or is
-        // busy with a kill of theirs, whatever the server has said.
-        let due = *screen.get() == Screen::Playing && !holds && (left <= 0.0 || st.ended);
-        if go || due {
+        if go || due(*screen.get(), busy, left, st.ended) {
             again.asked = Some(game);
             party.notice = None;
             if let Some(m) = goes {
@@ -3453,6 +3450,13 @@ fn again(
     if again.asked.is_some_and(|t| game - t > AGAIN_GIVE_UP_S) && again.on {
         leaving.0 = Some("Match over".into());
     }
+}
+
+/// Whether the next match comes by itself now, `left` seconds from its time or
+/// the server gone (`ended`). Never from under a menu: it waits for whoever is
+/// reading one, or is `busy` with a kill of theirs (`moments.rs`).
+fn due(screen: Screen, busy: bool, left: f32, ended: bool) -> bool {
+    screen == Screen::Playing && !busy && (left <= 0.0 || ended)
 }
 
 /// The countdown to the next match, `left` seconds from now, the mode it is
@@ -3716,4 +3720,29 @@ fn fly(in_match: Res<InMatch>, time: Res<Time>, mut cam: Query<&mut Transform, W
     let side = fwd.cross(Vec3::Y).normalize();
     let eye = SHOT_EYE + side * (SWAY * e) + Vec3::Y * (0.4 * e);
     *t = Transform::from_translation(eye).looking_at(SHOT_LOOK + side * (0.3 * SWAY * e), Vec3::Y);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The next match comes by itself, but not over a menu or a kill of theirs
+    /// that somebody is busy with, whatever the server says.
+    #[test]
+    fn the_next_match_waits_for_whoever_is_busy() {
+        let on = Screen::Playing;
+        assert!(!due(on, false, 3.0, false));
+        assert!(due(on, false, 0.0, false) && due(on, false, 3.0, true));
+        assert!(!due(on, true, -20.0, true));
+        assert!(!due(Screen::Paused, false, -20.0, true));
+        let mut t = crate::touch::Touch::default();
+        let held = |t: &crate::touch::Touch| crate::moments::held_line(t, "next match");
+        assert_eq!(held(&t), "ENTER  next match");
+        assert_eq!(next_line(2.2, &t, None), "Next match in 3  -  Enter: now  -  Esc: menu");
+        t.on = true;
+        assert_eq!(held(&t), "TAP HERE  next match");
+        t.on = false;
+        t.pad.on = true;
+        assert_eq!(held(&t), "A  next match");
+    }
 }

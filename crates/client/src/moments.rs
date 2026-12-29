@@ -663,9 +663,11 @@ const THUMB: f32 = 46.0;
 /// Its places at full size, px: each as wide as the longest it ever says, so
 /// nothing moves as it is stepped through.
 const HEAD_W: f32 = 118.0;
-const COPY_W: f32 = 118.0;
-const WATCH_W: f32 = 82.0;
-const STEP_W: f32 = 112.0;
+const COPY_W: f32 = 82.0;
+const WATCH_W: f32 = 46.0;
+const STEP_W: f32 = 126.0;
+/// Between a cap and what it does.
+const GAP: f32 = 7.0;
 /// A box under a finger, logical px wide.
 const THUMB_W: f32 = 84.0;
 /// Type grown by more than this (a small window's, to be read at all) leaves
@@ -747,6 +749,7 @@ fn row(
     node.display = if line.is_some() { Display::Flex } else { Display::None };
     if let Some(l) = &line {
         let k = words::legible(LINE_PX, scale.0) / LINE_PX;
+        node.border = UiRect::vertical(Val::Px((1.0 / scale.0).max(1.0)));
         node.flex_direction = if k > STACK && !l.thumbs {
             FlexDirection::Column
         } else {
@@ -768,9 +771,15 @@ fn slot(w: f32) -> Node {
         width: Val::Px(w),
         flex_shrink: 0.0,
         align_items: AlignItems::Center,
-        column_gap: Val::Px(7.0),
+        column_gap: Val::Px(GAP),
         ..default()
     }
+}
+
+/// About how wide a key's cap comes out at [`LINE_PX`], px (`words::cap`): a
+/// pad's `TRIANGLE` takes more than an `L`.
+fn cap_w(word: &str) -> f32 {
+    LINE_PX * (word.chars().count() as f32 * 0.7 + 1.0).max(1.9) + GAP
 }
 
 /// The kill in words: what to shout in the medals' gold, then the rest; or
@@ -812,7 +821,7 @@ fn caps(p: &mut ChildSpawnerCommands, l: &Line, ui: f32) {
     };
     let keys = |p: &mut ChildSpawnerCommands| {
         let mut key = |cap: &str, what: &str, ink: Color, w: f32| {
-            p.spawn(slot(w * k)).with_children(|p| {
+            p.spawn(slot((cap_w(cap) + w) * k)).with_children(|p| {
                 p.spawn(words::cap(cap, px, ui, inks));
                 p.spawn((ui::strong(what, px, ink), one));
             });

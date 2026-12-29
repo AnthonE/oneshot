@@ -312,6 +312,7 @@ pub fn carnage(
     link: NonSend<crate::LinkRes>,
     st: Res<HudState>,
     panel: Query<Entity, With<CarnagePanel>>,
+    touch: Res<crate::touch::Touch>,
     mut shown: Local<usize>,
 ) {
     let s = link.0.session();
@@ -338,9 +339,12 @@ pub fn carnage(
         (side, std::cmp::Reverse(worth), l.deaths, l.slot)
     });
     let width: f32 = cols.iter().map(|c| c.1).sum();
+    // Sixteen seats over a finger's boxes fill a phone from edge to edge: the
+    // table stays, what heads it and repeats it goes.
+    let tight = touch.on && lines.len() > 8;
     let mine = lines
         .iter()
-        .find(|l| l.slot == me)
+        .find(|l| l.slot == me && !tight)
         .map(|l| listed(&l.medals, usize::MAX));
     commands
         .spawn((
@@ -380,7 +384,9 @@ pub fn carnage(
                     },
                 ));
                 p.spawn(crate::moments::line(width));
-                p.spawn((Text::new("CARNAGE REPORT"), ui::display(20.0), TextColor(ui::TITLE)));
+                if !tight {
+                    p.spawn((Text::new("CARNAGE REPORT"), ui::display(20.0), TextColor(ui::TITLE)));
+                }
                 p.spawn(Node::default()).with_children(|r| {
                     for (h, w) in cols {
                         r.spawn(cell(h.to_string(), *w, ui::semibold(12.0), ui::DIM));

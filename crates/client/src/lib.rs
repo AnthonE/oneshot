@@ -2285,11 +2285,10 @@ fn expose(
     tier: Res<look::quality::Tier>,
     mood: Res<look::mood::MoodNow>,
     party: Option<Res<party::PartyView>>,
-    ear: Res<sound::Ear>,
+    (ear, siege): (Res<sound::Ear>, Res<siege::Siege>),
     real: Res<Time<Real>>,
-    siege: Res<siege::Siege>,
-    (look, touch, pad, again): (Res<Look>, Res<touch::Touch>, Res<pad::Pad>, Option<Res<front::Again>>),
-    (front, kill): (Option<Res<front::Front>>, moments::Shown),
+    (look, touch, pad): (Res<Look>, Res<touch::Touch>, Res<pad::Pad>),
+    (again, front, kill): (Option<Res<front::Again>>, Option<Res<front::Front>>, moments::Shown),
     (mut frames, mut described, mut wrote): (Local<u32>, Local<Option<String>>, Local<f64>),
 ) {
     use wasm_bindgen::JsValue;
@@ -2369,7 +2368,11 @@ fn expose(
     );
     set(&o, "in_match", matched.into());
     // The next match on its way, as the report says it (`front::Again`).
-    set(&o, "next", again.map_or_else(String::new, |a| a.line.clone()).into());
+    set(
+        &o,
+        "next",
+        again.as_ref().map_or_else(String::new, |a| a.line.clone()).into(),
+    );
     // Siege: each ring as the HUD reads it, [ours, load, state, x, y, z]; our
     // two cards and their cools, the offer open and its ticks left.
     if siege.on {
@@ -2439,7 +2442,11 @@ fn expose(
     // What the stream last said, and whether it's over; off a match, the
     // title's line (looking for one, or why not), and whether it is bad news.
     let line = front.as_ref().filter(|_| !matched);
-    set(&o, "status", line.map_or(st.status.as_str(), |f| f.says()).into());
+    // Under the page's player a report says how the next match comes.
+    let next = again.as_ref().map(|a| a.line.as_str());
+    let next = next.filter(|l| matched && moments::over() && !l.is_empty());
+    let line_now = next.or(line.map(|f| f.says())).unwrap_or(&st.status);
+    set(&o, "status", line_now.into());
     set(&o, "bad", line.is_some_and(|f| f.refused().is_some()).into());
     // The report's kill: its link, which of how many, and whether it is held.
     if let Some((url, at, of, held)) = kill.now(real.elapsed_secs()) {

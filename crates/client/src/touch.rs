@@ -243,6 +243,8 @@ const MENU_GAP: f32 = 8.0;
 /// The shield's foot, in the HUD's own px (`hud.rs`: its top, the bar,
 /// the gap and the health line under it).
 const SHIELD_FOOT_UI: f32 = 52.0;
+/// The gun's plate's foot and its magazines', the same way.
+const GUN_FOOT_UI: f32 = 104.0;
 /// The stick at rest: in from the bottom left corner, and its reach.
 const STICK_IN: Vec2 = Vec2::new(104.0, 96.0);
 const STICK_R: f32 = 60.0;
@@ -312,16 +314,15 @@ pub fn layout(w: f32, h: f32, ui: f32, gren: Option<Rect>, board: Option<Rect>, 
 }
 
 /// The layout once the match is decided: nothing left to fight with, only
-/// what the report has (`taps`) and MENU, out of its way in the corner.
+/// what the report has (`taps`) and MENU, out of its way at the right, under
+/// the gun's plate.
 pub fn report_layout(w: f32, h: f32, ui: f32, taps: &[(Pad, Rect)]) -> Layout {
     let mut lay = layout(w, h, ui, None, None, [false; 4]);
-    let (m, r) = (EDGE * lay.k, MENU_R * lay.k);
+    let r = MENU_R * lay.k;
+    let at = Vec2::new(w - EDGE * lay.k - r, GUN_FOOT_UI * ui + MENU_GAP * lay.k + r);
     for (p, s) in PADS.iter().zip(&mut lay.pads) {
         *s = if *p == Pad::Menu {
-            Some(Shape::Round {
-                at: Vec2::new(w - m - r, m + r),
-                r,
-            })
+            Some(Shape::Round { at, r })
         } else {
             taps.iter().find(|t| t.0 == *p).map(|t| Shape::Box(t.1))
         };
@@ -1092,8 +1093,8 @@ mod tests {
         }
     }
 
-    /// Decided, there is nothing to fight with: the report's boxes, MENU in the
-    /// corner out of its way, and any other place does nothing.
+    /// Decided, there is nothing to fight with: the report's boxes, MENU at the
+    /// side out of its way, and any other place does nothing.
     #[test]
     fn on_the_report_only_its_own_boxes_press() {
         let mut t = phone();
@@ -1109,7 +1110,7 @@ mod tests {
         assert_eq!(t.just(), bit(Action::CopyLink));
         let menu = centre(&t, Pad::Menu);
         frame(&mut t, &[(3, TouchPhase::Started, menu)]);
-        assert!(t.menu && menu.x > 780.0 && menu.y < 60.0, "{menu}");
+        assert!(t.menu && menu.x > 780.0 && menu.y < 110.0, "{menu}");
     }
 
     #[test]
