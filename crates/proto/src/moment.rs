@@ -1,6 +1,7 @@
-//! A kill's link: its name, and the file the game's own client plays it
-//! from. The server cuts one of every kill a person makes once their match is
-//! over (`room::moment`); its address is `<links>/<text(id)>`.
+//! A kill's link: its name, and the words for it. The server cuts a sketch
+//! of every kill a person makes once their match is over (`room::moment`), a
+//! few seconds any browser can draw (`crates/client/web/moment.js`); its
+//! address is `<links><text(id)>`.
 //!
 //! **The name** is worked out by whoever has the kill, with nobody asked: the
 //! match by its salt's commitment, which only those in it are told, and the
@@ -11,18 +12,12 @@
 //! link's card and the page alike: what made it ([`gun`]), how far it was, the
 //! one thing to shout ([`line`]), and which of a match's kills is the best
 //! ([`worth`]).
-//!
-//! **The tape** ([`Reel`]) is two of [`crate::tape`], the killer's seat and
-//! the victim's, over the same seconds: only good for a page on the same
-//! wire, as any tape, and on the same map. (The other file, the sketch any
-//! browser draws whatever its build, is the room's alone: JSON.)
 
 use sim::arms;
 use sim::events::Cause;
 use sim::geom::V3;
 
 use crate::medal::{self, Family};
-use crate::PROTO_VER;
 
 /// How many of a match's kills get links at most: its last ones (a private
 /// match has no end but the one its people give it).
@@ -196,91 +191,6 @@ pub fn title(name: &str, medals: &[u8], cause: u16, dist_cm: u32) -> String {
     }
 }
 
-const MAGIC: &[u8; 4] = b"OSM1";
-
-/// The `.tape` file of a kill.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Reel<'a> {
-    /// `sim::STAMP` of the build that cut it, and a hash of its map's shapes
-    /// (`room::moment`): what a tape doesn't say of itself.
-    pub stamp: u32,
-    pub map: u64,
-    /// When the kill is on both tapes' clocks, ms.
-    pub at_ms: u32,
-    pub killer: u8,
-    pub victim: u8,
-    /// The scope's level it is taken to have been shot at, from 1 (the wire
-    /// says only that it was up).
-    pub zoom: u8,
-    /// A `crate::tape` each: the killer's seat, the victim's.
-    pub eyes: [&'a [u8]; 2],
-}
-
-impl<'a> Reel<'a> {
-    pub fn write(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(64 + self.eyes[0].len() + self.eyes[1].len());
-        out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&PROTO_VER.to_le_bytes());
-        out.extend_from_slice(&self.stamp.to_le_bytes());
-        out.extend_from_slice(&self.map.to_le_bytes());
-        out.extend_from_slice(&self.at_ms.to_le_bytes());
-        out.extend_from_slice(&[self.killer, self.victim, self.zoom]);
-        for t in self.eyes {
-            out.extend_from_slice(&(t.len() as u32).to_le_bytes());
-            out.extend_from_slice(t);
-        }
-        out
-    }
-
-    pub fn read(b: &'a [u8]) -> Result<Reel<'a>, Bad> {
-        let mut at = 0;
-        let mut take = |n: usize| {
-            let s = b.get(at..at + n).ok_or(Bad::Torn)?;
-            at += n;
-            Ok::<&'a [u8], Bad>(s)
-        };
-        fn num<const N: usize>(b: &[u8]) -> [u8; N] {
-            let mut n = [0; N];
-            n.copy_from_slice(b);
-            n
-        }
-        if take(4)? != MAGIC {
-            return Err(Bad::Torn);
-        }
-        let ver = u16::from_le_bytes(num(take(2)?));
-        if ver != PROTO_VER {
-            return Err(Bad::Wire(ver));
-        }
-        let stamp = u32::from_le_bytes(num(take(4)?));
-        let map = u64::from_le_bytes(num(take(8)?));
-        let at_ms = u32::from_le_bytes(num(take(4)?));
-        let [killer, victim, zoom] = num(take(3)?);
-        let mut eyes: [&[u8]; 2] = [&[]; 2];
-        for e in &mut eyes {
-            let n = u32::from_le_bytes(num(take(4)?)) as usize;
-            *e = take(n)?;
-        }
-        Ok(Reel {
-            stamp,
-            map,
-            at_ms,
-            killer,
-            victim,
-            zoom,
-            eyes,
-        })
-    }
-}
-
-/// Why a reel doesn't play here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bad {
-    /// Cut on another wire (its version): the sketch is what there is.
-    Wire(u16),
-    /// Not a reel, or cut short.
-    Torn,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,24 +255,5 @@ mod tests {
             }
         }
         assert!(longest <= 70, "{longest} bytes");
-    }
-
-    #[test]
-    fn a_reel_reads_back_and_another_wires_or_a_torn_one_does_not() {
-        let r = Reel {
-            stamp: 9,
-            map: 77,
-            at_ms: 6_000,
-            killer: 3,
-            victim: 4,
-            zoom: 2,
-            eyes: [b"killer's", b"victim's"],
-        };
-        let mut b = r.write();
-        assert_eq!(Reel::read(&b), Ok(r));
-        assert_eq!(Reel::read(&b[..b.len() - 1]), Err(Bad::Torn));
-        b[4] ^= 1;
-        assert_eq!(Reel::read(&b), Err(Bad::Wire(PROTO_VER ^ 1)));
-        assert_eq!(Reel::read(b"no"), Err(Bad::Torn));
     }
 }

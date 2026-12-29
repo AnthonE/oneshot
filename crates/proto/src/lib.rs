@@ -14,7 +14,6 @@ pub mod frame;
 pub mod medal;
 pub mod moment;
 pub mod party;
-pub mod tape;
 pub mod voice;
 
 use bits::{BitReader, BitWriter, WireError};
