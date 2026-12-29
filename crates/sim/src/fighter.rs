@@ -301,6 +301,13 @@ impl Fighter {
         self.hooked = 0;
     }
 
+    /// Its lunge is over, however it now moves.
+    pub(crate) fn unlunge(&mut self) {
+        self.lunge = 0;
+        self.lunge_left = 0;
+        self.lunge_melee = false;
+    }
+
     /// Anything of Siege's cards on it: one held or cooling, an offer, a
     /// hook.
     pub fn has_cards(&self) -> bool {

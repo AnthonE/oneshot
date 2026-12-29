@@ -167,6 +167,82 @@ fn told(w: &World) -> Vec<(u8, u8, u8, V3)> {
     of.map(|e| (e.a, e.c as u8, e.part, e.pos)).collect()
 }
 
+/// A sword already on its way at the shock's holder is thrown back like
+/// anyone, and whoever leaps or goes back out of their own lunge goes there.
+#[test]
+fn a_lunge_gives_way_to_a_card() {
+    let at = V3::new(0.0, 0.0, 0.0);
+    let play = Input {
+        buttons: CARD_A,
+        ..Input::default()
+    };
+    // Seat 1, 4.5 m off with the sword, pulls it at seat 0.
+    let lunging = |card: [u8; 2]| {
+        let mut w = world();
+        // Somewhere for the rewind to go back to.
+        w.fighters[1].body.pos = at + V3::new(4.5, 0.0, 0.0);
+        for _ in 0..ticks(REWIND_MS) {
+            idle(&mut w);
+        }
+        w.fighters[0].body.pos = at;
+        w.fighters[0].cards = card;
+        w.fighters[1].cards = card;
+        w.fighters[1].guns[0].arm = sim::arms::SWORD;
+        w.fighters[1].guns[0].mag = 10;
+        w.fighters[1].cur = 0;
+        press(
+            &mut w,
+            1,
+            Input {
+                buttons: FIRE,
+                yaw: 32768,
+                ..Input::default()
+            },
+        );
+        assert_ne!(w.fighters[1].lunge, 0, "on its way");
+        w
+    };
+    let mut w = lunging([SHOCK, NONE]);
+    press(&mut w, 0, play);
+    for _ in 0..TICK_HZ {
+        idle(&mut w);
+    }
+    let d = (w.fighters[1].body.pos - w.fighters[0].body.pos).flat().len();
+    assert!(w.fighters[0].alive && d > 4.5, "thrown back: {d} m");
+
+    // Out of its own lunge, a leap back.
+    let mut w = lunging([LEAP, NONE]);
+    let back = Input {
+        yaw: 32768,
+        mz: -127,
+        ..play
+    };
+    press(&mut w, 1, back);
+    for _ in 0..TICK_HZ / 2 {
+        idle(&mut w);
+    }
+    assert!(
+        w.fighters[0].alive && w.fighters[1].body.pos.x > 7.0,
+        "{:?}",
+        w.fighters[1].body.pos
+    );
+
+    let mut w = lunging([REWIND, NONE]);
+    for _ in 0..4 {
+        idle(&mut w);
+    }
+    press(&mut w, 1, play);
+    let there = w.fighters[1].body.pos;
+    for _ in 0..TICK_HZ / 2 {
+        idle(&mut w);
+    }
+    assert!((there.x - 4.5).abs() < 0.1, "back where it was: {there:?}");
+    assert!(
+        (w.fighters[1].body.pos - there).len() < 0.1 && w.fighters[0].alive,
+        "and it stays"
+    );
+}
+
 /// The leap throws its fighter along the stick, or ahead with the stick let
 /// go, from the air too; its client keeps up bit for bit.
 #[test]

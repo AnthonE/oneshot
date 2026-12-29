@@ -16,7 +16,7 @@ use sim::geom::V3;
 use sim::input::*;
 use sim::map::Map;
 use sim::nav::Nav;
-use sim::world::{Phase, Rules, World, NODE_CONTESTED, NODE_FALLING, NODE_RISING, NO_WINNER};
+use sim::world::{in_ring, Phase, Rules, World, NODE_CONTESTED, NODE_FALLING, NODE_RISING, NO_WINNER};
 
 const NO_LAG: [u32; MAX_FIGHTERS] = [0; MAX_FIGHTERS];
 /// Red's generators along z at x = -30, its core at -40; blue's mirrored.
@@ -357,6 +357,41 @@ fn waves_come_out_walk_to_the_enemy_generator_count_in_its_ring_and_die_to_a_rif
     }
     assert!(dead, "a rifle killed it: {:?}", w.minions[j]);
     assert_eq!(w.fighters[0].kills, 0, "a minion is no kill");
+}
+
+/// A wave gets there: on every map with the nodes, each side's walks to each
+/// thing it may be sent to, their core last, and stands in its ring. Nobody
+/// is about and the towers are held off, so it is the ground alone that
+/// could stop it.
+#[test]
+fn a_wave_gets_to_every_ring_on_every_map() {
+    for map in [3, 9].map(|id| sim::map::by_id(id).unwrap()) {
+        let at = map.siege.expect("Siege's nodes");
+        for (side, k) in (0..2).flat_map(|s| (0..=CORE).map(move |k| (s, k))) {
+            let mut w = World::new(map.clone(), Rules::siege(), 1, (5, 6));
+            let theirs = (side ^ 1) * (CORE + 1);
+            for j in 0..CORE {
+                w.nodes[theirs + j].broken = j != k;
+            }
+            assert_eq!(push_target(&w, side), theirs + k);
+            let (mut there, mut t) = (false, 0);
+            while !there && t < ticks(200_000) {
+                idle(&mut w);
+                t += 1;
+                for m in w.minions.iter_mut().filter(|m| m.team as usize != side) {
+                    m.alive = false;
+                }
+                let in_it = |m: &&sim::world::Minion| m.alive && in_ring(m.body.pos, at[theirs + k]);
+                there = w.minions.iter().any(|m| in_it(&m));
+            }
+            let stuck: Vec<V3> = w.minions.iter().filter(|m| m.alive).map(|m| m.body.pos).collect();
+            assert!(
+                there,
+                "map {}, side {side}: none got to {k}, they are at {stuck:?}",
+                map.id
+            );
+        }
+    }
 }
 
 /// How long each of the bots' Siege matches plays at most, and the seeds

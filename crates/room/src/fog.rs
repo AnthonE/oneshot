@@ -363,8 +363,8 @@ impl Fog {
         for (q, f) in w.fighters.iter().enumerate() {
             // A respawn: seen only if seen where it now is (never an unseen
             // spawn, however recently the body was in view).
-            // The same for one a rewind took away.
-            if f.alive && (!self.alive[q] || w.jumped[q] != self.jumped[q]) {
+            // The same for one a rewind took away, killed since or not.
+            if (f.alive && !self.alive[q]) || w.jumped[q] != self.jumped[q] {
                 self.until[q] = 0;
             }
             self.alive[q] = f.alive;

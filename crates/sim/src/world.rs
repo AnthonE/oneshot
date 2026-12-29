@@ -12,6 +12,7 @@ use crate::geom::{aim_dir, ray_cylinder, ray_sphere, V3};
 use crate::hash::Fnv;
 use crate::input::Input;
 use crate::map::{Map, ANY_TEAM};
+use crate::nav::Nav;
 use crate::pool::Pool;
 use crate::rewind::{Pose, Rewind};
 use crate::rng::{sip24, Pcg32};
@@ -455,10 +456,11 @@ pub struct Minion {
     pub hp: i32,
     /// Ticks till it may fire again.
     pub cool: u16,
-    /// Ticks it has pushed at something going nowhere, and ticks left going
-    /// round by the roam points instead of straight.
+    /// Ticks it has pushed at something going nowhere, and whether that has
+    /// stopped it once: from then on it goes by the map's waypoints, not
+    /// straight (`World::minion_way`).
     pub stuck: u16,
-    pub round: u16,
+    pub lost: bool,
 }
 
 impl Thing for Minion {
@@ -476,7 +478,7 @@ impl Thing for Minion {
         h.i32(self.hp);
         h.u16(self.cool);
         h.u16(self.stuck);
-        h.u16(self.round);
+        h.bool(self.lost);
     }
 }
 
@@ -601,6 +603,10 @@ impl Lag {
 
 impl World {
     pub fn new(map: Map, rules: Rules, seed: u64, salt: (u64, u64)) -> World {
+        // A minion's way, there before the first tick asks for it.
+        if rules.siege {
+            Nav::of(&map);
+        }
         let mut vehicles = Pool::default();
         for (i, v) in map.vehicles.iter().enumerate().take(MAX_VEHICLES) {
             vehicles[i] = Vehicle::new_kind(v.pos, v.yaw, i as u8, v.turret, v.kind);
@@ -1520,9 +1526,7 @@ impl World {
             let v = f.body.vel;
             f.body.vel = V3::new(0.0, v.y.min(0.0), 0.0);
         }
-        f.lunge = 0;
-        f.lunge_left = 0;
-        f.lunge_melee = false;
+        f.unlunge();
     }
 
     /// The sword lands on `q`: a kill, unless `q` was lunging back at `s`
@@ -3027,8 +3031,16 @@ impl World {
                 ..Event::default()
             };
             match c {
-                // One that bit at arm's length has let go already.
-                crate::card::GRAPPLE if self.fighters[s].hooked > 0 => told.end = self.fighters[s].hook,
+                // Played out of a lunge, it is where the hook or the leap
+                // takes it, not at its target still. (One that bit at arm's
+                // length has let go already.)
+                crate::card::GRAPPLE | crate::card::LEAP => {
+                    let f = &mut self.fighters[s];
+                    f.unlunge();
+                    if f.hooked > 0 {
+                        told.end = f.hook;
+                    }
+                }
                 crate::card::REWIND => {
                     if !self.rewind_to(s) {
                         // Nowhere to go back to: the card waits for none.
@@ -3077,7 +3089,8 @@ impl World {
     }
 
     /// Seat `s`'s shock: every enemy on foot in reach and clear line (and
-    /// every minion of theirs) thrown away from it and up, hurting nobody.
+    /// every minion of theirs) thrown away from it and up, out of a lunge
+    /// too, hurting nobody.
     /// Whoever stands on the same spot goes the way `s` faces; whoever it
     /// throws off the map is `s`'s kill, as by a blast.
     fn shock(&mut self, s: usize) {
@@ -3096,7 +3109,10 @@ impl World {
             } else {
                 V3::new(cs, 0.0, sn)
             };
-            Some(away * SHOCK_PUSH + V3::new(0.0, SHOCK_UP, 0.0))
+            // On the wire's grid, as every speed told.
+            let v = away * SHOCK_PUSH;
+            let q = crate::movement::quant;
+            Some(V3::new(q(v.x), q(SHOCK_UP), q(v.z)))
         };
         for q in 0..MAX_FIGHTERS {
             let f = self.fighters[q];
@@ -3108,6 +3124,7 @@ impl World {
                 f.body.vel = v;
                 f.body.grounded = false;
                 f.unhook();
+                f.unlunge();
                 f.hurt_by = s as u8 + 1;
                 f.hurt_t = ticks(FALL_CREDIT_MS) as u16;
             }
@@ -3164,6 +3181,7 @@ impl World {
         f.body.vel = V3::ZERO;
         f.body.grounded = false;
         f.unhook();
+        f.unlunge();
         f.shield = f.shield.max(shield);
         f.health = f.health.max(health);
         self.jumped[s] = self.tick;
@@ -3526,6 +3544,25 @@ impl World {
         }
     }
 
+    /// Where minion `m` steers for its place `goal` in node `n`'s ring:
+    /// straight, or by a roam point it sees. To a core, or once `lost`, by
+    /// the waypoints, which know the way round a rock and in at a base's
+    /// door, and straight for the last of it.
+    fn minion_way(&self, m: &Minion, n: usize, goal: V3) -> V3 {
+        let p = m.body.pos;
+        let by = m.lost || Self::is_core(n);
+        let nav = by.then(|| Nav::of(&self.map)).flatten();
+        let Some(nav) = nav else {
+            return crate::bot::Bot::toward_by(self, p, goal, m.lost);
+        };
+        if (goal - p).flat().len() < 2.0 * NODE_REACH && nav.foot.clear(&self.map, p, goal) {
+            return goal;
+        }
+        let mut near = u16::MAX;
+        let on = nav.foot.toward(&self.map, nav.siege(n), p, &mut near);
+        on.unwrap_or(goal)
+    }
+
     /// One tick of minion `i`.
     fn minion_step(&mut self, i: usize, at: &[V3; SIEGE_NODES]) {
         let m = self.minions[i];
@@ -3553,28 +3590,31 @@ impl World {
                 best = Some((d, chest, Target::Minion(j)));
             }
         }
-        // Where it is going: the enemy's core once it is open, else the
-        // generator its side pushes, so whoever goes in behind the wave goes
-        // with their side; each a little apart in the ring.
-        let theirs = side ^ 1;
-        let n = if self.core_open(theirs) {
-            theirs * (SIEGE_GENS + 1) + SIEGE_GENS
-        } else {
-            crate::bot::push_target(self, side)
-        };
+        // Where it is going: what its side pushes (their core last, sudden
+        // death or not), so whoever goes in behind the wave goes with their
+        // side; each a little apart in the ring.
+        let n = crate::bot::push_target(self, side);
         let a = i as f32 * 1.3;
         let goal = at[n] + V3::new(crate::fmath::cos(a) * 1.8, 0.0, crate::fmath::sin(a) * 1.8);
         // It walks on whatever it sees (a wave pushes; it is for the
         // other side to stop it), and shoots on the way.
         let mut inp = Input::default();
         if (goal - m.body.pos).flat().len() > 0.8 {
-            let way = crate::bot::Bot::toward_by(self, m.body.pos, goal, m.round > 0) - m.body.pos;
+            let way = self.minion_way(&m, n, goal) - m.body.pos;
             inp.yaw = crate::geom::rad_to_yaw(crate::fmath::atan2(way.z, way.x));
             inp.mz = MINION_WALK;
         }
         let mut body = m.body;
         crate::movement::step(&mut body, &inp, &self.map);
         let walking = inp.mz != 0;
+        // It never jumps: up off the ground, a lift has thrown it. The one
+        // in the enemy's door throws it back where it came from, for ever:
+        // such a one it walks over.
+        let thrown = m.body.grounded && !body.grounded && body.vel.y > 0.0;
+        if thrown && body.vel.flat().dot(goal - m.body.pos) < 0.0 {
+            body.vel = m.body.vel;
+            body.grounded = true;
+        }
         // It faces what it shoots at, else the way it walks.
         let (face, fire) = match best {
             Some((_, chest, who)) => {
@@ -3589,13 +3629,12 @@ impl World {
         mm.body = body;
         mm.yaw = face;
         mm.cool = mm.cool.saturating_sub(1);
-        mm.round = mm.round.saturating_sub(1);
-        // Pushing at a wall going nowhere: round by the roam points a while.
+        // Pushing at a wall going nowhere.
         if walking && body.grounded && body.vel.flat().len() < 0.5 {
             mm.stuck += 1;
             if mm.stuck as u32 > TICK_HZ / 2 {
                 mm.stuck = 0;
-                mm.round = (3 * TICK_HZ) as u16;
+                mm.lost = true;
             }
         } else {
             mm.stuck = 0;
