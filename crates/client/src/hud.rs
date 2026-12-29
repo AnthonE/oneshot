@@ -131,6 +131,8 @@ const SHIELD_TOP_PX: f32 = 16.0;
 const SCORE_W: f32 = 150.0;
 /// The word that says whose a score is: its type, and the room it has.
 const WHOSE_PX: f32 = 12.0;
+/// As big as Siege's "12:34 BREAKING" may be and stay on the row's bar.
+const BREAKING_MOST_PX: f32 = 17.5;
 const WHOSE_W: f32 = 50.0;
 /// A gun's picture in its box, px wide, and its height for its width.
 const ICON_W: f32 = 112.0;
@@ -2347,7 +2349,7 @@ pub fn corner(
             let of = text.breaking[r.0 as usize & 1];
             let v = of.map_or_else(String::new, |(secs, _)| format!("{} BREAKING", mmss(secs as f32)));
             set_text(&mut t, v);
-            font.font_size = crate::words::legible(WHOSE_PX, scale.0);
+            font.font_size = crate::words::legible(WHOSE_PX, scale.0).min(BREAKING_MOST_PX);
             let ahead = of.is_some_and(|(_, ahead)| ahead);
             ink.0 = if ahead { crate::ui::GOLD } else { INK };
         }

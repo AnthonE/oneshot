@@ -153,7 +153,7 @@ pub fn tip(r: &Rules) -> Option<&'static str> {
 /// (`World::end`).
 pub fn level(r: &Rules) -> Option<&'static str> {
     (r.siege && r.time_limit_ms > 0)
-        .then_some("Level on generators at the end? The side that spent more time breaking them wins")
+        .then_some("Level on generators at the end? The side that spent more time breaking rings wins")
 }
 
 fn counted(n: u32, what: &str) -> String {

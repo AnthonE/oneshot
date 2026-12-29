@@ -286,9 +286,9 @@ pub fn ended(snap: &proto::Snapshot, team: u8, won: Option<bool>) -> String {
         Some(we) => {
             let t = |s: u16| format!("{}:{:02}", s / 60, s % 60);
             let who = if we {
-                "you spent longer breaking theirs"
+                "you spent longer breaking their rings"
             } else {
-                "they spent longer breaking yours"
+                "they spent longer breaking your rings"
             };
             let (a, b) = (snap.pushed[0].max(snap.pushed[1]), snap.pushed[0].min(snap.pushed[1]));
             let by = if a == b {
@@ -1641,12 +1641,12 @@ mod tests {
         x.pushed = [125, 61];
         assert_eq!(
             ended(&x, 0, Some(true)),
-            "level on generators, you spent longer breaking theirs, 2:05 to 1:01"
+            "level on generators, you spent longer breaking their rings, 2:05 to 1:01"
         );
         x.pushed = [61, 61];
         assert_eq!(
             ended(&x, 1, Some(false)),
-            "level on generators, they spent longer breaking yours, by under a second"
+            "level on generators, they spent longer breaking your rings, by under a second"
         );
         x.nodes[7].broken = true;
         assert_eq!(ended(&x, 0, Some(true)), "their core is broken");
