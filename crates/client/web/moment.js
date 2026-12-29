@@ -53,10 +53,10 @@ const MOODS = {
   2: ['0e0d0c', '1d1813', '3a4848', '755a3c', '86745a', 'ffd9a6', '4d6478', 'f0b878'],
   3: ['6d8aa4', 'b09c82', '85805a', '9c6040', 'a88262', 'ffe0b0', '7f97b8', 'ffe0b8'],
   5: ['0c0f14', '1a1f27', '4c525a', '3c434c', '69717b', 'fff0dc', '5c7596', 'e8b931'],
-  6: ['0f0b1c', '221a3c', '5a4f86', '4a3b7c', '6a5c9a', 'ffdcec', '6a5fae', 'f078d8'],
+  6: ['0f0c18', '1f1930', '3d3753', '40375c', '51486c', 'ffd9d4', '6c698f', 'e07cc8'],
   7: ['5f7180', 'b4b2aa', 'a3936f', '8f7e60', 'b0a07c', 'ffe2b4', '7f95ad', 'fff0cf'],
   8: ['59616a', '908c85', '7a7268', '655f57', '8d8477', 'ffdcae', '70829a', 'ffdba8'],
-  9: ['7a8ea3', 'a9b4bf', 'aab4be', '6c7077', '9aa2aa', 'ffe8c8', '7d98ba', 'ffffff'],
+  9: ['71859a', '9eaab6', '939ea9', '63676e', '868e97', 'ffe4c0', '7790b2', 'ffffff'],
 };
 const MOOD_OUT = ['3a3834', '59524a', '6b655b', '5b554c', '857d70', 'ffddb0', '6d7f98', 'ffe0b0'];
 const MOOD_IN = ['100f0e', '1f1c18', '4a4640', '45403a', '6b645a', 'ffe2bd', '5a6a80', 'f0c890'];
@@ -275,6 +275,8 @@ class Kill {
 // edges catch the light), what it is of (0 built, 1 ground, 2 round), a tint.
 const V = 12;
 const RUN = 24;
+// Of a face with no edges to catch it.
+const SMOOTH = [99, 99];
 
 class Shapes {
   constructor(map) {
@@ -327,9 +329,9 @@ class Shapes {
     for (let i = 0; i < N; i++) {
       this.quad(on(i + 1, y0), on(i, y0), on(i, y1), on(i + 1, y1), [9, y1 - y0], 2, tint, [out(i + 1), out(i), out(i), out(i + 1)]);
       const up = [0, 1, 0];
-      this.quad(on(i, y1), on(i + 1, y1), [x, y1, z], [x, y1, z], [9, r], 2, tint, [up, up, up, up]);
+      this.quad(on(i, y1), on(i + 1, y1), [x, y1, z], [x, y1, z], SMOOTH, 2, tint, [up, up, up, up]);
       const dn = [0, -1, 0];
-      this.quad(on(i + 1, y0), on(i, y0), [x, y0, z], [x, y0, z], [9, 9], 2, tint, [dn, dn, dn, dn]);
+      this.quad(on(i + 1, y0), on(i, y0), [x, y0, z], [x, y0, z], SMOOTH, 2, tint, [dn, dn, dn, dn]);
     }
   }
 
@@ -364,7 +366,7 @@ class Shapes {
         for (const w of [1, 2]) {
           const q = [put(j, k[i][0], k[i][w]), put(j + 1, k[i][0], k[i][w]), put(j + 1, k[i + 1][0], k[i + 1][w]), put(j, k[i + 1][0], k[i + 1][w])];
           const n = [nrm(j, i, w), nrm(j + 1, i, w), nrm(j + 1, i + 1, w), nrm(j, i + 1, w)];
-          this.quad(...q, [9, 9], 2, tint, n);
+          this.quad(...q, SMOOTH, 2, tint, n);
         }
       }
       for (const [i, f] of [[0, -1], [k.length - 1, 1]]) {
@@ -381,7 +383,7 @@ class Shapes {
       const n = spun ? [-e[2] * f, 0, e[0] * f] : [cos(a0) * f, 0, sin(a0) * f];
       for (let i = 0; i + 1 < k.length; i++) {
         this.quad(put(j, k[i][0], k[i][1]), put(j, k[i + 1][0], k[i + 1][1]), put(j, k[i + 1][0], k[i + 1][2]), put(j, k[i][0], k[i][2]),
-          [9, 9], 2, tint, [n, n, n, n]);
+          SMOOTH, 2, tint, [n, n, n, n]);
       }
     }
   }
@@ -392,7 +394,7 @@ class Shapes {
       if (typeof map.void === 'number') return;
       const [x0, z0] = [map.lo[0] / 100 - 80, map.lo[1] / 100 - 80];
       const [x1, z1] = [map.hi[0] / 100 + 80, map.hi[1] / 100 + 80];
-      this.quad([x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1], [9, 9], 1, 0.5);
+      this.quad([x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1], SMOOTH, 1, 0.5);
       return;
     }
     const h = (i, j) => g.h[clamp(j, 0, g.nz - 1) * g.nx + clamp(i, 0, g.nx - 1)] / 100;
@@ -401,7 +403,7 @@ class Shapes {
     const n = (i, j) => norm([h(i - 1, j) - h(i + 1, j), 2 * s, h(i, j - 1) - h(i, j + 1)]);
     for (let j = 0; j + 1 < g.nz; j++) {
       for (let i = 0; i + 1 < g.nx; i++) {
-        this.quad(p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1), [9, 9], 1, 0.5, [n(i, j), n(i + 1, j), n(i + 1, j + 1), n(i, j + 1)]);
+        this.quad(p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1), SMOOTH, 1, 0.5, [n(i, j), n(i + 1, j), n(i + 1, j + 1), n(i, j + 1)]);
       }
     }
   }
@@ -551,6 +553,9 @@ float open(vec3 p, vec3 n) {
   float x = texture(uCrowd, a).r - .2, y = texture(uCrowd, b).r - .03;
   return (1. - clamp(x * 1.5, 0., .8)) * (1. - clamp(y * .9, 0., .55));
 }
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y); }
 vec3 film(vec3 c) { c = c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14); return pow(clamp(c, 0., 1.), vec3(1. / 2.2)); }
 vec3 faded(vec3 c, vec3 p, float much) {
   float d = distance(p, uEye), k = clamp((d - uHaze.x) / (uHaze.y - uHaze.x), 0., 1.);
@@ -564,11 +569,8 @@ uniform mat4 uView; out vec3 vP, vN; out vec4 vE; flat out vec2 vK;
 void main() { vP = p; vN = n; vE = e; vK = k; gl_Position = uView * vec4(p, 1.); }`;
 const WORLD_F = `${HEAD}in vec3 vP, vN; in vec4 vE; flat in vec2 vK; out vec4 o; ${LIGHT}
 uniform vec3 uGround, uWall, uTop, uEdge; uniform float uPx;
-float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y); }
 void main() {
-  vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+  vec3 n = normalize(vN); if (vK.x != 1. && dot(n, normalize(uEye - vP)) < -.12) n = -n;
   float d = distance(vP, uEye), top = smoothstep(.55, .85, n.y);
   bool land = vK.x > .5 && vK.x < 1.5;
   vec3 base = land ? mix(uWall, uGround, smoothstep(.62, .85, n.y)) : mix(uWall, uTop, top) * (.82 + .36 * vK.y);
@@ -580,11 +582,11 @@ void main() {
   vec3 c = base * (uSunCol * sun + uFill * (.42 + .58 * n.y) * ao + uSunCol * .09 * ao * (1.2 - n.y));
   if (vK.x < .5 || vK.x > 1.5) {
     float w = max(.016, uPx * d);
-    float side = min(vE.x, vE.z - vE.x), ends = top > .5 ? min(vE.y, vE.w - vE.y) : vE.w - vE.y;
+    float side = vK.x > 1.5 ? 9. : min(vE.x, vE.z - vE.x), ends = vE.w > 98. ? 9. : top > .5 ? min(vE.y, vE.w - vE.y) : vE.w - vE.y;
     float l = 1. - smoothstep(w * .5, w * 1.7, ends), m = 1. - smoothstep(w * .5, w * 1.7, side);
     float catches = min(1., .05 / w) * step(-.5, n.y);
     c += uEdge * (l * .75 + m * (top > .5 ? .75 : .25)) * catches * (.10 + .5 * sun) * ao;
-    if (top < .5) c *= mix(.62, 1., smoothstep(0., .5, vE.y));
+    if (top < .5 && vE.w < 98.) c *= mix(.62, 1., smoothstep(0., .5, vE.y));
   }
   c = film(c * mix(1., .5, uDim)); c = mix(vec3(dot(c, vec3(.3, .59, .11))), c, .7);
   o = vec4(faded(c, vP, 1.), 1.);
@@ -616,9 +618,6 @@ void main() {
 // killer's gold) plus ten times its shield's flare.
 const PART_F = `${HEAD}in vec3 vP, vN, vL; flat in vec4 vPaint, vTrim, vShape; flat in vec3 vHalf; out vec4 o; ${LIGHT}
 uniform float uLit; uniform vec3 uGold;
-float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.), f.x), f.y); }
 void main() {
   vec3 n = normalize(vN), v = normalize(uEye - vP), base = vPaint.rgb; float kind = vShape.x, shine = 0., glow = 0.;
   if (kind > .5 && kind < 2.5) {
@@ -1257,7 +1256,7 @@ function hull(st, h, v) {
     box([L * 0.13, wheel + H * 0.80, 0], [L * 0.52, H * 0.30, W * 0.905], [0.05, 0.03], 0.6, 3, DARKER);
     box([-L * 0.62, wheel + H * 0.62, 0], [L * 0.34, 0.03, W * 0.8], [0.05, 0.02], 1, 3, DARKER);
     for (const s of [-1, 1]) {
-      box([L * s, wheel + H * 0.42, 0], [0.02, 0.03, W * 0.84], [0.02, 0.02], 1, 4, s > 0 ? [1, 0.95, 0.85] : paint);
+      box([L * 0.985 * s, wheel + H * 0.40, 0], [0.03, 0.03, W * 0.84], [0.02, 0.02], 1, 4, s > 0 ? [1, 0.95, 0.85] : paint);
       box([-L * 0.02, wheel + H * 0.60, W * 0.93 * s], [L * 0.86, 0.025, 0.02], [0.02, 0.02], 1, 0, paint);
       for (const e of [-1, 1]) {
         const o = [L * 0.66 * e, wheel, W * 0.88 * s];
@@ -1468,7 +1467,9 @@ class Film {
   }
 
   // Whose eyes: where they are and which way they look, felled with him.
-  eyes(s, t) {
+  eyes(s, now) {
+    // The killer comes to a stand after it, or he would lose sight of who fell.
+    const t = s === this.kill.killer && now > 0 && !this.fall(s, now) ? 280 * (1 - exp(-now / 280)) : now;
     const b = this.kill.body(s, t) ?? this.kill.body(s, clamp(t, -200, 0)) ?? this.deadAt;
     let low = 0;
     for (let i = 0; i < 6; i++) low += (this.kill.body(s, t - i * 30)?.f ?? b.f) & CROUCHED ? 1 / 6 : 0;
@@ -1488,12 +1489,12 @@ class Film {
       up = norm([sin(roll) * -fwd[2], cos(roll), sin(roll) * fwd[0]]);
       return this.basis(e, fwd, up, b, down);
     }
-    if (s === this.kill.killer && t > 0) {
+    if (s === this.kill.killer && now > 0) {
       // He may turn away the next instant: the eye stays with who fell.
       const shot = this.kill.body(s, 0) ?? b;
-      const fallen = this.fall(this.kill.victim, t, true);
+      const fallen = this.fall(this.kill.victim, now, true);
       const to = fallen ? norm(sub(add(add(fallen.p, fallen.dir, 0.5 * ease(fallen.age / FALL)), [0, mix(1.3, 0.4, ease(fallen.age / FALL)), 0]), eye)) : fwd;
-      fwd = norm(lerp3(facing(shot.yaw, shot.pitch), to, 0.75 * ease(t / 700)));
+      fwd = norm(lerp3(facing(shot.yaw, shot.pitch), to, 0.85 * ease(now / 700)));
     }
     return this.basis(eye, fwd, up, b, null);
   }
@@ -1790,70 +1791,6 @@ class Sounds {
 
 /* ── the page ──────────────────────────────────────────────────────── */
 
-const CSS = `
-#moment { position: fixed; inset: 0; z-index: 20; background: #1b1916; color: #ebe6d9; overflow: hidden; touch-action: none;
-  font: 700 14px Aileron, system-ui, sans-serif; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
-#moment * { box-sizing: border-box; }
-#moment canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .25s; }
-#moment.on canvas { opacity: 1; }
-#moment .over { position: absolute; inset: 0; pointer-events: none; }
-#moment .shade { background: linear-gradient(rgba(14,12,10,.62), rgba(14,12,10,0) 24%, rgba(14,12,10,0) 62%, rgba(14,12,10,.80)); }
-#moment .scope { display: none; background: radial-gradient(circle at 50% var(--cy), transparent calc(var(--r) - 2px), #070706 var(--r)); }
-#moment .scope::before, #moment .scope::after { content: ""; position: absolute; background: rgba(8,8,7,.85); }
-#moment .scope::before { left: calc(50% - var(--r)); width: calc(var(--r) * 2); top: var(--cy); height: 1.5px; }
-#moment .scope::after { top: calc(var(--cy) - var(--r)); height: calc(var(--r) * 2); left: 50%; width: 1.5px; }
-#moment .dot { display: none; inset: var(--cy) auto auto 50%; width: 22px; height: 22px; margin: -11px; border: 1.5px solid rgba(235,230,217,.75); border-radius: 50%; }
-#moment .dot::after { content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px; background: #ebe6d9; border-radius: 50%; }
-#moment .hurt { opacity: 0; background: radial-gradient(circle at 50% 45%, rgba(150,24,16,.05), rgba(120,16,10,.6)); }
-#moment .flash { opacity: 0; background: #fffaf0; }
-#moment .black { opacity: 0; background: #0e0c0a; }
-#moment .names span { position: absolute; left: 0; top: 0; padding: 2px 6px; font-size: 12px; letter-spacing: .04em; white-space: nowrap; max-width: 40vw;
-  overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 3px rgba(0,0,0,.9); will-change: transform; }
-#moment .names .mine { color: #f2cb52; font-size: 14px; }
-#moment header { position: absolute; left: max(18px, env(safe-area-inset-left)); right: 64px; top: max(14px, env(safe-area-inset-top)); pointer-events: none; }
-#moment h1 { margin: 0; font: 400 clamp(38px, 11.5vw, 68px)/.95 Unitblock, system-ui, sans-serif; color: #e8b931; text-shadow: 0 2px 14px rgba(0,0,0,.45);
-  transform-origin: 0 50%; overflow-wrap: anywhere; }
-#moment header p { margin: 6px 0 0; font-size: 15px; letter-spacing: .01em; text-shadow: 0 1px 4px rgba(0,0,0,.8); overflow-wrap: anywhere; }
-#moment .pips { display: flex; gap: 6px; margin-top: 10px; }
-#moment .pips i { width: 26px; height: 5px; background: rgba(235,230,217,.24); }
-#moment .pips i.lit { background: #e8b931; box-shadow: 0 0 10px rgba(232,185,49,.7); }
-#moment .slam { position: absolute; left: 0; right: 0; top: 63%; text-align: center; font: 400 clamp(46px, min(17vw, 13vh), 110px)/.9 Unitblock, system-ui, sans-serif; color: #e8b931;
-  text-shadow: 0 4px 30px rgba(0,0,0,.6); opacity: 0; pointer-events: none; padding: 0 12px; }
-#moment button { appearance: none; background: none; border: 0; border-radius: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; touch-action: manipulation; }
-#moment button:focus-visible { outline: 2px solid #ebe6d9; outline-offset: 2px; }
-#moment .x { position: absolute; right: max(6px, env(safe-area-inset-right)); top: max(6px, env(safe-area-inset-top)); width: 48px; height: 48px; }
-#moment svg { display: block; margin: auto; stroke: currentColor; fill: none; stroke-width: 2; }
-#moment footer { position: absolute; left: 50%; transform: translateX(-50%); width: min(100% - 32px, 520px); bottom: max(14px, env(safe-area-inset-bottom)); }
-#moment .cams { display: flex; align-items: center; justify-content: space-between; margin: 0 -6px; }
-#moment .cams button { height: 44px; padding: 0 6px; font-size: 12px; letter-spacing: .07em; color: rgba(235,230,217,.66); text-shadow: 0 1px 4px rgba(0,0,0,.9); }
-#moment .cams button.on { color: #ebe6d9; box-shadow: inset 0 -2px 0 -0px #e8b931; box-shadow: none; }
-#moment .cams button.on span { border-bottom: 2px solid #e8b931; padding-bottom: 3px; }
-#moment .cams button.icon { width: 44px; }
-#moment .line { position: relative; height: 26px; margin: 0 0 6px; cursor: pointer; touch-action: none; }
-#moment .line i { position: absolute; left: 0; top: 12px; height: 2px; width: 100%; background: rgba(235,230,217,.26); transform-origin: 0 50%; }
-#moment .line i.done { background: #ebe6d9; transform: scaleX(0); }
-#moment .line b { position: absolute; top: 8px; width: 2px; height: 10px; margin-left: -1px; background: #e8b931; }
-#moment .line.held i { top: 9px; height: 8px; }
-#moment .go { position: relative; display: block; width: 100%; min-height: 60px; background: #e8b931; color: #1b1916; font: 400 30px/1 Unitblock, system-ui, sans-serif; overflow: hidden; padding: 8px 12px; }
-#moment button.go { color: #1b1916; background: #e8b931; }
-#moment .go i { position: absolute; inset: 0; background: #f6d879; transform: scaleX(0); transform-origin: 0 50%; }
-#moment .go span { position: relative; }
-#moment .go.busy { background: #a98a34; cursor: default; font-size: 24px; }
-#moment .go.busy i { background: #e8b931; }
-#moment .small { margin: 9px 0 0; min-height: 18px; text-align: center; font-weight: 700; font-size: 13px; color: rgba(235,230,217,.8); line-height: 1.35; }
-#moment .say { position: absolute; left: 24px; right: 24px; top: 40%; transform: translateY(-50%); text-align: center; font-size: 17px; line-height: 1.45; }
-#moment .say button { display: block; margin: 14px auto 0; height: 44px; padding: 0 16px; border: 1px solid rgba(235,230,217,.4); font-size: 13px; letter-spacing: .08em; }
-#moment .told { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); margin-bottom: 4px; padding: 8px 12px; background: rgba(27,25,22,.95); white-space: nowrap; font-size: 13px; }
-#moment .told input { width: min(74vw, 340px); background: #0e0c0a; color: #ebe6d9; border: 1px solid rgba(235,230,217,.3); padding: 8px; font: 400 14px Aileron, system-ui, sans-serif; user-select: text; -webkit-user-select: text; }
-#moment [hidden] { display: none !important; }
-#moment:not(.on) .cams, #moment:not(.on) .line { display: none; }
-@media (max-height: 480px) {
-  #moment h1 { font-size: 36px; } #moment header p { margin-top: 3px; font-size: 13px; }
-  #moment footer { width: min(100% - 32px, 460px); } #moment .go { min-height: 46px; font-size: 24px; } #moment .line { margin-bottom: 0; } #moment .small { margin-top: 5px; min-height: 0; font-size: 12px; }
-}
-@media (min-width: 900px) { #moment header { left: 32px; top: 26px; } #moment header p { font-size: 17px; } #moment .x { right: 18px; top: 16px; } #moment footer { bottom: 26px; } }
-`;
-
 const CAMERAS = [['eyes', "KILLER'S EYES"], ['victim', "VICTIM'S EYES"], ['around', 'AROUND']];
 const X = '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3l14 14M17 3L3 17"/></svg>';
 const SHARE = '<svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M10 14V2M5.5 6.5L10 2l4.5 4.5M4 10H2.5v10h15V10H16"/></svg>';
@@ -1880,18 +1817,13 @@ const el = (tag, cls = '', text = '') => {
 };
 
 /* The player, over everything on the page. `o`:
-   id, src (the sketch's address, or a promise of it), link (what SHARE hands
+   id, src (the sketch's address, or a promise of it), first (a promise of its
+   first answer, asked for already), link (what SHARE hands
    out), over (the game is under it), go() (the gold button), close() (its ✕),
    seen() (past the first kill, once), held(pass) (at each pass's last frame).
    What comes back: button(text, small, share) paints the gold button (`share`
    0..1 a wait, null none), close(), and what the tests read. */
 export function openMoment(o) {
-  if (!document.getElementById('moment-css')) {
-    const s = el('style');
-    s.id = 'moment-css';
-    s.textContent = CSS;
-    document.head.append(s);
-  }
   const quiet = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const root = el('section');
   root.id = 'moment';
@@ -1988,7 +1920,8 @@ export function openMoment(o) {
     let res = null;
     let body = null;
     try {
-      res = await fetch(await o.src);
+      res = await ((failed === 0 && o.first) || fetch(await o.src));
+      o.first = null;
       body = res.status === 200 || res.status === 202 ? await res.json() : null;
     } catch { res = null; }
     if (closed || kill) return;
@@ -2240,6 +2173,8 @@ export function openMoment(o) {
       go.classList.toggle('busy', share01 !== null);
       goBar.style.transform = `scaleX(${share01 === null ? 0 : clamp(share01, 0, 1)})`;
     },
+    // SHARE, asked for by another button.
+    send: hand,
     close() {
       if (closed) return;
       closed = true;

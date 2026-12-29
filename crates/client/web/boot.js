@@ -65,9 +65,15 @@ document.addEventListener('fullscreenchange', () => {
    after that the settings' FULLSCREEN row is the player's. iPhones have no
    fullscreen for a page; their bars stay. */
 const fingers = matchMedia('(pointer: coarse)').matches;
+/* A kill's link (`?k=<id>`, proto::moment `text`): its player (moment.js)
+   is up before anything else, over the page, and what the page does for the
+   game under it (the splash, the turned phone, the whole screen) waits for
+   it to go: `body.moment`. */
+const kid = /^[0-9a-f][0-9a-hjkmnp-tv-z]{12}$/.test(params.get('k') ?? '') ? params.get('k') : '';
+if (kid) document.body.classList.add('moment');
 if (fingers) {
   const whole = (e) => {
-    if (e.pointerType !== 'touch') return;
+    if (e.pointerType !== 'touch' || document.body.classList.contains('moment')) return;
     removeEventListener('pointerdown', whole, true);
     const el = document.documentElement;
     if (document.fullscreenElement || !el.requestFullscreen) return;
@@ -91,10 +97,19 @@ document.addEventListener('keydown', (e) => {
   else el.requestFullscreen?.().catch(() => {});
 }, true);
 const boot = document.getElementById('boot');
-const say = (line, bad) => { document.getElementById('say').textContent = line; boot.classList.toggle('failed', !!bad); };
+/* What the kill's player has to know of the game under it: whether PLAY was
+   pressed (`want`), the download's share, what stopped it; and its module
+   (`load`), for the exports it calls. */
+const kill = { player: null, want: false, asked: false, share: null, stuck: '', cant: '', links: '', game: null, closed: null };
+const say = (line, bad) => {
+  document.getElementById('say').textContent = line;
+  boot.classList.toggle('failed', !!bad);
+  if (bad) kill.stuck = line;
+};
 /* The splash's bar: `share` 0..1 of the download, or null for the
    sliding bar (a wait with no end the page can see). */
 const bar = (share) => {
+  kill.share = share;
   boot.classList.toggle('counting', share !== null);
   boot.querySelector('.bar i').style.width = share === null ? '' : `${(Math.min(1, share) * 100).toFixed(1)}%`;
 };
@@ -170,6 +185,188 @@ const origin = getJson('origin.json', "the page's origin.json")
   .then((o) => o.server ?? '')
   .catch((e) => { throw new Error(`The page can't find the game: ${e.message}`); });
 origin.catch(() => { /* said where it's awaited */ });
+/* ── a kill's link, and WATCH in the game ────────────────────────────
+   moment.js draws the kill with nothing of the game; this is its gold
+   button, its way out, and the game under it. */
+// How long after PLAY a pad or a slow frame may still bring the press that
+// lets a browser copy.
+const SHARE_MS = 1500;
+const KILL_PLAY = 'oneshot.kill.play';
+const KILL_WORDS = 'oneshot, a shooter in your browser. Nothing to install.';
+const killUrl = async (id) => new URL(`${kill.links || `${await origin}k/`}${id}`, location.href).href;
+const over = (open) => { try { kill.game?.moment_over?.(open); } catch (e) { console.warn('oneshot: moment_over', e); } };
+function killClose() {
+  if (!kill.player) return;
+  const was = kill.player;
+  kill.player = null;
+  kill.want = kill.asked = false;
+  was.close();
+  document.body.classList.remove('moment');
+  if (!was.over && location.search.includes('k=')) {
+    const u = new URL(location.href);
+    u.searchParams.delete('k');
+    history.replaceState(null, '', u);
+  }
+  over(false);
+  kill.closed?.();
+  document.getElementById('game')?.focus();
+}
+/* Enter on the report, which begins the next match: pressed for the player
+   once the keys are the game's again. */
+function nextMatch() {
+  killClose();
+  const key = (type) => document.getElementById('game').dispatchEvent(
+    new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+  requestAnimationFrame(() => requestAnimationFrame(() => { key('keydown'); setTimeout(() => key('keyup'), 120); }));
+}
+/* The gold button: what it says, twice a second and at a press. PLAY never
+   takes the kill away before a match is on the screen: the button says how
+   far that is, or why not in the game's own words. */
+function killButton() {
+  const p = kill.player;
+  if (!p) return;
+  const o = window.__oneshot;
+  if (kill.cant) { p.button('SEND IT TO MY COMPUTER', kill.cant); return; }
+  if (!kill.want) {
+    if (p.over) p.button(o?.screen === 'title' ? 'PLAY' : 'NEXT MATCH', '');
+    else p.button('PLAY FREE', KILL_WORDS + (fingers ? ' About 60 MB.' : ''));
+    return;
+  }
+  if (kill.stuck) { p.button('TRY AGAIN', kill.stuck); return; }
+  const up = (o?.frames ?? 0) > 3;
+  if (up && o.in_match && o.screen === 'playing' && o.loaded) { killClose(); return; }
+  if (up && o.loaded && o.screen === 'title') {
+    if (!kill.asked) {
+      kill.asked = true;
+      // A module with no such press: the title, then, where PLAY is.
+      if (!kill.game?.moment_play) { killClose(); return; }
+      kill.game.moment_play();
+      p.button('FINDING A MATCH', '', 1);
+      return;
+    }
+    const words = String(o.status ?? '').trim();
+    // Waiting, or told no.
+    if (!words || /find|wait|look|join|connect|queue|search|load|start|\.\.\.$/i.test(words)) {
+      p.button(words && words.length < 28 ? words.toUpperCase() : 'FINDING A MATCH', words.length < 28 ? '' : words, 1);
+    } else p.button('TRY AGAIN', words);
+    return;
+  }
+  // The module is the first half of the way, the title's or the match's
+  // files the second.
+  const share = up ? 0.5 + 0.5 * (typeof o.progress === 'number' ? o.progress : 0) : kill.game ? 0.5 : 0.5 * Math.min(1, kill.share ?? 0);
+  p.button(up && o.in_match ? 'JOINING THE MATCH' : `LOADING ${Math.round(share * 100)}%`, '', share);
+}
+function killGo() {
+  if (kill.cant) { kill.player.send(); return; }
+  if (kill.want && kill.stuck) { try { sessionStorage.setItem(KILL_PLAY, kill.player.id); } catch { /* storage blocked */ } location.reload(); return; }
+  if (kill.player.over && window.__oneshot?.screen !== 'title') { nextMatch(); return; }
+  kill.want = true;
+  kill.asked = false;
+  kill.ahead?.();
+  killButton();
+}
+async function killOpen(id, isOver, first) {
+  const [{ openMoment }] = await momentJs();
+  if (kill.player) killClose();
+  document.body.classList.add('moment');
+  kill.player = openMoment({
+    id, first, over: isOver, link: await killUrl(id), src: origin.then((b) => `${b}k/${id}.json${isOver ? '' : '?from=link'}`),
+    go: killGo, close: killClose,
+    seen: () => { if (!isOver) window.__oneshotStep?.('watched'); },
+    held: (pass) => { if (pass >= 3) kill.ahead?.(); },
+  });
+  window.__moment = kill.player;
+  killButton();
+}
+let momentLoad = null;
+// Asked again if it didn't come.
+const momentJs = () => (momentLoad ??= Promise.all([import('./moment.js'), new Promise((ok, no) => {
+  const look = document.createElement('link');
+  look.rel = 'stylesheet';
+  look.href = 'moment.css';
+  look.onload = ok;
+  look.onerror = () => no(new Error("moment.css didn't come"));
+  document.head.append(look);
+})]).catch((e) => { momentLoad = null; throw e; }));
+setInterval(killButton, 500);
+/* The game's own (crates/client/src/moments.rs). `''` closes it, as a match
+   begins; but for one PLAY of its own is bringing, which goes once that is on
+   the screen. */
+window.__oneshotWatch = (id) => {
+  if (!id) { if (kill.player?.over && !kill.want) killClose(); return true; }
+  if (!/^[0-9a-hjkmnp-tv-z]{13}$/.test(id) || !window.WebGL2RenderingContext) return false;
+  try { document.exitPointerLock(); } catch { /* not locked */ }
+  over(true);
+  killOpen(id, true).catch((e) => { console.warn('oneshot: the kill', e); document.body.classList.remove('moment'); over(false); });
+  return true;
+};
+/* A link out of the game: shared by a phone's own sheet, or copied. A browser
+   allows either only inside a press, and the game hears of one a frame later
+   (a finger's as it goes down, which is none yet): tried now, and again in the
+   next real one. The game is told what came of it; on a no the address is put
+   up to be copied by hand. */
+window.__oneshotShare = (url, title) => {
+  const ends = ['pointerup', 'touchend', 'click', 'keydown'];
+  const box = document.getElementById('sharebar');
+  box.hidden = true;
+  let done = false;
+  const tell = (ok) => {
+    if (done) return;
+    done = true;
+    clearTimeout(late);
+    for (const e of ends) removeEventListener(e, act, true);
+    try { kill.game?.moment_shared?.(ok); } catch (e) { console.warn('oneshot: moment_shared', e); }
+  };
+  const refused = () => {
+    if (done) return;
+    tell(false);
+    const input = box.querySelector('input');
+    input.value = url;
+    box.hidden = false;
+    try { document.exitPointerLock(); } catch { /* not locked */ }
+    input.select();
+  };
+  let trying = false;
+  const act = async (e) => {
+    if (done || trying) return;
+    trying = true;
+    try {
+      if (fingers && navigator.share) await navigator.share({ url, title: title || 'oneshot' });
+      else await navigator.clipboard.writeText(url);
+      tell(true);
+    } catch (err) {
+      // They closed the sheet: nothing was sent, and nothing is wrong.
+      if (err?.name === 'AbortError') tell(false);
+      else if (e && e.type !== 'pointerup' && e.type !== 'touchend') refused();
+    } finally { trying = false; }
+  };
+  const late = setTimeout(refused, SHARE_MS);
+  for (const e of ends) addEventListener(e, act, true);
+  act(null);
+};
+document.getElementById('sharebar').querySelector('button').addEventListener('click', () => { document.getElementById('sharebar').hidden = true; });
+if (kid) {
+  document.fonts?.load('40px Unitblock').catch(() => {});
+  try {
+    // PLAY was pressed already, and the page had to come again (WebGPU
+    // failed, TRY AGAIN).
+    kill.want = sessionStorage.getItem(KILL_PLAY) === kid;
+    sessionStorage.removeItem(KILL_PLAY);
+  } catch { /* storage blocked */ }
+}
+// The kill's own file is asked for beside its player's code, and the game's
+// module only after it (`killIn`): it is small and what they came for.
+const killFile = kid ? origin.then((b) => fetch(`${b}k/${kid}.json?from=link`, { priority: 'high' })) : null;
+killFile?.catch(() => { /* the player asks again */ });
+const killUp = kid ? killOpen(kid, false, killFile).catch((e) => {
+  console.warn('oneshot: the kill', e);
+  document.body.classList.remove('moment');
+}) : null;
+const killIn = async () => {
+  await Promise.race([Promise.allSettled([killUp, killFile]), new Promise((r) => setTimeout(r, 2500))]);
+};
+// PLAY, the way out, or the third time it has been seen: the game may start.
+const killAhead = kid ? new Promise((ok) => { kill.ahead = ok; kill.closed = ok; if (kill.want) ok(); }) : null;
 // The splash stays over the game until it says the title is all there
 // (`loaded`: loading.rs, the title's level, models and shaders in), saying
 // what it is on and how far; then it goes. After SPLASH_MAX_MS of the game
@@ -288,6 +485,7 @@ async function load(gfx) {
     bar(null);
   }
   window.__oneshotGfx = gfx;
+  kill.game = glue;
   pageV = v;
   // The game's sound (mix.js), once, before the game starts asking for it;
   // the mixer by its own hash (build.json's `mix`, ci/client.sh).
@@ -350,6 +548,7 @@ function gpuFallBack(why, msg) {
   switching = true;
   let kept = false;
   try {
+    if (kill.player && kill.want) sessionStorage.setItem(KILL_PLAY, kill.player.id);
     localStorage.setItem(GPU_FAILED, key());
     kept = localStorage.getItem(GPU_FAILED) === key();
     sessionStorage.setItem(SWITCHED, why);
@@ -495,6 +694,7 @@ function stopped(line, kind = 'crash', words = 'THE GAME STOPPED. WHAT IT SAID W
   // says it is dead: the same thing, and said as it.
   if (kind === 'crash' && contextLost()) [line, kind, words] = [`${LOST}: ${line}`, 'gpu', LOST_WORDS];
   reportDoc(kind, line).then((d) => sendReport(d, true)).catch(() => {});
+  kill.stuck = 'The game stopped. What it said was sent to us.';
   if (!boot.classList.contains('gone')) { say('The game stopped. Reload to try again', true); return; }
   try { document.exitPointerLock(); } catch { /* not locked */ }
   const note = document.createElement('div');
@@ -536,7 +736,8 @@ addEventListener('beforeunload', (e) => {
    reached, in a match, a kill, a match seen to its end, another begun; on
    the way out, how long it stayed. It says the step, the seconds since the
    page opened, which module draws (once picked), whether a finger plays
-   and whether the browser has WebTransport: nothing of who. Not a
+   whether the browser has WebTransport and whether a kill's link brought
+   them: nothing of who. Not a
    picture's run, the autopilot's, or our own stream's match cam
    (ops/stream: `?watch=1` in streamer mode). */
 if (!params.has('pose') && !flag('autoplay') && !(params.has('watch') && flag('streamer'))) {
@@ -556,13 +757,14 @@ if (!params.has('pose') && !flag('autoplay') && !(params.has('watch') && flag('s
     if (sent.has(name)) return;
     sent.add(name);
     const note = JSON.stringify({
-      step: name, s: secs(), gfx: window.__oneshotGfx || '', touch: fingers, wt: 'WebTransport' in window,
+      step: name, s: secs(), gfx: window.__oneshotGfx || '', touch: fingers, wt: 'WebTransport' in window, ...(kid ? { link: true } : {}),
     });
     const send = () => { try { navigator.sendBeacon(`${at}visit`, note); } catch { /* not counted */ } };
     if (at !== null) send();
     else origin.then((o) => { at = o; send(); }).catch(() => { /* the page says so */ });
   };
   step('open');
+  window.__oneshotStep = step;
   // The match we are in, by its salt's commitment: the next one follows a
   // report with no title between.
   let within = null;
@@ -570,6 +772,8 @@ if (!params.has('pose') && !flag('autoplay') && !(params.has('watch') && flag('s
     const o = window.__oneshot;
     if (!o) return;
     step('game');
+    // Behind a kill nobody has pressed PLAY on: they have seen none of it.
+    if (kill.player && !kill.player.over && !kill.want) return;
     // In order, whichever came first: the server answers while the title
     // still loads, and a friend's link goes through the title in a blink.
     const now = !!(o.in_match && o.connected);
@@ -838,6 +1042,17 @@ async function cantPlay() {
 let base = '';
 try {
   const cant = params.has('pose') ? null : await cantPlay();
+  if (cant && kid) {
+    // The kill plays all the same: this browser can only not play the game.
+    kill.cant = cant;
+    killButton();
+    await new Promise((ok) => { kill.closed = ok; });
+  }
+  if (kid && !cant) {
+    // A phone spends nothing on the game before PLAY.
+    if (fingers) await killAhead;
+    else await killIn();
+  }
   if (cant) {
     say(cant, true);
     await new Promise(() => {}); // nothing more for the page to do
@@ -881,6 +1096,7 @@ try {
     await new Promise(() => {}); // nothing more for the page to do
   }
   base = await origin;
+  if (kid) await killAhead;
   say('Finding the server');
   const info = await getJson(`${base}server.json`, 'The server');
   // A server on its way down: the live one, if it is now another than the
@@ -907,12 +1123,15 @@ try {
   // `?touch=1`, or a finger for a pointer: the touch controls from the start.
   const touch = flag('touch') || (fingers && params.get('touch') !== '0') ? ['touch'] : [];
   const opts = ['autoplay', 'lite', 'capsules', 'fxdemo', 'menu', 'settings', 'graphics', 'streamer'].filter(flag)
-    .concat(params.get('fxstage') ? ['fxstage' + Number(params.get('fxstage'))] : []).concat(gfxOpts, soft).concat(party, watch, touch).join(',');
+    .concat(params.get('fxstage') ? ['fxstage' + Number(params.get('fxstage'))] : []).concat(gfxOpts, soft).concat(party, watch, touch);
+  // Where kills' links live, if this server hands any out: the whole address.
+  if (info.links) kill.links = new URL(info.links, new URL(base || './', location.href)).href;
+  const moments = (kill.links ? [`links=${kill.links}`] : []).concat(kill.player ? ['over'] : []);
   voiceBridge(glue);
   say('Starting');
   requestAnimationFrame(shown);
   started = performance.now();
-  launch(info.addr, info.hash ?? '', opts, params.get('name') || '', Number(params.get('mode') || 0),
+  launch(info.addr, info.hash ?? '', opts.concat(moments).join(','), params.get('name') || '', Number(params.get('mode') || 0),
     signin.fn, signin.off, follow);
 } catch (e) {
   say(String(e?.message ?? e), true);

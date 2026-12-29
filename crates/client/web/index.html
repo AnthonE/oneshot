@@ -39,6 +39,9 @@
         font: 700 13px Aileron, system-ui, sans-serif; letter-spacing: .1em; text-align: center; }
       #turn span { padding: 12px 16px; background: rgba(27, 25, 22, .96); border-left: 3px solid #e8b931; }
       @media (orientation: portrait) and (pointer: coarse) { #turn { display: flex; } }
+      /* A kill's link (moment.js, over everything): the splash and the turned
+         phone wait till it has gone. */
+      body.moment #boot, body.moment #turn { display: none; }
       /* Above the canvas until the game draws (`window.__oneshot`), then
          faded out. Clicks go through it. */
       #boot { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: center;
@@ -74,6 +77,15 @@
       #linkbar { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 6; max-width: min(92vw, 640px);
         padding: 14px 18px; background: rgba(27, 25, 22, .96); color: #ebe6d9; font: 700 15px Aileron, system-ui, sans-serif;
         letter-spacing: .06em; border-left: 3px solid #e8b931; }
+      /* A kill's address the browser wouldn't copy (boot.js,
+         `__oneshotShare`): to be copied by hand. */
+      #sharebar { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 6; box-sizing: border-box; width: min(92vw, 520px);
+        padding: 10px 12px; display: flex; align-items: center; gap: 10px; background: rgba(27, 25, 22, .96); color: #ebe6d9;
+        font: 700 13px Aileron, system-ui, sans-serif; letter-spacing: .06em; border-left: 3px solid #e8b931; }
+      #sharebar[hidden] { display: none; }
+      #sharebar input { flex: 1; min-width: 0; height: 40px; box-sizing: border-box; padding: 0 10px; background: #0e0c0a; color: #ebe6d9;
+        border: 1px solid rgba(235, 230, 217, .25); font: 400 14px Aileron, system-ui, sans-serif; }
+      #sharebar button { height: 44px; padding: 0 10px; background: transparent; color: #e8b931; border: 0; font: inherit; cursor: pointer; }
       /* REPORT A BUG from the game's Esc menu (crates/client/src/pause.rs):
          a text box Bevy hasn't, sent to the server's /bugs (boot.js). */
       #report { position: fixed; inset: 0; z-index: 7; display: flex; align-items: center; justify-content: center;
@@ -129,6 +141,7 @@
       <div class="bar"><i></i></div>
       <div class="say" id="say">Loading</div>
     </div>
+    <div id="sharebar" hidden>COPY THIS<input type="text" readonly aria-label="The kill's link" /><button type="button">CLOSE</button></div>
     <section id="clip" hidden role="dialog" aria-labelledby="clip-word">
       <div class="head"><span class="word" id="clip-word">CLIP</span><button id="clip-close" type="button">CLOSE</button></div>
       <p id="clip-held"></p>

@@ -130,7 +130,10 @@ for m in $modules; do
 done
 # The page, the clip page F9 opens in a frame of its own (web/clip.js), its
 # scripts, and the credits.
-cp web/*.html web/*.js web/share.jpg dist/
+cp web/*.html web/*.js web/*.css web/share.jpg dist/
+# A picture of each map, for a kill's link (server/src/moments.rs names them).
+# Never web/test: the samples ci/kill.mjs draws.
+[ ! -d web/k ] || cp -r web/k dist/k
 # The mixer the browser's audio thread runs (web/mix-worklet.js): crates/mix
 # behind plain exports, built in the root workspace, tens of kilobytes.
 (cd ../.. && cargo build -q --release -p mix-worklet --target wasm32-unknown-unknown)
