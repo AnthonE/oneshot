@@ -680,7 +680,7 @@ impl Map {
     /// its slope stands more than `climb` over the feet, at `feet`; a
     /// profile solid by its own rules ([`crate::profile`]), told where the
     /// body started the tick, `back`. Three rounds, for a body in a corner
-    /// where two solids meet. Whether anything pushed it.
+    /// where two solids meet. How many pushes it took.
     #[allow(clippy::too_many_arguments)]
     pub fn push_off(
         &self,
@@ -693,11 +693,11 @@ impl Map {
         hi: f32,
         climb: f32,
         back: (f32, f32),
-    ) -> bool {
+    ) -> u32 {
+        let mut pushes = 0;
         if self.solids.is_empty() {
-            return false;
+            return pushes;
         }
-        let mut pushed = false;
         for _ in 0..3 {
             let mut moved = false;
             let (qx, qz) = (*x, *z);
@@ -719,18 +719,19 @@ impl Map {
                         v.z -= uz * into;
                     }
                     moved = true;
+                    pushes += 1;
                 }
             });
-            pushed |= moved;
             if !moved {
                 break;
             }
         }
-        pushed
+        pushes
     }
 
     /// [`Self::push_off`] for one on foot: a push that would put them in a
-    /// box is undone, and they stay where they started the tick, `back`.
+    /// box, or take their middle into anything or through it, is undone, and
+    /// they stay where they started the tick, `back`.
     #[allow(clippy::too_many_arguments)]
     pub fn push_out(
         &self,
@@ -744,14 +745,25 @@ impl Map {
         climb: f32,
         back: (f32, f32),
     ) {
-        if !self.push_off(x, z, v, r, feet, lo, hi, climb, back) {
+        let pushes = self.push_off(x, z, v, r, feet, lo, hi, climb, back);
+        if pushes == 0 {
             return;
         }
-        let mut in_box = false;
+        let mut undone = false;
         self.each_box_in((*x - r, *z - r), (*x + r, *z + r), |b| {
-            in_box |= b.over_xz(*x, *z, r) && b.min.y < hi && b.max.y > lo;
+            undone |= b.over_xz(*x, *z, r) && b.min.y < hi && b.max.y > lo;
         });
-        if in_box {
+        let (dx, dz) = (*x - back.0, *z - back.1);
+        let d = (dx * dx + dz * dz).sqrt();
+        if !undone && d > if pushes > 1 { 0.0 } else { r } {
+            // Two that push it either way (a wall and a tank against it, a
+            // ramp's end) shook it out of the wall's far side. One alone,
+            // no farther than its radius, never does.
+            let mid = V3::new(back.0, (lo + hi) * 0.5, back.1);
+            let t = self.ray(mid, V3::new(dx / d, 0.0, dz / d), d);
+            undone = t > 0.0 && t < d;
+        }
+        if undone {
             *x = back.0;
             *z = back.1;
             v.x = 0.0;

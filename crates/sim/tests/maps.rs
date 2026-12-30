@@ -788,3 +788,142 @@ fn nobody_stops_on_a_walls_seam() {
         }
     }
 }
+
+/// Whoever runs, jumps and tucks about beside a curved wall, the keys at
+/// random and a blast at the feet now and then, is never moved through
+/// anything, and never out from under Chrysalis' vault. Its walls bulge, as
+/// Dry Fork's bunkers' do, and whoever came down on a bulge stepping off it
+/// was thrown out of the wall's far side: outside, or under the main deck,
+/// where nobody could follow.
+#[test]
+fn nobody_goes_through_a_wall() {
+    use sim::geom::V3;
+    use sim::input::{CROUCH, JUMP};
+    use sim::movement::{step, Body};
+    use sim::rng::Pcg32;
+    let up = V3::new(0.0, 1.0, 0.0);
+    for m in ALL.iter().map(|d| d.build()) {
+        let curved: Vec<_> = m.solids.iter().filter(|s| s.is_profile()).collect();
+        let hull = m.id == 6;
+        for n in 0..if curved.is_empty() { 0 } else { 100 } {
+            let mut r = Pcg32::new(n, m.id as u64);
+            // Somewhere to stand within a metre and a half of one.
+            let c = curved[r.next_u32() as usize % curved.len()].bounds();
+            let k = r.next_u32();
+            let x = c.min.x - 1.5 + (c.max.x - c.min.x + 3.0) * ((k & 255) as f32 / 255.0);
+            let z = c.min.z - 1.5 + (c.max.z - c.min.z + 3.0) * ((k >> 8 & 255) as f32 / 255.0);
+            let pos = V3::new(x, m.floor(x, z, BODY_R, c.max.y), z);
+            if m.inside(x, z, BODY_R) != (x, z)
+                || blocked(&m, x, z, pos.y, BODY_R)
+                || (hull && (pos.y < 3.0 || m.ray(pos + up * EYE, up, 99.0) >= 99.0))
+            {
+                continue;
+            }
+            let mut b = Body {
+                pos,
+                grounded: true,
+                ..Body::default()
+            };
+            let mut inp = Input::default();
+            for t in 0..TICK_HZ * 12 {
+                let k = r.next_u32();
+                if t % 24 == 0 {
+                    inp = Input {
+                        yaw: k as u16,
+                        mz: if k >> 16 & 7 == 0 { 0 } else { 127 },
+                        mx: [0, 0, 127, -127][(k >> 19 & 3) as usize],
+                        buttons: [0, JUMP, CROUCH, JUMP | CROUCH][(k >> 21 & 3) as usize],
+                        ..Input::default()
+                    };
+                } else if k.is_multiple_of(TICK_HZ * 6) {
+                    let side = |k: u32| (k & 255) as f32 / 255.0 - 0.5;
+                    b.vel = b.vel + V3::new(side(k >> 8), 0.8, side(k >> 16)) * BLAST_PUSH;
+                    b.grounded = false;
+                }
+                let was = b.pos + up * (b.height() * 0.5);
+                step(&mut b, &inp, &m);
+                if b.pos.y < m.void {
+                    break;
+                }
+                // The way its middle went, on the level.
+                let way = V3::new(b.pos.x - was.x, 0.0, b.pos.z - was.z);
+                let went = way.len();
+                let hit = if went > 0.0 {
+                    m.ray(was, way * (1.0 / went), went)
+                } else {
+                    0.0
+                };
+                assert!(
+                    hit == 0.0 || hit >= went,
+                    "{}: body {n} went {went} m through something at tick {t}, from {was:?} to {:?}",
+                    m.name,
+                    b.pos
+                );
+                assert!(
+                    !hull || m.ray(b.eye(), up, 99.0) < 99.0,
+                    "body {n} is out of the hull at tick {t}: {:?}",
+                    b.pos
+                );
+            }
+        }
+    }
+}
+
+/// Nobody who falls between a wall and ground too steep to stand on lies
+/// there for good, neither standing nor able to jump: the corners of
+/// Pithead's halls, over the rock's cut ones, and the notch between
+/// Icefall's snow shed and the mountain kept whoever fell in.
+#[test]
+fn no_wall_on_a_slope_holds_anybody_for_good() {
+    use sim::geom::V3;
+    use sim::input::JUMP;
+    use sim::movement::{step, Body};
+    let mut falls = 0;
+    for m in ALL.iter().filter(|d| d.terrain.is_some()).map(|d| d.build()) {
+        // Whether it stands, or is lost to the void, within `ticks`.
+        let away = |b: &mut Body, inp: &Input, ticks: u32| {
+            (0..ticks).any(|_| {
+                step(b, inp, &m);
+                b.grounded || b.pos.y < m.void
+            })
+        };
+        for w in &m.boxes {
+            // Down against each of its faces, every tenth of a metre.
+            let r = BODY_R + 0.01;
+            let (x0, x1, z0, z1) = (w.min.x - r, w.max.x + r, w.min.z - r, w.max.z + r);
+            let along_x = (0..=((x1 - x0) * 10.0) as i32).flat_map(|k| [z0, z1].map(|z| (x0 + k as f32 * 0.1, z)));
+            let along_z = (0..=((z1 - z0) * 10.0) as i32).flat_map(|k| [x0, x1].map(|x| (x, z0 + k as f32 * 0.1)));
+            for (x, z) in along_x.chain(along_z) {
+                let y = m.ground(x, z) + 0.02;
+                if m.ground_normal(x, z).y >= WALK_NY
+                    || !(w.min.y..w.max.y).contains(&(y + STEP))
+                    || y < m.void
+                    || m.inside(x, z, BODY_R) != (x, z)
+                    || blocked(&m, x, z, y, BODY_R)
+                {
+                    continue;
+                }
+                falls += 1;
+                let mut b = Body {
+                    pos: V3::new(x, y, z),
+                    ..Body::default()
+                };
+                if away(&mut b, &Input::default(), TICK_HZ * 2) {
+                    continue;
+                }
+                let out = (0..16u32).any(|k| {
+                    let inp = Input {
+                        yaw: (k * 8192) as u16,
+                        mz: 127,
+                        buttons: if k < 8 { 0 } else { JUMP },
+                        ..Input::default()
+                    };
+                    let mut b = b;
+                    away(&mut b, &inp, TICK_HZ * 2)
+                });
+                assert!(out, "{}: nobody gets out of {:?}", m.name, b.pos);
+            }
+        }
+    }
+    assert!(falls >= 100, "only {falls} falls tried");
+}

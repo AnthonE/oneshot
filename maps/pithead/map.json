@@ -56,6 +56,8 @@
     [-13.4, 3, 5, -13, 4.5, 8, "hidden"],
     [-13.4, 3.5, 8, -13, 6.5, 10, "hidden"]
    ]},
+  {"name": "the hall's floor over the rock's two cut corners: whoever walked into one slid down the notch in it, and could neither climb nor jump out", "mirror": true,
+   "boxes": [[-21, -1.5, 12.8, -19.8, 0, 14, "hidden"], [-14.2, -1.5, 12.8, -13, 0, 14, "hidden"]]},
   {"name": "red's mezzanine, 3.5 m up over the hall's north end, open onto the north deck", "mirror": true,
    "boxes": [[-21, 3, 5, -13, 3.5, 14, "hidden"]]},
   {"name": "red's stairs, up the hall's west wall to the mezzanine and on up to the crown", "mirror": true,
