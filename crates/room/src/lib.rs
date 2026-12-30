@@ -494,11 +494,11 @@ pub struct Room {
     /// What each seat's snapshot work made this tick, before it is sent in
     /// seat order (`SeatOut`).
     outs: Box<[SeatOut; MAX_FIGHTERS]>,
-    /// On a big map, others far from a client are updated every few
-    /// snapshots (`update_every`); off, or on an arena, every snapshot.
+    /// On a wide map, others far from a client are updated every few
+    /// snapshots (`update_every`); off, or on any other, every snapshot.
     pub far_rates: bool,
-    /// Whether this is a big map (`sim::map::Def::big`).
-    big: bool,
+    /// Whether this is a wide map ([`WIDE_M`]).
+    wide: bool,
     /// People seated from which seats' snapshots are worked on side by side
     /// ([`PARALLEL_FROM`]); fewer, one after another. The bytes are the
     /// same either way.
@@ -596,7 +596,9 @@ impl Room {
             outs: Box::new(core::array::from_fn(|_| SeatOut::default())),
             parallel_from: PARALLEL_FROM,
             far_rates: true,
-            big: sim::maps::ALL.iter().any(|d| d.id == map_id && d.big()),
+            wide: sim::maps::ALL
+                .iter()
+                .any(|d| d.id == map_id && d.big() && d.hi.0 - d.lo.0 > WIDE_M),
             dropped_gone: 0,
             told: Vec::new(),
             fell: Vec::new(),
@@ -1215,10 +1217,10 @@ impl Room {
                 bubble_foot,
                 parallel_from,
                 far_rates,
-                big,
+                wide,
                 ..
             } = self;
-            let rated = *far_rates && *big;
+            let rated = *far_rates && *wide;
             let near = match (*bubbles, *bubble_live) {
                 (false, _) => None,
                 (true, live) => Some((live, *bubble_foot)),
@@ -1465,7 +1467,7 @@ fn build_encoded(
 }
 
 /// The others fog shows this client, coarsely.
-/// With `rates` (a big map's), each is updated every [`update_every`]
+/// With `rates` (a wide map's), each is updated every [`update_every`]
 /// snapshots, `rates` counting the snapshots since and keeping that update;
 /// between, it is held (`Snapshot::held`): its last update, repeated, as
 /// long as nothing but where it is and faces has changed.
@@ -1533,14 +1535,18 @@ fn add_fighters(
 /// updates (`add_fighters`).
 type Rates<'a> = (&'a mut [u8; MAX_FIGHTERS], &'a mut [Remote; MAX_FIGHTERS]);
 
-/// Past this, another fighter is updated every other snapshot on a big map.
+/// A big map (`sim::map::Def::big`) this far across or less holds nobody:
+/// they are seldom far enough off for long, and saying who is held costs
+/// what it saves.
+pub const WIDE_M: f32 = 200.0;
+/// Past this, another fighter is updated every other snapshot on a wide map.
 pub const FAR_M: f32 = 60.0;
 /// Past this, every fourth.
 pub const FARTHER_M: f32 = 120.0;
 /// Firing within this of the line to a viewer: shooting at it.
 pub const AT_ME_DEG: f32 = 15.0;
 
-/// How many snapshots apart `them` is updated for `me` on a big map: every
+/// How many snapshots apart `them` is updated for `me` on a wide map: every
 /// one near, riding, or firing toward `me`; every other past [`FAR_M`];
 /// every fourth past [`FARTHER_M`].
 pub fn update_every(me: &sim::fighter::Fighter, them: &sim::fighter::Fighter) -> u8 {

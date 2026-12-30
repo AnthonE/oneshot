@@ -1,11 +1,11 @@
-//! Others far from a client on a big map are updated every few snapshots
+//! Others far from a client on a wide map are updated every few snapshots
 //! and held between (`room::update_every`, `Snapshot::held`): never one
 //! within `FAR_M`, never one firing at it, never longer than three
-//! snapshots in a row; arenas never hold anyone. `-- --nocapture` prints
-//! what it saves.
+//! snapshots in a row; no other map ever holds anyone. `-- --nocapture`
+//! prints what it saves.
 
 use proto::{encode_snapshot, InputMsg, Name, MAX_DATAGRAM};
-use room::{update_every, Room, FAR_M};
+use room::{update_every, Room, FAR_M, WIDE_M};
 use sim::bot::Bot;
 use sim::consts::{MAX_FIGHTERS, TICK_HZ};
 use sim::fighter::Fighter;
@@ -93,7 +93,7 @@ fn play_with(def: &sim::map::Def, far_rates: bool, bubbles: bool) -> (usize, Vec
 }
 
 #[test]
-fn a_big_map_holds_far_ones_briefly_and_an_arena_never() {
+fn a_wide_map_holds_far_ones_briefly_and_another_never() {
     for d in sim::maps::ALL {
         let (bytes, snaps) = play(d, true);
         let mut run = [[0u8; MAX_FIGHTERS]; MAX_FIGHTERS];
@@ -112,8 +112,8 @@ fn a_big_map_holds_far_ones_briefly_and_an_arena_never() {
                 assert!(run[s][q] <= 3, "{}: {q} held {} snapshots running", d.name, run[s][q]);
             }
         }
-        if !d.big() {
-            assert_eq!(held, 0, "{}: an arena held someone", d.name);
+        if !d.big() || d.hi.0 - d.lo.0 <= WIDE_M {
+            assert_eq!(held, 0, "{}: held someone", d.name);
             continue;
         }
         let (every, _) = play(d, false);
@@ -131,14 +131,7 @@ fn a_big_map_holds_far_ones_briefly_and_an_arena_never() {
             whole / 1024
         );
         assert!(held > 1000, "{}: only {held} held", d.name);
-        // What it saves grows with how far apart they stand: on one this
-        // small across (Tidegate) it pays for its own bits and no more.
-        let most = if d.hi.0 - d.lo.0 > 200.0 {
-            every
-        } else {
-            every + every / 50
-        };
-        assert!(bytes < most, "{}: holding saved nothing", d.name);
+        assert!(bytes < every, "{}: holding saved nothing", d.name);
     }
 }
 
