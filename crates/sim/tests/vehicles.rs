@@ -1082,6 +1082,108 @@ fn out_clear(w: &mut World, s: usize, what: &str) {
     );
 }
 
+/// Hull 0 parked at `at` facing `yaw`, seat 0 in `seat` of it, who presses
+/// USE: whether they got out.
+fn park_and_leave(w: &mut World, at: V3, yaw: u16, seat: usize) -> bool {
+    let v = &mut w.vehicles[0];
+    (v.pos, v.yaw, v.vel, v.grounded) = (at, yaw, V3::ZERO, true);
+    v.seats = [0; 2];
+    v.seats[seat] = 1;
+    let body = v.seat_body(seat);
+    w.fighters[0].ride = sim::fighter::Fighter::ride_of(0, seat);
+    w.fighters[0].body = body;
+    tap_use(w, 0);
+    w.fighters[0].riding().is_none()
+}
+
+/// Nobody gets out of a vehicle into a wall, or through one: parked
+/// anywhere it can stand with something solid beside it, on every map that
+/// has any, they are out where a body fits with nothing between them and the
+/// hull, and hardly ever kept in for want of room. They were put on their
+/// own side whatever was there, and from inside a wall nothing could hit
+/// them while their grenades flew out.
+#[test]
+fn nobody_gets_out_into_a_wall() {
+    for def in sim::maps::ALL.iter().filter(|d| !d.vehicles.is_empty()) {
+        let mut w = World::new(def.build(), Rules::big_team(), 7, (1, 2));
+        w.seat(0, 0);
+        while w.phase == Phase::Countdown {
+            w.step(&[Input::default(); MAX_FIGHTERS], &NO_LAG);
+        }
+        let map = def.build();
+        let (mut kept, mut tried, mut n) = (0, 0, 0x9E37_79B9u32);
+        let mut next = |of: f32| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            (n >> 8) as f32 / (1 << 24) as f32 * of
+        };
+        while tried < 300 {
+            let (x, z) = (
+                map.lo.0 + next(map.hi.0 - map.lo.0),
+                map.lo.1 + next(map.hi.1 - map.lo.1),
+            );
+            let (reach, yaw) = (map.ground(x, z) + next(8.0), next(65536.0) as u16);
+            let at = V3::new(x, map.floor(x, z, VEH_HALF_W, reach), z);
+            let mut v = w.vehicles[0];
+            (v.pos, v.yaw) = (at, yaw);
+            let (lo, hi) = (at.y + VEH_STEP, at.y + VEH_H);
+            let free = |c: V3| !map.occupied(c.x, c.z, VEH_HULL_R, lo, hi);
+            if !v.circles().into_iter().all(free) || !map.occupied(x, z, VEH_HALF_L + 1.5, lo, hi) {
+                continue;
+            }
+            tried += 1;
+            if !park_and_leave(&mut w, at, yaw, tried % 2) {
+                kept += 1;
+                w.vehicles[0].seats = [0; 2];
+                w.fighters[0].ride = 0;
+                continue;
+            }
+            let b = w.fighters[0].body.pos;
+            assert!(
+                !map.occupied(b.x, b.z, BODY_R - 0.01, b.y + 0.01, b.y + BODY_H - 0.01),
+                "{}: out into something at {b:?}, off a hull at {at:?} facing {yaw}",
+                def.name
+            );
+            let eye = V3::new(0.0, EYE, 0.0);
+            assert!(
+                map.clear(at + eye, b + eye),
+                "{}: out through a wall at {b:?}, off a hull at {at:?} facing {yaw}",
+                def.name
+            );
+        }
+        assert!(kept * 50 <= tried, "{}: {kept} of {tried} kept in", def.name);
+    }
+}
+
+/// Up on Tidegate's bridge at its edge, the wheel's side over a drop: out on
+/// the deck, the other side. Out over the drop with nowhere level to stand,
+/// they fall from the hull's height: never put straight down on the road
+/// under it.
+#[test]
+fn out_beside_a_drop_they_keep_to_the_deck_or_fall() {
+    let map = sim::maps::ALL.iter().find(|d| d.id == 10).expect("Tidegate").build();
+    let mut w = World::new(map, Rules::big_team(), 7, (1, 2));
+    w.seat(0, 0);
+    while w.phase == Phase::Countdown {
+        w.step(&[Input::default(); MAX_FIGHTERS], &NO_LAG);
+    }
+    let deck = 6.0;
+    // Facing along the bridge (+x), its left is north, off the edge.
+    assert!(park_and_leave(&mut w, V3::new(-2.0, deck, -3.8), 0, DRIVER));
+    let b = w.fighters[0].body;
+    assert!(b.grounded && fmath::fabs(b.pos.y - deck) < 0.01, "off the deck: {b:?}");
+    // Nothing level left: the deck's as wide as the hull.
+    for b in w.map.boxes.iter_mut().filter(|b| b.max.y == deck) {
+        (b.min.z, b.max.z) = (-1.2, 1.2);
+        (b.min.x, b.max.x) = (b.min.x.max(-3.0), b.max.x.min(3.0));
+    }
+    w.map = w.map.clone().indexed();
+    assert!(park_and_leave(&mut w, V3::new(0.0, deck, 0.0), 0, DRIVER));
+    let b = w.fighters[0].body;
+    assert!(!b.grounded && b.pos.y > deck - 1.0, "put down under the bridge: {b:?}");
+}
+
 /// Dropped onto a parked truck: on its top, never through it and pushed
 /// out a side.
 #[test]

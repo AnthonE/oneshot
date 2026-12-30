@@ -420,6 +420,11 @@ pub const VEH_HEALTH: i32 = 900 * PT;
 /// How near its middle a fighter must stand to get in: at its nose or its
 /// tail it still can.
 pub const ENTER_R: f32 = 3.6;
+/// Getting out, a fighter stands this far off the hull's side (or its
+/// ends), where the floor is no more than this over or under its wheels: a
+/// step higher is no way out, and one lower is a fall.
+pub const EXIT_GAP: f32 = 0.9;
+pub const EXIT_STEP: f32 = 1.5;
 /// Closing faster than this, it runs a fighter down; from `SPLAT_KILL` on
 /// (barely past a run) the hit is lethal, below it scaled. A fighter it
 /// meets is carried off at its speed and `SPLAT_SHOVE` more, so one hit is

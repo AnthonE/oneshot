@@ -2503,32 +2503,14 @@ impl World {
     /// with a seat free (the driver's first). Whether it did either.
     fn use_vehicle(&mut self, s: usize) -> bool {
         if let Some((i, seat)) = self.fighters[s].riding() {
-            self.leave_vehicle(s);
-            let v = self.vehicles[i];
-            let (f, r) = v.axes();
-            let sp = v.spec();
-            let at = if seat == DRIVER {
-                v.pos - r * (sp.half_w + 0.9)
-            } else {
-                v.pos - f * (sp.half_l + 0.9)
-            };
-            let x = at.x.clamp(self.map.lo.0, self.map.hi.0);
-            let z = at.z.clamp(self.map.lo.1, self.map.hi.1);
-            // Out of a flier in the air: beside it, falling as it flew.
-            let aloft = v.kind == crate::vehicle::FLIER && !v.grounded;
-            let y = if aloft {
-                v.pos.y
-            } else {
-                self.map.floor(x, z, BODY_R, v.pos.y + 1.5)
-            };
-            let b = &mut self.fighters[s].body;
-            b.pos = V3::new(
-                crate::movement::quant(x),
-                crate::movement::quant(y),
-                crate::movement::quant(z),
-            );
-            b.vel = if aloft { v.vel } else { V3::ZERO };
-            b.grounded = !aloft;
+            // With no room anywhere round it, they stay in their seat.
+            if let Some((at, vel, grounded)) = self.way_out(i, seat) {
+                self.leave_vehicle(s);
+                let b = &mut self.fighters[s].body;
+                b.pos = at;
+                b.vel = vel;
+                b.grounded = grounded;
+            }
             return true;
         }
         let at = self.fighters[s].body.pos;
@@ -2563,6 +2545,78 @@ impl World {
             ..Event::default()
         });
         true
+    }
+
+    /// Where whoever gets out of `seat` of vehicle `i` is put (their feet,
+    /// how they move, whether they stand): beside it on their own side (the
+    /// wheel's is the left, the bed's the tail), else wherever round it
+    /// there is room, else on top of it. A level place before a drop: over
+    /// one they fall from the hull's height, as they do out of a flier in
+    /// the air. None: there is no room.
+    ///
+    /// Room is where a body fits, clear of every hull, with no wall between
+    /// it and the vehicle. They used to be put on their own side whatever
+    /// was there: inside a wall, where nothing could hit them and their
+    /// grenades still flew out.
+    fn way_out(&self, i: usize, seat: usize) -> Option<(V3, V3, bool)> {
+        let v = &self.vehicles[i];
+        let sp = v.spec();
+        let (f, r) = v.axes();
+        let (off, right, ahead) = (f * sp.hull_off, r * (sp.half_w + EXIT_GAP), f * (sp.half_l + EXIT_GAP));
+        let (left, back) = (right * -1.0, ahead * -1.0);
+        let round = if seat == DRIVER {
+            [
+                left,
+                left + off,
+                left - off,
+                right,
+                right + off,
+                right - off,
+                back,
+                ahead,
+            ]
+        } else {
+            [
+                back,
+                left - off,
+                right - off,
+                left,
+                right,
+                left + off,
+                right + off,
+                ahead,
+            ]
+        };
+        let grid = |x: f32, y: f32, z: f32| {
+            V3::new(
+                crate::movement::quant(x),
+                crate::movement::quant(y),
+                crate::movement::quant(z),
+            )
+        };
+        let eye = V3::new(0.0, EYE, 0.0);
+        let room = |at: V3| {
+            !self.map.occupied(at.x, at.z, BODY_R, at.y, at.y + BODY_H)
+                && self.map.clear(v.pos + eye, at + eye)
+                && !self.vehicles.iter().any(|o| o.active && o.touches(at, BODY_R, BODY_H))
+        };
+        let aloft = v.kind == crate::vehicle::FLIER && !v.grounded;
+        for drop in [false, true] {
+            for d in round {
+                let (x, z) = self.map.inside(v.pos.x + d.x, v.pos.z + d.z, BODY_R);
+                let floor = self.map.floor(x, z, BODY_R, v.pos.y + EXIT_STEP);
+                let falls = aloft || floor < v.pos.y - EXIT_STEP;
+                if falls != drop || floor > v.pos.y + EXIT_STEP {
+                    continue;
+                }
+                let at = grid(x, if falls { v.pos.y.max(floor) } else { floor }, z);
+                if room(at) {
+                    return Some((at, if aloft { v.vel } else { V3::ZERO }, !falls));
+                }
+            }
+        }
+        let top = grid(v.pos.x, crate::contact::top(v), v.pos.z);
+        (!aloft && room(top)).then_some((top, V3::ZERO, true))
     }
 
     /// `s` is no longer in its vehicle (if any); where it stands is the
