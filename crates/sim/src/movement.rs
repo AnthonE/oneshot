@@ -379,7 +379,7 @@ const FACE_EPS: f32 = 0.01;
 /// A body's width to what stands across its way: a hair under [`BODY_R`],
 /// or one the grid left that hair inside the wall it slides along would stop
 /// dead at the next flush box of it, on a seam nobody can see.
-const SIDE: f32 = BODY_R;
+const SIDE: f32 = BODY_R - 1.0 / 512.0;
 
 impl crate::geom::Aabb {
     pub(crate) fn over_z(&self, z: f32, r: f32) -> bool {

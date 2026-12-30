@@ -722,3 +722,69 @@ fn no_outer_walls_top_is_stood_on() {
     }
     assert!(walls >= 20, "only {walls} outer walls looked at");
 }
+
+/// Nobody running along a wall stops on a seam of it. Where two flush boxes
+/// make one wall, a body the grid had left a hair inside the first met the
+/// second's end and stood there, room ahead: on Bulkhead, one run along a
+/// wall in 25.
+#[test]
+fn nobody_stops_on_a_walls_seam() {
+    use sim::geom::V3;
+    use sim::movement::{step, Body};
+    for d in ALL.iter().filter(|d| d.terrain.is_none()) {
+        let m = d.build();
+        let mut n = 0xD1B5_4A32u32 ^ d.id as u32;
+        let mut next = |of: f32| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            (n >> 8) as f32 / (1 << 24) as f32 * of
+        };
+        let mut runs = 0;
+        while runs < 400 {
+            let (x, z) = (m.lo.0 + next(m.hi.0 - m.lo.0), m.lo.1 + next(m.hi.1 - m.lo.1));
+            let y = m.floor(x, z, BODY_R, next(8.0));
+            // By a wall.
+            if blocked(&m, x, z, y, BODY_R) || !m.occupied(x, z, 1.5, y + STEP, y + BODY_H) {
+                continue;
+            }
+            runs += 1;
+            let mut b = Body {
+                pos: V3::new(x, y, z),
+                grounded: true,
+                ..Body::default()
+            };
+            let inp = Input {
+                yaw: next(65536.0) as u16,
+                mz: 127,
+                ..Input::default()
+            };
+            for _ in 0..TICK_HZ * 2 {
+                step(&mut b, &inp, &m);
+            }
+            // Round a pillar's face they slide, slowly head on.
+            let mut round = false;
+            m.each_solid_in((b.pos.x - 1.0, b.pos.z - 1.0), (b.pos.x + 1.0, b.pos.z + 1.0), |_| {
+                round = true
+            });
+            if round {
+                continue;
+            }
+            let (s, c) = sim::geom::yaw_sincos(inp.yaw);
+            let free = |dx: f32, dz: f32| {
+                let (px, pz) = (b.pos.x + dx, b.pos.z + dz);
+                m.inside(px, pz, BODY_R) == (px, pz)
+                    && !m.occupied(px, pz, BODY_R - 0.01, b.pos.y + 0.01, b.pos.y + BODY_H)
+            };
+            let on = |of: f32| if of < 0.0 { -0.2 } else { 0.2 };
+            let ahead = (fabs(c) > 0.3 && free(on(c), 0.0)) || (fabs(s) > 0.3 && free(0.0, on(s)));
+            assert!(
+                !b.grounded || b.vel.flat().len() > 0.5 || !ahead,
+                "{}: stopped with room ahead at {:?}, facing {} from ({x}, {y}, {z})",
+                m.name,
+                b.pos,
+                inp.yaw
+            );
+        }
+    }
+}
