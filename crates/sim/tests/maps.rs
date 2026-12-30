@@ -623,6 +623,42 @@ fn a_jump_is_never_thrown_sideways() {
     }
 }
 
+/// Nor is one whose head has only just met a ledge over them, the grid a
+/// hair into it: that is a ceiling. The lip over Dry Fork's bunker doors, and
+/// a pipe of Cistern's, were a wall to it, and put them out from under
+/// metres off.
+#[test]
+fn a_head_just_under_a_ledge_is_not_thrown_out_from_under_it() {
+    use sim::geom::V3;
+    use sim::input::CROUCH;
+    use sim::movement::{step, Body};
+    // (map, where, how fast, facing), legs tucked in the air.
+    for (id, at, vel, yaw) in [
+        (3, [-98.682_6, 2.700_195_3, -7.500_976_6], [4.538, 1.572, 1.802], 43161),
+        (3, [96.290_04, 2.700_195_3, 2.517_578], [-4.396, 10.441, -5.046], 43810),
+        (2, [4.192_383, 3.400_390_6, 0.482_421_88], [0.714, 8.947, -1.56], 19197),
+    ] {
+        let m = by_id(id).unwrap();
+        let mut b = Body {
+            pos: V3::new(at[0], at[1], at[2]),
+            vel: V3::new(vel[0], vel[1], vel[2]),
+            grounded: false,
+            crouched: true,
+            duck: CROUCH_TICKS,
+        };
+        let inp = Input {
+            yaw,
+            mz: 127,
+            buttons: CROUCH,
+            ..Input::default()
+        };
+        let was = b.pos;
+        step(&mut b, &inp, &m);
+        let d = (b.pos - was).flat().len();
+        assert!(d < 0.3, "{}: thrown {d} m, from {was:?} to {:?}", m.name, b.pos);
+    }
+}
+
 /// Dry Fork's closed end is held by its cliff, never by the bound: a run up
 /// the bank behind red's base, jumping all the way, stops against rock
 /// short of it. The bound once stood 20 m out on the bank, a wall nobody

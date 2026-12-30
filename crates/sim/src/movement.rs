@@ -1373,6 +1373,24 @@ mod tests {
     }
 
     #[test]
+    fn a_hairs_breadth_of_a_top_holds_nobody() {
+        // Beside a crate 2 m high, over it by as little as the grid or a push
+        // may leave them inside its side: down past it, not stood on it.
+        let mut map = Map::open();
+        map.boxes
+            .push(crate::geom::Aabb::new(V3::new(0.0, 0.0, 0.0), V3::new(4.0, 2.0, 4.0)));
+        let map = map.indexed();
+        for (over, lands) in [(0.004, 0.0), (0.03, 2.0)] {
+            let mut b = Body {
+                pos: V3::new(over - BODY_R, 2.5, 2.0),
+                ..Body::default()
+            };
+            run(&mut b, Input::default(), &map, TICK_HZ);
+            assert_eq!(b.pos.y, lands, "{over} m over it");
+        }
+    }
+
+    #[test]
     fn the_end_of_a_walls_bulge_is_no_ledge() {
         // A wall 3 m high along x to x = 10, its -z face bulging 0.4 m out
         // from 0.5 to 2.5 m up.

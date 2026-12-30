@@ -1020,6 +1020,43 @@ fn a_body_against_a_wall_is_left_where_the_wall_holds_it() {
     assert!(f1.alive && f1.health == HEALTH_MAX, "hurt: {f1:?}");
 }
 
+/// One stood up against a wall is pushed along it by a truck creeping by, as
+/// one in the open is. The grid leaves them a hair inside it, and that hair
+/// kept them where they were, the truck driving through them.
+#[test]
+fn a_creeping_truck_pushes_somebody_along_a_wall() {
+    let mut w = floor_with(&[], TRUCK, 0.0);
+    // Along the wall at z 50, its side just off it.
+    let v = &mut w.vehicles[0];
+    v.pos = V3::new(0.0, 0.0, 48.8);
+    v.seats = [2, 0];
+    let body = v.seat_body(DRIVER);
+    w.fighters[1].ride = sim::fighter::Fighter::ride_of(0, DRIVER);
+    w.fighters[1].body = body;
+    w.fighters[0].body.pos = V3::new(6.0, 0.0, 49.0);
+    let mut inputs = [Input::default(); MAX_FIGHTERS];
+    for t in 0..TICK_HZ * 6 {
+        // Into the wall, then stood there.
+        inputs[0].yaw = 16384;
+        inputs[0].mz = if t < TICK_HZ / 2 { 127 } else { 0 };
+        inputs[1].mz = if t > TICK_HZ && w.vehicles[0].vel.x < 2.0 {
+            30
+        } else {
+            0
+        };
+        w.step(&inputs, &NO_LAG);
+        assert!(
+            t < TICK_HZ || !in_hull(&w.vehicles[0], w.fighters[0].body.pos),
+            "driven through at tick {t}: {:?} by {:?}",
+            w.fighters[0].body.pos,
+            w.vehicles[0].pos
+        );
+    }
+    let gone = w.vehicles[0].pos.x;
+    assert!(gone > 5.0, "only {gone} m along");
+    assert!(w.fighters[0].alive && w.fighters[0].body.pos.x > gone + VEH_HALF_L);
+}
+
 /// Getting out lands clear of the hull, from either seat; getting in works
 /// from every side, the solid hull notwithstanding.
 #[test]
@@ -1356,10 +1393,17 @@ fn a_hull_thrown_up_stops_at_a_roof() {
     }
 }
 
-/// Another hull shoves a hull no way it couldn't drive: never under a
-/// hillside, where the next tick stood it on the cliff's top.
+/// Another hull shoves a hull no way it couldn't drive: never into a wall,
+/// and never under a hillside, where the next tick stood it on the cliff's
+/// top.
 #[test]
-fn a_shove_puts_no_hull_under_a_hillside() {
+fn a_shove_puts_no_hull_in_a_wall_or_under_a_hillside() {
+    let mut v = Vehicle::new(V3::new(46.0, 0.0, 0.0), 0, 0, NO_TURRET);
+    assert!(
+        v.nudge(V3::new(1.0, 0.0, 0.0), &Map::open()),
+        "no room, 1 m off the wall"
+    );
+    assert!(!v.nudge(V3::new(1.0, 0.0, 0.0), &Map::open()), "into the wall: {v:?}");
     for def in sim::maps::ALL
         .iter()
         .filter(|d| d.terrain.is_some() && !d.vehicles.is_empty())
