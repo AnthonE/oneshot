@@ -340,12 +340,36 @@ fn bots_fight_on_every_map() {
     }
 }
 
-/// Big Team's sixteen seated at once on its maps (Dry Fork, Icefall):
+/// The gatehouses shelter the first wave. The truck road is open under
+/// the rocket even though the bridge cuts across it.
+#[test]
+fn tidegate_screens_the_starts_and_leaves_the_underpass_clear() {
+    use sim::geom::V3;
+    let m = by_id(10).unwrap();
+    let eye = |p: V3| V3::new(p.x, p.y + EYE, p.z);
+    for red in m.spawns.iter().filter(|s| s.team == 0) {
+        for blue in m.spawns.iter().filter(|s| s.team == 1) {
+            assert!(
+                !m.clear(eye(red.pos), eye(blue.pos)),
+                "open spawn line {:?} to {:?}",
+                red.pos,
+                blue.pos
+            );
+        }
+    }
+    for x in [-3.0, 3.0] {
+        for z in -18..=12 {
+            assert!(!m.occupied(x, z as f32, 2.0, 0.0, 4.0), "blocked at {x}, {z}");
+        }
+    }
+}
+
+/// Big Team's sixteen seated at once on its maps:
 /// nobody on top of anyone, and each side spread over its spawns, never one
 /// heap at its base.
 #[test]
 fn a_full_big_team_spreads_over_its_spawns() {
-    for id in [3, 9] {
+    for id in [3, 9, 10] {
         let mut w = World::new(by_id(id).unwrap(), Rules::big_team(), 1, (2, 3));
         for s in 0..MAX_FIGHTERS {
             w.seat(s, (s & 1) as u8);
