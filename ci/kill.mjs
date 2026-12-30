@@ -208,11 +208,13 @@ async function whole() {
     const over = await a.evaluate(() => ({ go: document.querySelector('#moment .go').textContent, held: window.__oneshot.kill?.held }));
     check(`K plays the kill over the report, which is held: ${JSON.stringify(over.go)}`, over.held && over.go === 'NEXT MATCH');
     await a.click('#moment .go');
+    let dropped = false;
     await until('the next match is there, the kill gone', async () => {
       const [o, up] = [await game(a), await a.evaluate(() => document.body.classList.contains('moment'))];
+      dropped ||= !up && !!o?.end;
       return o?.in && !o.end && o.loaded && !up;
     }, 400000);
-    check('NEXT MATCH under the kill is the next match', true);
+    check('NEXT MATCH under the kill is the next match, and the kill stays till then', !dropped);
     // Two games starve each other on a software GPU.
     await a.close();
     const card = await (await fetch(link)).text();

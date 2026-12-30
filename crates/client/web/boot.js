@@ -369,7 +369,11 @@ window.__oneshotShare = (url, title) => {
   for (const e of ends) addEventListener(e, act, true);
   act(null);
 };
-document.getElementById('sharebar').querySelector('button').addEventListener('click', () => { document.getElementById('sharebar').hidden = true; });
+document.getElementById('sharebar').querySelector('button').addEventListener('click', () => {
+  document.getElementById('sharebar').hidden = true;
+  // The game hears its keys there: the report's ENTER, for one.
+  if (!kill.player) document.getElementById('game')?.focus();
+});
 if (kid) {
   document.fonts?.load('40px Unitblock').catch(() => {});
   try {

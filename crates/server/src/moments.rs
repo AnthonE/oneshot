@@ -1124,6 +1124,7 @@ mod tests {
         let d = dir("full");
         assert!(free_bytes(&d).unwrap() > 0);
         let (m, _queue, notes, _work) = made(d.clone(), None, None, caps).unwrap();
+        std::fs::create_dir_all(m.new_dir()).unwrap();
         notes.send(note("a", 1)).unwrap();
         m.cut(&Cutter::Here(never), &job("a", 1));
         assert_eq!((m.counts().refused, m.counts().failed), (1, 0));

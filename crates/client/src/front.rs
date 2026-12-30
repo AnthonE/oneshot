@@ -68,6 +68,8 @@ const CANCEL_AFTER_S: f32 = 0.6;
 /// A party leader's PLAY, again this soon after it asked the party to
 /// start, asks nothing (a double click starts one match, not two).
 const START_AGAIN_S: f32 = 5.0;
+/// What the title says from then on, till the party's match comes.
+const STARTING: &str = "Starting for the party...";
 /// A party's start held while the page first loaded (`page_cmds`) this long
 /// is let go if by then nobody of the party is in a match.
 const HELD_STALE_S: f32 = 10.0;
@@ -2859,7 +2861,7 @@ fn play(
             };
             let next = if press == Press::Next { pp::START_NEXT } else { 0 };
             asks.0.push(Do::Act(pp::ACT_START, m.id as u32 | alone | next));
-            front.status = "Starting for the party...".into();
+            front.status = STARTING.into();
             front.bad = false;
         } else {
             let who = party
@@ -3205,6 +3207,15 @@ fn asked_play(
     (in_match, cover): (Res<InMatch>, Res<crate::loading::Cover>),
     time: Res<Time>,
 ) {
+    let now = time.elapsed_secs();
+    // A party's start nobody answered is a no: it can be asked for again.
+    if front.started_at.is_some_and(|t| now - t > START_AGAIN_S) {
+        front.started_at = None;
+        if !in_match.0 && front.status == STARTING {
+            front.status = "The party's match didn't start".into();
+            (front.bad, front.dirty) = (true, true);
+        }
+    }
     if in_match.0 || !crate::moments::play_asked() {
         return;
     }
@@ -3228,7 +3239,7 @@ fn asked_play(
             &mut door,
             &mut knocking,
             &player,
-            time.elapsed_secs(),
+            now,
         );
         front.dirty = true;
     }

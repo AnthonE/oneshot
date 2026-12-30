@@ -106,6 +106,9 @@ pub struct Kills {
     of: [u8; 32],
     name: String,
     list: Vec<Kill>,
+    /// How many kills people made in it, as far as we heard: only the last
+    /// [`moment::KEPT`] are cut.
+    made: usize,
     now: Now,
 }
 
@@ -118,8 +121,7 @@ struct Now {
     /// here: its kills aren't kept.
     away: bool,
     bots: u16,
-    /// Kills people have made of enemies: only the last [`moment::KEPT`] of a
-    /// match are cut.
+    /// Kills people have made of enemies.
     made: usize,
     /// Who fell last by us, by slot, and which of the list that is.
     ours: BTreeMap<u8, usize>,
@@ -137,7 +139,8 @@ impl Kills {
         (events, msgs): (&[EventState], &[Msg]),
         now: f32,
     ) {
-        if !s.ready {
+        // The title's own link is ready too, and no match (`link::Still`).
+        if !s.ready || s.core.salt_commit == [0; 32] {
             return;
         }
         if self.now.of != s.core.salt_commit {
@@ -164,6 +167,9 @@ impl Kills {
         }
         for m in msgs {
             self.told(m, s, st, others, at, now);
+        }
+        if self.of == self.now.of {
+            self.made = self.now.made;
         }
     }
 
@@ -228,13 +234,12 @@ impl Kills {
 
     /// Those worth a link, the best first; of two as good, the later.
     pub fn offered(&self) -> Vec<&Kill> {
-        let made = if self.of == self.now.of { self.now.made } else { 0 };
         let mut v: Vec<&Kill> = self
             .list
             .iter()
             .enumerate()
             // One the next made a chain of is in that one's sketch.
-            .filter(|&(i, k)| !self.list.get(i + 1).is_some_and(Kill::chained) && k.nth + moment::KEPT > made)
+            .filter(|&(i, k)| !self.list.get(i + 1).is_some_and(Kill::chained) && k.nth + moment::KEPT > self.made)
             .map(|(_, k)| k)
             .collect();
         v.sort_by_key(|k| std::cmp::Reverse((k.worth(), k.nth)));
@@ -622,7 +627,7 @@ pub fn keys(
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let now = time.elapsed_secs();
-    if copied.step(SHARED.load(Ordering::Relaxed), now) {
+    if copied.step(SHARED.load(Ordering::Relaxed), now) && page::watches() {
         // The page has the address up to be copied by hand.
         crate::pause::free(&mut cursor);
     }
@@ -1589,6 +1594,19 @@ mod tests {
         assert_eq!(m.kills.title_line(), Some(("YOUR LAST MATCH", "1 kill".into())));
         m.kill(9_000, 7, SHOTGUN as u16, &[]);
         assert_eq!(m.kills.title_line(), Some(("YOUR LAST MATCH", "2 kills".into())));
+        // Two hundred more by others: the first of ours is past the last kept.
+        for i in 1..moment::KEPT as u32 {
+            m.kill_by(3, 9_000 + i * 128, 4, SHOTGUN as u16, &[]);
+        }
+        // The title's backdrop is no match, a next one we kill nobody in is.
+        let last = Some(("YOUR LAST MATCH", "1 kill".into()));
+        assert_eq!(m.kills.title_line(), last);
+        m.s = Session::new();
+        m.s.ready = true;
+        m.hear(&[], &[]);
+        assert_eq!(m.kills.title_line(), last);
+        m.welcome([8; 32]);
+        assert_eq!(m.kills.title_line(), Some(("YOUR LAST KILLS", "1 kill".into())));
         let k = id(1_000, 5);
         let mut c = Copied(Some((k, How::Asked, 1.0)));
         c.step(0, 2.0);
