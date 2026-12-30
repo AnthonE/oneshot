@@ -2522,7 +2522,8 @@ impl World {
         for (i, v) in self.vehicles.iter().enumerate() {
             let d = (v.pos - at).flat().len();
             let seat = crate::vehicle::boards(v.kind, v.turret, v.seats, (at - v.pos).dot(v.axes().0), carrier);
-            if let (true, Some(seat)) = (v.active && d < near && crate::fmath::fabs(v.pos.y - at.y) < 2.0, seat) {
+            let reached = v.active && d < near && crate::vehicle::in_reach(&self.map, v.kind, v.pos, at);
+            if let (true, Some(seat)) = (reached, seat) {
                 near = d;
                 best = Some((i, seat));
             }
@@ -2555,9 +2556,9 @@ impl World {
     /// the air. None: there is no room.
     ///
     /// Room is where a body fits, clear of every hull, with no wall between
-    /// it and the vehicle. They used to be put on their own side whatever
-    /// was there: inside a wall, where nothing could hit them and their
-    /// grenades still flew out.
+    /// it and the vehicle ([`crate::vehicle::open_to`]). They used to be put
+    /// on their own side whatever was there: inside a wall, where nothing
+    /// could hit them and their grenades still flew out.
     fn way_out(&self, i: usize, seat: usize) -> Option<(V3, V3, bool)> {
         let v = &self.vehicles[i];
         let sp = v.spec();
@@ -2587,17 +2588,10 @@ impl World {
                 ahead,
             ]
         };
-        let grid = |x: f32, y: f32, z: f32| {
-            V3::new(
-                crate::movement::quant(x),
-                crate::movement::quant(y),
-                crate::movement::quant(z),
-            )
-        };
-        let eye = V3::new(0.0, EYE, 0.0);
+        use crate::movement::{quant, quant_down, quant_up};
         let room = |at: V3| {
             !self.map.occupied(at.x, at.z, BODY_R, at.y, at.y + BODY_H)
-                && self.map.clear(v.pos + eye, at + eye)
+                && crate::vehicle::open_to(&self.map, v.kind, v.pos, at)
                 && !self.vehicles.iter().any(|o| o.active && o.touches(at, BODY_R, BODY_H))
         };
         let aloft = v.kind == crate::vehicle::FLIER && !v.grounded;
@@ -2609,13 +2603,20 @@ impl World {
                 if falls != drop || floor > v.pos.y + EXIT_STEP {
                     continue;
                 }
-                let at = grid(x, if falls { v.pos.y.max(floor) } else { floor }, z);
+                // Standing, on the floor; falling, from the hull's height, or
+                // as near it as a head fits under what is over it.
+                let mut y = quant_up(floor);
+                if falls {
+                    let over = self.map.ceiling(x, z, BODY_R, v.pos.y.max(floor));
+                    y = y.max(quant_down(v.pos.y.min(over - BODY_H)));
+                }
+                let at = V3::new(quant(x), y, quant(z));
                 if room(at) {
                     return Some((at, if aloft { v.vel } else { V3::ZERO }, !falls));
                 }
             }
         }
-        let top = grid(v.pos.x, crate::contact::top(v), v.pos.z);
+        let top = V3::new(v.pos.x, crate::contact::top(v), v.pos.z);
         (!aloft && room(top)).then_some((top, V3::ZERO, true))
     }
 

@@ -156,6 +156,20 @@ static SPECS: [Spec; KINDS as usize] = [
     },
 ];
 
+/// Whether nothing stands between a hull of `kind` at `hull` and someone on
+/// foot with their feet at `at` as high as their eyes: nobody gets in or out
+/// through a wall.
+pub fn open_to(map: &Map, kind: u8, hull: V3, at: V3) -> bool {
+    let up = |y: f32| V3::new(0.0, y, 0.0);
+    map.clear(hull + up(EYE.min(spec(kind).h)), at + up(EYE))
+}
+
+/// Whether someone on foot with their feet at `at` is near enough a hull of
+/// `kind` at `hull` to get in, and nothing stands between.
+pub fn in_reach(map: &Map, kind: u8, hull: V3, at: V3) -> bool {
+    (hull - at).flat().len() < ENTER_R && fabs(hull.y - at.y) < 2.0 && open_to(map, kind, hull, at)
+}
+
 /// Kind `kind`'s build (an unknown kind is a truck's).
 pub fn spec(kind: u8) -> &'static Spec {
     SPECS.get(kind as usize).unwrap_or(&SPECS[0])
@@ -501,9 +515,9 @@ impl Vehicle {
         [self.pos + fore, self.pos, self.pos - fore]
     }
 
-    /// Moved flat by `d` if every hull circle is clear of the map there, but
-    /// for as far in a wall as a turn may swing it (another hull pushing it);
-    /// false, and left where it is, if not.
+    /// Moved flat by `d` (another hull pushing it) if it fits there and the
+    /// ground doesn't rise there more than it climbs; false, and left where
+    /// it is, if not.
     pub fn nudge(&mut self, d: V3, map: &Map) -> bool {
         let at = self.pos + d.flat();
         let at = V3::new(
@@ -511,15 +525,23 @@ impl Vehicle {
             at.y,
             quant(at.z.clamp(map.lo.1, map.hi.1)),
         );
-        let moved = Vehicle { pos: at, ..*self };
-        let s = self.spec();
-        let (lo, hi) = (at.y + s.step, at.y + s.h);
-        let r = s.hull_r - HULL_SWING;
-        if moved.circles().iter().any(|c| map.occupied(c.x, c.z, r, lo, hi)) {
+        let deep = self.depths(at, self.yaw, map, [at.y; 3]);
+        if deep.iter().any(|d| *d > HULL_SCRAPE) || self.uphill((self.pos.x, self.pos.z), (at.x, at.z), at.y, map) {
             return false;
         }
         self.pos = at;
         true
+    }
+
+    /// Whether the ground from `a` to `b` (x, z) is a wall to it, its wheels
+    /// (a flier's belly) at `y`.
+    fn uphill(&self, a: (f32, f32), b: (f32, f32), y: f32, map: &Map) -> bool {
+        map.terrain.is_some()
+            && if self.kind == FLIER {
+                map.ground(b.0, b.1) > y + self.spec().step
+            } else {
+                too_steep(map, a, b, y)
+            }
     }
 
     /// One tick with nobody at the wheel: on the ground it brakes to a
@@ -643,8 +665,11 @@ impl Vehicle {
             vf = (vf + throttle * rate * DT).clamp(-VEH_REVERSE, VEH_TOP);
             vf -= vf * (VEH_ROLL * DT);
             vr -= vr * (VEH_GRIP * DT).min(1.0);
-            // Turning bites with speed, and backs up the other way.
-            let bite = (fabs(vf) / VEH_TURN_FULL).min(1.0);
+            // Turning bites with speed, and backs up the other way. Straining
+            // against a wall or in a ditch it still turns a little: nose and
+            // tail each up a bank, it could go no way at all.
+            let strain = if throttle == 0.0 { 0.0 } else { HULL_STRAIN };
+            let bite = (fabs(vf).max(strain) / VEH_TURN_FULL).min(1.0);
             let turn = steer * VEH_TURN * DT * if vf < 0.0 { -bite } else { bite };
             let dyaw = fmath::round(turn * (65536.0 / core::f32::consts::TAU)) as i32;
             self.yaw = self.yaw.wrapping_add(dyaw as u16);
@@ -791,7 +816,7 @@ impl Vehicle {
         let flying = self.kind == FLIER;
         let mut p = self.pos;
         let fore = self.nose(was);
-        let feet = self.feet(p, fore, map);
+        let feet = self.feet(p, fore, map, [p.y; 3]);
         // Each axis as far as every hull circle may go.
         for axis in 0..2 {
             let d = if axis == 0 { v.x * DT } else { v.z * DT };
@@ -854,12 +879,7 @@ impl Vehicle {
                 }
             }
             let next = if axis == 0 { (p.x + go, p.z) } else { (p.x, p.z + go) };
-            let steep = map.terrain.is_some()
-                && if flying {
-                    map.ground(next.0, next.1) > p.y + s.step
-                } else {
-                    too_steep(map, (p.x, p.z), next, p.y)
-                };
+            let steep = self.uphill((p.x, p.z), next, p.y, map);
             if steep || blocked {
                 // Stopped on this axis: a wall or a slope too steep.
                 if axis == 0 {
@@ -897,29 +917,37 @@ impl Vehicle {
                 p.z = (p.z + (cz - c.z)).clamp(map.lo.1, map.hi.1);
             }
         }
-        // Where it stands: the first of these that puts none of its circles
-        // deeper in a wall than a turn may, or than it was. Turned, moved and
-        // off the round walls it met; the same, not turned; turned where it
+        // Where it stands: the first of these it fits. Turned, moved and off
+        // the round walls it met; the same, not turned; turned where it
         // moved, off nothing (jammed, that is what frees it); only moved; or
         // where it was. Measured on the grid, where it will stand: a hair
-        // deeper a tick, it would creep in. One that fell with an end in a
-        // wall (off the side of a ramp, across a slot too short for it)
-        // takes the first, to drive out.
+        // deeper a tick, it would creep in.
         if self.yaw != was || p != moved {
             let (pushed, slid) = (p, v);
             if self.yaw != was {
-                self.swing(&mut p, &mut v, map);
+                self.swing(&mut p, &mut v, map, feet);
             }
-            let start = self.depths(self.pos, was, map);
-            let fell = start.iter().any(|d| *d > HULL_HELD);
+            // No circle deeper in a wall than it may scrape, or than it was.
+            // One deeper than a wall holds fell in there (off the side of a
+            // ramp, across a slot too short for it), and drives out any way
+            // it can; the others are held still. Nor pushed as far as it is
+            // wide: that is through a wall.
+            let mut began = None;
+            let mut fits = |p: V3, yaw: u16| {
+                let deep = self.depths(p, yaw, map, feet);
+                (p - moved).flat().len() < s.hull_r
+                    && (deep.iter().all(|d| *d <= HULL_SCRAPE) || {
+                        let began = *began.get_or_insert_with(|| self.depths(self.pos, was, map, feet));
+                        deep.iter()
+                            .zip(began)
+                            .all(|(d, b)| b > HULL_HELD || *d <= b.max(HULL_SCRAPE))
+                    })
+            };
             let now = self.yaw;
             let (at, speed, yaw) = [(p, v, now), (pushed, slid, was), (moved, slid, now), (moved, slid, was)]
                 .into_iter()
                 .map(|(p, v, yaw)| (V3::new(quant(p.x), p.y, quant(p.z)), v, yaw))
-                .find(|&(p, _, yaw)| {
-                    let now = self.depths(p, yaw, map);
-                    fell || now.iter().zip(start).all(|(d, w)| *d <= w.max(HULL_SWING))
-                })
+                .find(|&(p, _, yaw)| fits(p, yaw))
                 .unwrap_or_else(|| {
                     let k = (HULL_STRAIN / v.flat().len().max(HULL_STRAIN)).min(1.0);
                     (self.pos, V3::new(v.x * k, v.y, v.z * k), was)
@@ -946,7 +974,15 @@ impl Vehicle {
             return;
         }
         let floor = map.floor_with(p.x, p.z, s.half_w, p.y + s.step, p.y + s.step);
-        let ny = p.y + v.y * DT;
+        let mut ny = p.y + v.y * DT;
+        if v.y > 0.0 {
+            // Thrown up under a roof, that is as high as it goes.
+            let [up, now] = [ny, p.y].map(|y| self.depths(V3::new(p.x, y, p.z), self.yaw, map, [y; 3]));
+            if up.iter().zip(now).any(|(u, n)| *u > n.max(HULL_SCRAPE)) {
+                ny = p.y;
+                v.y = 0.0;
+            }
+        }
         if ny <= floor {
             p.y = floor;
             v.y = v.y.max(0.0);
@@ -963,6 +999,11 @@ impl Vehicle {
     }
 }
 
+/// How deep in a wall a hull may stand: as far as a turn may swing an end
+/// in, and the grid's step more, or an end the grid left a hair deeper could
+/// never turn off it.
+const HULL_SCRAPE: f32 = HULL_SWING + 1.0 / QUANT;
+
 /// Its hull against the map's walls.
 impl Vehicle {
     /// The feet of each hull circle (nose, middle, tail) of a hull at `p`
@@ -970,16 +1011,22 @@ impl Vehicle {
     /// nose's and tail's the floor under them where it is higher, so up a
     /// ramp the nose is over its slope before the middle is (and over the
     /// wall the ramp passes above). Never lower: over a hole or a drop, an
-    /// end is as high as the middle.
-    fn feet(&self, p: V3, fore: V3, map: &Map) -> [f32; 3] {
+    /// end is as high as the middle. Nor under `least`, where they stood as
+    /// the tick began: a ramp an end was over is no wall to it the tick its
+    /// wheels leave the side.
+    fn feet(&self, p: V3, fore: V3, map: &Map, least: [f32; 3]) -> [f32; 3] {
         if self.kind == FLIER {
             return [p.y; 3];
         }
         let s = self.spec();
         let tilt = s.hull_off * s.climb;
         let up = p.y + s.step + tilt;
-        let end = |c: V3| map.floor_with(c.x, c.z, s.wheel_r, up, up).clamp(p.y, p.y + tilt);
-        [end(p + fore), p.y, end(p - fore)]
+        let end = |c: V3, least: f32| {
+            map.floor_with(c.x, c.z, s.wheel_r, up, up)
+                .clamp(p.y, p.y + tilt)
+                .max(least)
+        };
+        [end(p + fore, least[0]), p.y, end(p - fore, least[2])]
     }
 
     /// From its middle to its nose's hull circle, facing `yaw`.
@@ -989,25 +1036,26 @@ impl Vehicle {
     }
 
     /// How deep in a wall each hull circle (nose, middle, tail) is, of a
-    /// hull at `p` facing `yaw`.
-    fn depths(&self, p: V3, yaw: u16, map: &Map) -> [f32; 3] {
+    /// hull at `p` facing `yaw`, its feet no lower than `least`.
+    fn depths(&self, p: V3, yaw: u16, map: &Map, least: [f32; 3]) -> [f32; 3] {
         let (s, fore) = (self.spec(), self.nose(yaw));
-        let ft = self.feet(p, fore, map);
+        let ft = self.feet(p, fore, map, least);
         let deep = |c: V3, ft: f32| map.depth(c.x, c.z, s.hull_r, ft, ft + s.step, ft + s.h, ft + s.step);
         [deep(p + fore, ft[0]), deep(p, ft[1]), deep(p - fore, ft[2])]
     }
 
-    /// Turned to its heading, the hull at `p` comes off every wall an end
-    /// swung more than [`HULL_SWING`] into, back to that far in, the shortest
-    /// way, its speed into it gone. A turn used to leave the end in there:
-    /// nothing held it any more, and a truck drove its nose, then its cab,
-    /// into the wall.
-    fn swing(&self, p: &mut V3, v: &mut V3, map: &Map) {
+    /// Turned to its heading, the hull at `p` comes off a wall an end swung
+    /// more than [`HULL_SWING`] into (no more than twice that: one deeper
+    /// fell in), back to that far in, the shortest way, its speed into it
+    /// gone; and off a round or a turned one altogether. A turn used to leave
+    /// the end in there: nothing held it any more, and a truck drove its
+    /// nose, then its cab, into the wall.
+    fn swing(&self, p: &mut V3, v: &mut V3, map: &Map, least: [f32; 3]) {
         let (s, fore) = (self.spec(), self.nose(self.yaw));
         let r = s.hull_r - HULL_SWING;
         for _ in 0..3 {
             let from = *p;
-            let ft = self.feet(*p, fore, map);
+            let ft = self.feet(*p, fore, map, least);
             for (k, ft) in [(1.0, ft[0]), (0.0, ft[1]), (-1.0, ft[2])] {
                 let (lo, hi) = (ft + s.step, ft + s.h);
                 let c = *p + fore * k;

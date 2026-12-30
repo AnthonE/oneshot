@@ -21,7 +21,7 @@ pub const TOP_EPS: f32 = 0.05;
 /// Hull `v`'s top on the sim's grid, at or above it: where a body on it
 /// stands, never a hair inside it (where the hull would meet it).
 pub fn top(v: &Vehicle) -> f32 {
-    crate::fmath::ceil((v.pos.y + v.spec().h) * QUANT) * (1.0 / QUANT)
+    crate::movement::quant_up(v.pos.y + v.spec().h)
 }
 
 /// What of a fighter the contact step reads and moves.
@@ -358,7 +358,7 @@ impl Scene {
                 }
                 let (x, z) = map.inside(nx, nz, BODY_R);
                 let (x, z) = (quant(x), quant(z));
-                if map.occupied(x, z, BODY_R, feet + STEP, feet + h) {
+                if map.occupied(x, z, crate::movement::SIDE, feet + STEP, feet + h) {
                     continue;
                 }
                 let b = &mut m.body;

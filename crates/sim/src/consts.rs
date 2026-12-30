@@ -423,8 +423,9 @@ pub const VEH_WHEEL_R: f32 = 0.3;
 pub const HULL_SWING: f32 = 0.1;
 pub const HULL_HELD: f32 = 0.12;
 /// Jammed where it can't go the way it is driven, a hull still strains at
-/// this speed (m/s): from a dead stop, a tick's travel is under the grid's
-/// step, and it could never start back out.
+/// this speed (m/s), and a truck turns as it would at it: from a dead stop,
+/// a tick's travel is under the grid's step and a tick's turn next to none,
+/// and it could never start back out.
 pub const HULL_STRAIN: f32 = 0.5;
 /// Hit points (in `PT`s, like a fighter's).
 pub const VEH_HEALTH: i32 = 900 * PT;

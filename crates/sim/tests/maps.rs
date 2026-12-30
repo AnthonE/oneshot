@@ -667,7 +667,7 @@ fn dry_forks_closed_end_is_its_cliff() {
 fn no_outer_walls_top_is_stood_on() {
     use sim::geom::V3;
     use sim::movement::{step, Body};
-    let mut walls = 0;
+    let mut tried = 0;
     for m in ALL.iter().map(|d| d.build()) {
         for b in &m.boxes {
             // Outside the bounds on x (true) or on z, its face at them.
@@ -688,7 +688,6 @@ fn no_outer_walls_top_is_stood_on() {
             if (x.is_none() && z.is_none()) || b.max.y < 1.0 {
                 continue;
             }
-            walls += 1;
             for k in 1..20 {
                 let at = along.0 + (along.1 - along.0) * k as f32 / 20.0;
                 let (px, pz) = match (x, z) {
@@ -697,12 +696,16 @@ fn no_outer_walls_top_is_stood_on() {
                     _ => continue,
                 };
                 // Room on it, and nothing inside the walls as high.
-                let (ix, iz) = m.inside(px, pz, BODY_R);
+                let (ix, iz) = (
+                    px.clamp(m.lo.0 + BODY_R, m.hi.0 - BODY_R),
+                    pz.clamp(m.lo.1 + BODY_R, m.hi.1 - BODY_R),
+                );
                 if m.occupied(px, pz, BODY_R, b.max.y, b.max.y + BODY_H)
                     || m.floor(ix, iz, BODY_R, b.max.y) > b.max.y - 0.5
                 {
                     continue;
                 }
+                tried += 1;
                 let mut body = Body {
                     pos: V3::new(px, b.max.y, pz),
                     grounded: true,
@@ -720,7 +723,7 @@ fn no_outer_walls_top_is_stood_on() {
             }
         }
     }
-    assert!(walls >= 20, "only {walls} outer walls looked at");
+    assert!(tried >= 200, "only {tried} places tried");
 }
 
 /// Nobody running along a wall stops on a seam of it. Where two flush boxes
@@ -731,6 +734,7 @@ fn no_outer_walls_top_is_stood_on() {
 fn nobody_stops_on_a_walls_seam() {
     use sim::geom::V3;
     use sim::movement::{step, Body};
+    use sim::solid::Shape;
     for d in ALL.iter().filter(|d| d.terrain.is_none()) {
         let m = d.build();
         let mut n = 0xD1B5_4A32u32 ^ d.id as u32;
@@ -764,8 +768,8 @@ fn nobody_stops_on_a_walls_seam() {
             }
             // Round a pillar's face they slide, slowly head on.
             let mut round = false;
-            m.each_solid_in((b.pos.x - 1.0, b.pos.z - 1.0), (b.pos.x + 1.0, b.pos.z + 1.0), |_| {
-                round = true
+            m.each_solid_in((b.pos.x - 1.0, b.pos.z - 1.0), (b.pos.x + 1.0, b.pos.z + 1.0), |s| {
+                round |= !matches!(s.shape, Shape::Ramp { .. })
             });
             if round {
                 continue;
@@ -786,6 +790,74 @@ fn nobody_stops_on_a_walls_seam() {
                 inp.yaw
             );
         }
+    }
+}
+
+/// Nor does anybody jumping beside a wall: where its boxes stand one on
+/// another, flush, a head the grid had left a hair inside the lower met the
+/// upper's bottom and came down again. On Cloudbreak, one jump against a wall
+/// in seven.
+#[test]
+fn nobody_jumping_by_a_wall_stops_on_its_seam() {
+    use sim::geom::V3;
+    use sim::input::JUMP;
+    use sim::movement::{step, Body};
+    for m in ALL.iter().map(|d| d.build()) {
+        let mut n = 0xD1B5_4A32u32 ^ m.id as u32;
+        let mut next = |of: f32| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            (n >> 8) as f32 / (1 << 24) as f32 * of
+        };
+        let (mut jumps, mut tries) = (0, 0);
+        while jumps < 200 && tries < 60_000 {
+            tries += 1;
+            let (x, z) = (m.lo.0 + next(m.hi.0 - m.lo.0), m.lo.1 + next(m.hi.1 - m.lo.1));
+            let y = m.floor(x, z, BODY_R, m.ground(x, z) + next(8.0));
+            if blocked(&m, x, z, y, BODY_R) || !m.occupied(x, z, 1.0, y + STEP, y + BODY_H) {
+                continue;
+            }
+            // Up against it, and up.
+            let mut b = Body {
+                pos: V3::new(x, y, z),
+                grounded: true,
+                ..Body::default()
+            };
+            let mut inp = Input {
+                yaw: next(65536.0) as u16,
+                mz: 127,
+                ..Input::default()
+            };
+            for _ in 0..TICK_HZ / 2 {
+                step(&mut b, &inp, &m);
+            }
+            let p = b.pos;
+            if !b.grounded || !m.occupied(p.x, p.z, BODY_R + 0.02, p.y + STEP, p.y + BODY_H) {
+                continue;
+            }
+            jumps += 1;
+            (inp.mz, inp.buttons) = (0, JUMP);
+            loop {
+                let up = b.vel.y;
+                step(&mut b, &inp, &m);
+                inp.buttons = 0;
+                if b.vel.y > 0.0 {
+                    continue;
+                }
+                // At the top of it, or under something.
+                let head = b.pos.y + b.height();
+                let over = m.ceiling(b.pos.x, b.pos.z, BODY_R - 0.02, head - 0.02);
+                assert!(
+                    up < 1.0 || over - head < 0.1,
+                    "{}: a jump from {p:?} stopped by nothing at {:?}",
+                    m.name,
+                    b.pos
+                );
+                break;
+            }
+        }
+        assert!(jumps >= 50, "{}: only {jumps} jumps by a wall", m.name);
     }
 }
 
@@ -848,6 +920,11 @@ fn nobody_goes_through_a_wall() {
                 // The way its middle went, on the level.
                 let way = V3::new(b.pos.x - was.x, 0.0, b.pos.z - was.z);
                 let went = way.len();
+                assert!(
+                    went < 1.0,
+                    "{}: body {n} thrown {went} m in tick {t}, from {was:?}",
+                    m.name
+                );
                 let hit = if went > 0.0 {
                     m.ray(was, way * (1.0 / went), went)
                 } else {

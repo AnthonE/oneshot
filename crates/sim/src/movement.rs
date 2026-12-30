@@ -54,6 +54,16 @@ pub fn quant(v: f32) -> f32 {
     fmath::round(v * QUANT) * (1.0 / QUANT)
 }
 
+/// Onto the grid no lower: feet on a top, never a hair inside it.
+pub fn quant_up(v: f32) -> f32 {
+    fmath::ceil(v * QUANT) * (1.0 / QUANT)
+}
+
+/// Onto the grid no higher: a head under a ceiling.
+pub fn quant_down(v: f32) -> f32 {
+    fmath::floor(v * QUANT) * (1.0 / QUANT)
+}
+
 fn quant3(v: V3) -> V3 {
     V3::new(quant(v.x), quant(v.y), quant(v.z))
 }
@@ -113,10 +123,14 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     if inp.held(CROUCH) {
         b.crouched = true;
     } else if b.crouched && b.grounded {
-        if map.ceiling(b.pos.x, b.pos.z, BODY_R, b.pos.y + 0.01) >= b.pos.y + BODY_H {
+        if map.ceiling(b.pos.x, b.pos.z, SIDE, b.pos.y + 0.01) >= b.pos.y + BODY_H {
             b.crouched = false;
         }
-    } else if b.crouched && map.floor_with(b.pos.x, b.pos.z, BODY_R, b.pos.y, b.pos.y) <= b.pos.y - CROUCH_LIFT {
+    } else if b.crouched
+        && map.floor_with(b.pos.x, b.pos.z, SIDE, b.pos.y + 0.01, b.pos.y + STEP) <= b.pos.y - CROUCH_LIFT
+    {
+        // (Room down to what the feet would land on below: a top they are a
+        // hair under, or a slope a step over them, is floor, not room.)
         b.pos.y -= CROUCH_LIFT;
         b.crouched = false;
         legs = true;
@@ -199,9 +213,12 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     let h = b.height();
     let mut p = b.pos;
     // On the ground the body's band starts a step up: it walks onto
-    // anything lower and only what is taller blocks it.
+    // anything lower and only what is taller blocks it. It ends a hair under
+    // the head: what the head has only just met is a ceiling, below, and no
+    // wall to be put out from under (a jump into the lip over Dry Fork's
+    // bunker doors was, metres in a tick).
     let lo = p.y + if b.grounded { STEP } else { 0.0 };
-    let hi = p.y + h;
+    let hi = p.y + h - FACE_EPS;
 
     let tx = p.x + v.x * DT;
     let mut nx = sweep(
@@ -263,20 +280,20 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     }
 
     let reach = p.y + if b.grounded { STEP } else { 0.01 };
-    let floor = map.floor_with(p.x, p.z, BODY_R, reach, p.y + STEP);
-    let ceil = map.ceiling(p.x, p.z, BODY_R, p.y + h - 0.01);
+    let floor = map.floor_with(p.x, p.z, SIDE, reach, p.y + STEP);
+    let ceil = map.ceiling(p.x, p.z, SIDE, hi);
     let mut ny = p.y + v.y * DT;
     if ny + h > ceil {
         // On the grid below it: rounded to the nearest, a head stopped at a
         // ceiling could end a hair inside it, and the next tick pushed the
         // body out sideways (Dry Fork's bunker threw a jump metres back).
-        ny = fmath::floor((ceil - h) * QUANT) * (1.0 / QUANT);
+        ny = quant_down(ceil - h);
         v.y = v.y.min(0.0);
     }
     // On the grid above it, as the head is under a ceiling: feet rounded
     // into a top (a wreck's, a crate's) were pushed off it sideways on the
     // tick a jump let the band down to them.
-    let stand = fmath::ceil(floor * QUANT) * (1.0 / QUANT);
+    let stand = quant_up(floor);
     if ny <= floor {
         ny = stand;
         v.y = v.y.max(0.0);
@@ -376,10 +393,12 @@ pub(crate) fn sweep(
 /// travel at a walk.
 const FACE_EPS: f32 = 0.01;
 
-/// A body's width to what stands across its way: a hair under [`BODY_R`],
-/// or one the grid left that hair inside the wall it slides along would stop
-/// dead at the next flush box of it, on a seam nobody can see.
-const SIDE: f32 = BODY_R - 1.0 / 512.0;
+/// A body's width to what stands across its way, over its head and under its
+/// feet: a hair under [`BODY_R`], or one the grid, or a push off a slope's
+/// side, left that hair inside the wall it moves along would stop dead at the
+/// next flush box of it, on a seam nobody can see: running, jumping, or stood
+/// on it in the air. Under [`FACE_EPS`], or no face would hold it.
+pub(crate) const SIDE: f32 = BODY_R - 1.0 / 128.0;
 
 impl crate::geom::Aabb {
     pub(crate) fn over_z(&self, z: f32, r: f32) -> bool {

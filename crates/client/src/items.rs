@@ -9,7 +9,7 @@
 use bevy::prelude::*;
 use client_net::core::NetCore;
 use sim::arms::{arm, NONE};
-use sim::consts::{DROP_REACH, ENTER_R, FLAG_REACH, FLAG_RISE, MAX_DROPS, PAD_REACH};
+use sim::consts::{DROP_REACH, FLAG_REACH, FLAG_RISE, MAX_DROPS, PAD_REACH};
 use sim::fighter::Fighter;
 use sim::geom::V3;
 use sim::vehicle::DRIVER;
@@ -294,7 +294,7 @@ pub fn offer(core: &NetCore, vehicles: &[client_net::core::DrawnVehicle]) -> Opt
     };
     let car = vehicles
         .iter()
-        .filter(|v| free(v) && (v.pos - at).flat().len() < ENTER_R && (v.pos.y - at.y).abs() < 2.0)
+        .filter(|v| free(v) && sim::vehicle::in_reach(&core.map, v.kind, v.pos, at))
         .min_by(|a, b| (a.pos - at).flat().len().total_cmp(&(b.pos - at).flat().len()));
     if let Some(v) = car {
         // The seat the sim would give us from here (`vehicle::boards`).
