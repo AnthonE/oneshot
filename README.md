@@ -102,6 +102,11 @@ public half goes on Elo Pros' dev desk for `oneshot` (`ops/README.md`).
   (`elopros.com/stream.html`).
 - **Kill cam:** the run-up to your death from the killer's eye, made only
   of what fog already sent you.
+- **Kill links:** every kill you make has a link once its match is over: L on
+  the report copies your best one, the arrows step to the rest, and the title
+  keeps the last match's. Whoever opens it sees the kill within seconds, from
+  either's eyes or all round, on a phone too: the page draws it by itself
+  (`crates/client/web/moment.js`), and PLAY under it is the game.
 - **Maps** are data: `maps/<name>/map.json`, compiled to the sim's tables.
   Proving Grounds, Overpass, Cistern, Bulkhead and Chrysalis (inside an
   alien hull: pods ringing bottom mid, top mid over it, curved bases with
