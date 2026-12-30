@@ -346,6 +346,22 @@ fn surface(look: u8) -> Surface {
     }
 }
 
+/// What a tide that stood `high` metres up left on a look: weed on masonry,
+/// less of it on bare metal, none on what is kept painted; pools on a road.
+fn tide_on(look: u8, high: f32) -> weathering::Tide {
+    let weed = match look {
+        _ if high <= 0.0 => 0.0,
+        STONE | STONE_DARK | BLAST | BLAST_DARK | BRICK => 1.0,
+        STEEL | RUST | RIBBED | PANEL => 0.5,
+        _ => 0.0,
+    };
+    weathering::Tide {
+        high,
+        weed,
+        pools: high > 0.0 && look == ROAD,
+    }
+}
+
 /// The key a map's rock relief is drawn with: one field per map, so
 /// neighbouring rock boxes' faces carry on as one rock.
 fn rock_key(id: u8) -> u32 {
@@ -634,6 +650,8 @@ pub fn dress_level(
         .iter()
         .find(|d| d.id == mood.map)
         .is_some_and(|d| Land::of(d) == Land::Alpine);
+    // Where the sea lies over a map's wall, it has stood on this side too.
+    let high = crate::look::water::beyond(mood.map).map_or(0.0, |b| b.mark);
     for (e, look, block) in boxes.iter() {
         let (Some(mut base), Some((set, _, _))) = (box_material(look.0), dress(look.0)) else {
             commands.entity(e).insert(Dressed);
@@ -679,10 +697,12 @@ pub fn dress_level(
             ..base
         };
         let mut ec = commands.entity(e);
-        // Snow takes no grime or seams, nor a soaked road dust.
-        match block.filter(|_| look.0 != SNOW && !(look.0 == ROAD && wet > 0.0)) {
+        let tide = tide_on(look.0, high);
+        // Snow takes no grime or seams, nor a soaked road dust, unless the
+        // tide lies on it.
+        match block.filter(|_| look.0 != SNOW && !(look.0 == ROAD && wet > 0.0 && !tide.pools)) {
             Some(b) => {
-                let w = weathering::material(m, surface(look.0), b, dusty, mood.roofed, alpine);
+                let w = weathering::material(m, surface(look.0), b, dusty, mood.roofed, alpine, tide);
                 ec.remove::<MeshMaterial3d<StandardMaterial>>()
                     .insert(MeshMaterial3d(level_mats.add(w)));
             }
