@@ -647,7 +647,7 @@ impl Map {
 
     /// How deep a body of radius `r` at (x, z) is in the box or solid it is
     /// deepest in, by the shortest way out: 0 in none. What blocks it is
-    /// what blocks one moving ([`Self::push_out`]'s `feet`, `lo`, `hi` and
+    /// what blocks one moving ([`Self::push_off`]'s `feet`, `lo`, `hi` and
     /// `climb`).
     #[allow(clippy::too_many_arguments)]
     pub fn depth(&self, x: f32, z: f32, r: f32, feet: f32, lo: f32, hi: f32, climb: f32) -> f32 {
@@ -678,12 +678,11 @@ impl Map {
     /// band, its speed into each face taken off (it slides along). `lo` and
     /// `hi`: the band a box blocks in (movement's); a ramp blocks only where
     /// its slope stands more than `climb` over the feet, at `feet`; a
-    /// profile solid by its own rules ([`crate::profile`]). Three rounds,
-    /// for a body in a corner where two solids meet. A push that would put
-    /// the body in a box is undone: it stays where it started the tick,
-    /// `back`.
+    /// profile solid by its own rules ([`crate::profile`]), told where the
+    /// body started the tick, `back`. Three rounds, for a body in a corner
+    /// where two solids meet. Whether anything pushed it.
     #[allow(clippy::too_many_arguments)]
-    pub fn push_out(
+    pub fn push_off(
         &self,
         x: &mut f32,
         z: &mut f32,
@@ -694,9 +693,9 @@ impl Map {
         hi: f32,
         climb: f32,
         back: (f32, f32),
-    ) {
+    ) -> bool {
         if self.solids.is_empty() {
-            return;
+            return false;
         }
         let mut pushed = false;
         for _ in 0..3 {
@@ -727,7 +726,25 @@ impl Map {
                 break;
             }
         }
-        if !pushed {
+        pushed
+    }
+
+    /// [`Self::push_off`] for one on foot: a push that would put them in a
+    /// box is undone, and they stay where they started the tick, `back`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_out(
+        &self,
+        x: &mut f32,
+        z: &mut f32,
+        v: &mut V3,
+        r: f32,
+        feet: f32,
+        lo: f32,
+        hi: f32,
+        climb: f32,
+        back: (f32, f32),
+    ) {
+        if !self.push_off(x, z, v, r, feet, lo, hi, climb, back) {
             return;
         }
         let mut in_box = false;

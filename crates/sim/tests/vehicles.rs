@@ -1220,24 +1220,37 @@ fn a_truck_turned_into_a_wall_stays_out_of_it() {
     }
 }
 
-/// Wedged between a round pump and a block, touching both, a truck backs
-/// out the way it came.
+/// Jammed with an end in a wall as far as it goes, and the other against
+/// something too, a truck still drives out: straight back, or steering the
+/// way that frees it. Every way it could move was once one it might not.
 #[test]
-fn a_wedged_truck_backs_out() {
-    let at = V3::new(-3.566_406_3, 0.0, 22.852_54);
-    let mut w = driving(at, 46336);
-    for _ in 0..TICK_HZ * 2 {
-        press(
-            &mut w,
-            0,
-            Input {
-                mz: -127,
-                ..Input::default()
-            },
-        );
+fn a_jammed_truck_drives_out() {
+    // (x, z, heading, throttle, steering), on Tidegate.
+    for (x, z, yaw, mz, mx) in [
+        // Between a round pump and a block.
+        (-3.566_406_3, 22.852_54, 46336, -127, 0),
+        // By a bollard and the end wall.
+        (-77.664_06, 30.031_25, 40754, -127, 0),
+        // Across the slot under the bridge, shorter than it is.
+        (-15.142_578, -4.351_562_5, 9064, -127, 0),
+        (-15.017_578, 3.833_984_4, 55581, 127, -127),
+    ] {
+        let at = V3::new(x, 0.0, z);
+        let mut w = driving(at, yaw);
+        for _ in 0..TICK_HZ * 2 {
+            press(
+                &mut w,
+                0,
+                Input {
+                    mz,
+                    mx,
+                    ..Input::default()
+                },
+            );
+        }
+        let far = (w.vehicles[0].pos - at).len();
+        assert!(far > 8.0, "only {far} m from {at:?}");
     }
-    let far = (w.vehicles[0].pos - at).len();
-    assert!(far > 8.0, "only {far} m out");
 }
 
 /// Up on Tidegate's bridge at its edge, the wheel's side over a drop: out on

@@ -882,7 +882,7 @@ impl Vehicle {
                 let c = p + fore * k;
                 let back = self.pos + fore * k;
                 let (mut cx, mut cz) = (c.x, c.z);
-                map.push_out(
+                map.push_off(
                     &mut cx,
                     &mut cz,
                     &mut v,
@@ -899,7 +899,8 @@ impl Vehicle {
         }
         // Where it stands: the first of these that puts none of its circles
         // deeper in a wall than a turn may, or than it was. Turned, moved and
-        // off the round walls it met; the same, not turned; only moved; or
+        // off the round walls it met; the same, not turned; turned where it
+        // moved, off nothing (jammed, that is what frees it); only moved; or
         // where it was. Measured on the grid, where it will stand: a hair
         // deeper a tick, it would creep in. One that fell with an end in a
         // wall (off the side of a ramp, across a slot too short for it)
@@ -911,14 +912,18 @@ impl Vehicle {
             }
             let start = self.depths(self.pos, was, map);
             let fell = start.iter().any(|d| *d > HULL_HELD);
-            let (at, speed, yaw) = [(p, v, self.yaw), (pushed, slid, was), (moved, slid, was)]
+            let now = self.yaw;
+            let (at, speed, yaw) = [(p, v, now), (pushed, slid, was), (moved, slid, now), (moved, slid, was)]
                 .into_iter()
                 .map(|(p, v, yaw)| (V3::new(quant(p.x), p.y, quant(p.z)), v, yaw))
                 .find(|&(p, _, yaw)| {
                     let now = self.depths(p, yaw, map);
                     fell || now.iter().zip(start).all(|(d, w)| *d <= w.max(HULL_SWING))
                 })
-                .unwrap_or((self.pos, V3::new(0.0, v.y, 0.0), was));
+                .unwrap_or_else(|| {
+                    let k = (HULL_STRAIN / v.flat().len().max(HULL_STRAIN)).min(1.0);
+                    (self.pos, V3::new(v.x * k, v.y, v.z * k), was)
+                });
             (p, v, self.yaw) = (at, speed, yaw);
         }
         if flying {
@@ -1037,7 +1042,7 @@ impl Vehicle {
                         v.z = 0.0;
                     }
                 });
-                map.push_out(&mut cx, &mut cz, v, s.hull_r, ft, lo, hi, lo, (c.x, c.z));
+                map.push_off(&mut cx, &mut cz, v, s.hull_r, ft, lo, hi, lo, (c.x, c.z));
                 p.x = (p.x + (cx - c.x)).clamp(map.lo.0, map.hi.0);
                 p.z = (p.z + (cz - c.z)).clamp(map.lo.1, map.hi.1);
             }
