@@ -2141,6 +2141,7 @@ pub fn build(
             bevy::light::NotShadowCaster,
         ));
     }
+    let sun_at = crate::look::mood::of(id).to_sun();
     match &def.terrain {
         Some(t) => {
             // The ground cover, from the map's seed: the grass off the pads
@@ -2287,15 +2288,8 @@ pub fn build(
             if map.light.sea.is_finite() && land == Land::Isle {
                 crate::look::cloud_sea::spawn(commands, meshes, cloud_mats, Vec2::new(cx, cz), map.light.sea);
             } else if map.light.sea.is_finite() {
-                crate::look::water::spawn(
-                    commands,
-                    meshes,
-                    water_mats,
-                    images,
-                    t,
-                    map.light.sea,
-                    crate::look::mood::of(id).to_sun(),
-                );
+                let sea = crate::look::water::mesh(t, map.light.sea);
+                crate::look::water::spawn(commands, meshes, water_mats, images, sea, sun_at);
             }
         }
         None => {
@@ -2342,6 +2336,11 @@ pub fn build(
                 ));
             }
             commands.insert_resource(crate::look::cliffs::SkinLift(None));
+            // The sea outside its wall, where it stands by one.
+            if let Some(b) = crate::look::water::beyond(id) {
+                let sea = crate::look::water::beyond_mesh(&b);
+                crate::look::water::spawn(commands, meshes, water_mats, images, sea, sun_at);
+            }
         }
     }
     let lift = crate::look::built::of(id).and_then(|s| s.lift);
