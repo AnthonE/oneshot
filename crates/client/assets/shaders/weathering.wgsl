@@ -152,8 +152,9 @@ const HALL_POUR_STEP: f32 = 0.06;
 // itself level but for a hand's wander. On the floor it drained off, pools:
 // where a slow noise is over the first of `POOL_CUT` the ground is damp, over
 // the second it is under water, which mirrors by how low it is looked across
-// (`POOL_MIRROR`: at a graze, from over it); and less of the floor's dust, as
-// silt that has dried.
+// (`POOL_MIRROR`: at a graze, from over it). The floor itself leans cold
+// (`SEABED`), and so does its dust, dried silt and less of it: warm, both were
+// the bark's own colour, and whoever stood on them was hard to see from above.
 const WEED: vec3<f32> = vec3<f32>(0.2, 0.29, 0.15);
 const WEED_WET: f32 = 0.7;
 const TIDE_BAND_M: f32 = 0.5;
@@ -162,6 +163,8 @@ const TIDE_WANDER_M: f32 = 0.22;
 const POOL_FREQ: f32 = 0.17;
 const POOL_CUT: vec2<f32> = vec2<f32>(0.53, 0.62);
 const SILT_WET: f32 = 0.65;
+const SILT: vec3<f32> = vec3<f32>(0.23, 0.28, 0.29);
+const SEABED: vec3<f32> = vec3<f32>(0.9, 1.0, 1.08);
 const POOL_DAMP: f32 = 0.72;
 const POOL_DARK: f32 = 0.45;
 const POOL_ROUGH: f32 = 0.06;
@@ -586,10 +589,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let worn = mix(LANE_ROUGH, LANE_ROUGH + 0.12, vnoise_aa(p + vec3<f32>(21.0), 0.5, px));
         rough = mix(mix(rough, worn, lane), LANE_TRACK_ROUGH, track);
     }
-    // On a floor the tide drained off it is what silt has dried.
+    // On a floor the tide drained off it is what silt has dried, and grey-green.
     let dust = clamp(up * patches * weather.wear.x * (1.0 - 0.4 * hall) * (1.0 - lane) * (1.0 - SILT_WET * weather.tide.z), 0.0, 1.0);
     let grain = 0.75 + 0.5 * vnoise_aa(p, 9.0, px);
-    c = mix(c, weather.dust_tint.rgb * grain, dust);
+    c = mix(c, mix(weather.dust_tint.rgb, SILT, weather.tide.z) * grain, dust);
     rough = mix(rough, 1.0, dust * 0.8);
 
     // 5a · Pools on a floor the tide drained off: the ground under them dark,
@@ -600,7 +603,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let lie = fbm(p, POOL_FREQ, px) + 0.05 * (vnoise_aa(p + vec3<f32>(7.0), 1.3, px) - 0.5);
         let damp = smoothstep(POOL_CUT.x, POOL_CUT.y, lie);
         let pool = smoothstep(POOL_CUT.y, POOL_CUT.y + 0.012, lie);
-        c *= mix(1.0, POOL_DAMP, damp) * mix(1.0, POOL_DARK, pool);
+        c *= SEABED * mix(1.0, POOL_DAMP, damp) * mix(1.0, POOL_DARK, pool);
         rough = mix(rough, POOL_ROUGH, pool);
         pbr_input.N = normalize(mix(pbr_input.N, ng, pool));
         let over = normalize(view.world_position - p).y;
