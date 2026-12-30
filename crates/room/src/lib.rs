@@ -10,6 +10,7 @@ pub mod decoy;
 pub mod fog;
 pub mod genome;
 pub mod medals;
+pub mod moment;
 pub mod replay;
 pub mod spectate;
 pub mod watch;
@@ -504,6 +505,10 @@ pub struct Room {
     pub parallel_from: usize,
     /// Events dropped from the queues of people who have since left.
     dropped_gone: u64,
+    /// For the links of its kills (`moment`): who sat where, as everyone was
+    /// told it, and each kill a person made since the server last looked.
+    pub told: Vec<u8>,
+    pub fell: Vec<moment::Fell>,
 }
 
 /// One seat's snapshot as its own thread made it: the snapshot, its bytes
@@ -593,6 +598,8 @@ impl Room {
             far_rates: true,
             big: sim::maps::ALL.iter().any(|d| d.id == map_id && d.big()),
             dropped_gone: 0,
+            told: Vec::new(),
+            fell: Vec::new(),
         }
     }
 
@@ -852,7 +859,7 @@ impl Room {
             out.push((Some(s as u8), self.seat_msg(q)));
         }
         if !waits {
-            out.push((None, self.seat_msg(s)));
+            out.push((None, self.tell_seat(s)));
         }
         self.note(&out);
         out
@@ -872,7 +879,7 @@ impl Room {
             };
             if !c.loaded && c.stand_in.is_none() {
                 c.stand_in = Some(Bot::new(self.seed, s, skill));
-                out.push((None, self.seat_msg(s)));
+                out.push((None, self.tell_seat(s)));
             }
         }
     }
@@ -895,7 +902,7 @@ impl Room {
             }
             let team = self.team_of(s);
             self.world_seat(s, team);
-            out.push((None, self.seat_msg(s)));
+            out.push((None, self.tell_seat(s)));
         }
     }
 
@@ -941,9 +948,16 @@ impl Room {
         } else {
             self.seat_bot(s as usize);
         }
-        let out = vec![(None, self.seat_msg(s as usize))];
+        let out = vec![(None, self.tell_seat(s as usize))];
         self.note(&out);
         out
+    }
+
+    /// [`Room::seat_msg`], for everyone: kept with the tick it is told at.
+    fn tell_seat(&mut self, s: usize) -> Msg {
+        let m = self.seat_msg(s);
+        moment::log_seat(&mut self.told, self.world.tick, &m);
+        m
     }
 
     fn seat_msg(&self, s: usize) -> Msg {
@@ -1089,8 +1103,16 @@ impl Room {
         self.watch
             .observe_with(&self.world, &mut plain, people, |v, t| fogs[v].shows(t, tick));
 
+        let mut fell = Vec::new();
         for e in self.world.events.as_slice() {
             if e.kind == Ev::Kill {
+                if let (Some(dist_cm), Some(Seat::Person(_, name))) =
+                    (moment::enemys(&self.world, e), self.seats.get(e.a as usize))
+                {
+                    if people & 1 << e.a != 0 {
+                        fell.push((e.a, e.b, e.c, dist_cm, *name));
+                    }
+                }
                 out.push((
                     None,
                     Msg::Kill {
@@ -1098,6 +1120,7 @@ impl Room {
                         victim: e.b,
                         cause: e.c,
                         head: e.part == 2,
+                        tick: self.world.tick,
                     },
                 ));
             }
@@ -1118,6 +1141,23 @@ impl Room {
                     victim: a.victim,
                 },
             ));
+        }
+        for (killer, victim, cause, dist_cm, name) in fell {
+            let for_it = |m: &(Option<u8>, Msg)| match m.1 {
+                Msg::Medal { slot, medal, victim: v } if slot == killer && v == victim => Some(medal),
+                _ => None,
+            };
+            // A match too long to keep a replay of can't be cut.
+            if self.fell.len() >= proto::moment::KEPT || self.rec.full() {
+                break;
+            }
+            self.fell.push(moment::Fell {
+                id: proto::moment::id(&self.salt_commit(), self.world.tick, killer, victim),
+                killer: name,
+                cause,
+                dist_cm,
+                medals: out.iter().filter_map(for_it).collect(),
+            });
         }
         if self.world.phase != self.phase {
             self.phase = self.world.phase;

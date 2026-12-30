@@ -112,7 +112,11 @@ pub fn follow(
         LockFix::Taken => {
             c.grab_mode = CursorGrabMode::None;
             c.visible = true;
-            // Not over a match ended this frame: the title it is.
+            // Not over a match ended this frame: the title it is. Nor for the
+            // page's player, which lets the mouse go for itself.
+            if crate::moments::over() {
+                return;
+            }
             if *screen.get() == crate::Screen::Playing && !crate::front::InMatch::just_left(&in_match) {
                 next.set(crate::Screen::Paused);
             }

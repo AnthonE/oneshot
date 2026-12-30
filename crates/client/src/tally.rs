@@ -25,27 +25,7 @@ impl Tally {
 }
 
 /// How a kill was made, for the feed: the gun's name, or the cause's.
-pub fn how(cause: u16) -> &'static str {
-    if (cause as usize) < sim::arms::COUNT {
-        return sim::arms::arm(cause as u8).name;
-    }
-    let causes = [
-        (Cause::Grenade, "GRENADE"),
-        (Cause::Melee, "MELEE"),
-        (Cause::Behind, "ASSASSINATION"),
-        (Cause::Fall, "FALL"),
-        (Cause::Splatter, "SPLATTER"),
-        (Cause::Wreck, "WRECK"),
-        (Cause::Sticky, "STICKY"),
-        (Cause::Minigun, "MINIGUN"),
-        (Cause::Tower, "GENERATOR"),
-        (Cause::Minion, "MINION"),
-        (Cause::Bolts, "BOLT GUNS"),
-        (Cause::WingBolts, "WING GUNS"),
-        (Cause::Bird, "FROST BIRD"),
-    ];
-    causes.iter().find(|(c, _)| *c as u16 == cause).map_or("", |&(_, n)| n)
-}
+pub use proto::moment::gun as how;
 
 /// What killed somebody whose death is no fighter's doing (their own seat is
 /// its killer) nor their own: a minion of Siege's, or a tower, which is what

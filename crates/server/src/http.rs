@@ -9,7 +9,8 @@
 //! (`--allow-origin`) for CORS. `/health` says the process is up, `/ready`
 //! whether it takes players (503 while it drains), `/health.json` what the
 //! server counted since it started (`health.rs`); `POST /bugs` takes a
-//! player's report (`bugs.rs`, with `--bugs`).
+//! player's report (`bugs.rs`, with `--bugs`); `/k/` is kills' links
+//! (`moments.rs`, with `--moments`).
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -83,6 +84,11 @@ async fn handle(
     let cors = header("origin").filter(|o| ctx.allow_origins.iter().any(|a| a == o));
     let cors = cors.as_deref();
     let path = target.split('?').next().unwrap_or("/");
+    // (A map's picture for a link's card is the page's own file.)
+    if let Some(rest) = path.strip_prefix("/k/").filter(|r| !r.ends_with(".jpg")) {
+        let query = target.split_once('?').map_or("", |(_, q)| q);
+        return kill(&mut sock, ctx, method, rest, query).await;
+    }
     if method == "OPTIONS" && cors.is_some() {
         return reply_cors(&mut sock, 204, "text/plain", b"", cors).await;
     }
@@ -204,6 +210,19 @@ async fn handle(
     }
 }
 
+/// An answer under `/k/`: for any page to read, in any state.
+async fn kill(sock: &mut TcpStream, ctx: &crate::Ctx, method: &str, rest: &str, query: &str) -> std::io::Result<()> {
+    use crate::moments::Answer;
+    let a = match (&ctx.moments, method) {
+        (_, m) if m != "GET" && m != "HEAD" => Answer::text(405, "GET only"),
+        (Some(m), _) => m.answer(rest, query).await,
+        (None, _) => Answer::text(404, "not kept here"),
+    };
+    let cache = if a.keep { "public, max-age=86400" } else { "no-store" };
+    let more = format!("Cache-Control: {cache}\r\nAccess-Control-Allow-Origin: *\r\nX-Robots-Tag: noindex\r\n");
+    send(sock, a.code, a.kind, &a.body, &more, method != "HEAD").await
+}
+
 /// A posted body of the length its head (`len`) says, `max` at most: what
 /// came with the head in `got`, and the rest off the socket. Else the code
 /// and the word it is turned away with.
@@ -270,8 +289,8 @@ async fn merged(ctx: &crate::Ctx) -> crate::online::Slot {
 /// Where the page connects: the live slot's address (`live`, read from
 /// `--live-file`), else the public address if we were given one (the game
 /// box behind its own name), else the host the page asked on at the bound
-/// port; the certificate's hash only when it is ours to pin; and the next
-/// match night (`night`).
+/// port; the certificate's hash only when it is ours to pin; the next match
+/// night (`night`); and where kills' links live, while they are offered.
 pub fn server_json(
     ctx: &crate::Ctx,
     host: &str,
@@ -285,8 +304,14 @@ pub fn server_json(
         .unwrap_or_else(|| format!("{host}:{}", game.port()));
     let addr = spread(ctx, &addr);
     let hash = hash.map_or("null".to_string(), |h| format!("\"{}\"", crate::hex(&h)));
+    // Its characters are checked as the server starts.
+    let links = ctx
+        .moments
+        .as_ref()
+        .and_then(|m| Some(format!(",\"links\":\"{}\"", m.offer()?)));
+    let links = links.unwrap_or_default();
     format!(
-        "{{\"addr\":\"{addr}\",\"hash\":{hash},\"game\":\"{}\",\"signin\":{},\"proto\":{},\"domain\":\"{}\",\"night\":{}}}",
+        "{{\"addr\":\"{addr}\",\"hash\":{hash},\"game\":\"{}\",\"signin\":{},\"proto\":{},\"domain\":\"{}\",\"night\":{}{links}}}",
         ctx.slug,
         ctx.elo_pubkey.is_some(),
         proto::PROTO_VER,
@@ -342,8 +367,32 @@ async fn reply_cors(
     body: &[u8],
     cors: Option<&str>,
 ) -> std::io::Result<()> {
+    let cors = cors.map_or(String::new(), |o| {
+        format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST\r\n")
+    });
+    send(
+        sock,
+        code,
+        kind,
+        body,
+        &format!("Cache-Control: no-cache\r\n{cors}"),
+        true,
+    )
+    .await
+}
+
+/// The answer with the headers `more`; without `whole`, its head alone.
+async fn send(
+    sock: &mut TcpStream,
+    code: u16,
+    kind: &str,
+    body: &[u8],
+    more: &str,
+    whole: bool,
+) -> std::io::Result<()> {
     let status = match code {
         200 => "OK",
+        202 => "Accepted",
         204 => "No Content",
         400 => "Bad Request",
         403 => "Forbidden",
@@ -353,14 +402,13 @@ async fn reply_cors(
         503 => "Service Unavailable",
         _ => "Method Not Allowed",
     };
-    let cors = cors.map_or(String::new(), |o| {
-        format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST\r\n")
-    });
     let head = format!(
-        "HTTP/1.1 {code} {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\n{cors}Connection: close\r\n\r\n",
+        "HTTP/1.1 {code} {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n{more}Connection: close\r\n\r\n",
         body.len()
     );
     sock.write_all(head.as_bytes()).await?;
-    sock.write_all(body).await?;
+    if whole {
+        sock.write_all(body).await?;
+    }
     sock.flush().await
 }

@@ -38,6 +38,7 @@ pub mod loading;
 pub mod look;
 pub mod marks;
 pub mod medals;
+pub mod moments;
 pub mod night;
 pub mod nodes;
 pub mod options;
@@ -210,6 +211,8 @@ pub enum Screen {
     Playing,
     Paused,
     Settings,
+    /// The last match's kills, from the title (`moments.rs`).
+    Kills,
 }
 
 /// A fighter's body or a vehicle's hull, shown or hidden by `Drawn`.
@@ -389,6 +392,16 @@ pub struct Opts {
     /// once, the autopilot playing, and learns nothing (`hints.rs`).
     pub click: bool,
     pub hints: bool,
+    /// `over`: the page's player lies over the game as it starts
+    /// (`moments.rs`).
+    pub over: bool,
+}
+
+/// `links=<address>` among the page's words: where kill links open.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+fn links_in(opts: &str) -> Option<String> {
+    let mut words = opts.split([',', ' ']);
+    words.find_map(|w| w.strip_prefix("links=")).map(str::to_string)
 }
 
 impl Opts {
@@ -427,6 +440,7 @@ impl Opts {
             touch: has("touch"),
             click: has("click"),
             hints: has("hints"),
+            over: has("over"),
             open: if has("settings") || has("graphics") {
                 Screen::Settings
             } else if has("menu") {
@@ -590,6 +604,7 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     .add_plugins(pad::plugin)
     .add_plugins(touch::plugin)
     .add_plugins(loading::plugin)
+    .add_plugins(moments::plugin)
     .add_plugins(look::shot::plugin)
     // F9's clip of the last half minute, and `--record` (`clip.rs`).
     .add_plugins(clip::plugin)
@@ -872,6 +887,9 @@ fn app_on(link: Box<dyn Link>, opts: Opts, first: Screen) -> App {
     app.add_systems(Update, expose.after(hud::draw))
         .add_systems(PostUpdate, pointer::follow);
     app.insert_resource(opts);
+    if opts.over {
+        moments::set_over(true);
+    }
     app.world_mut().resource_mut::<touch::Touch>().on = opts.touch;
     if opts.graphics {
         app.world_mut().resource_mut::<options::Page>().cat = options::GRAPHICS;
@@ -2176,6 +2194,7 @@ pub(crate) fn happened(
         Res<Seen>,
         Local<Vec<client_net::core::Drawn>>,
     ),
+    mut kills: ResMut<moments::Kills>,
 ) {
     let now_ms = now.0;
     let s = link.0.session_mut();
@@ -2235,6 +2254,7 @@ pub(crate) fn happened(
         }
     }
     hud::on_events(&mut st, s, &seen.others, events, &msgs, time.elapsed_secs(), look.yaw);
+    kills.hear(s, &st, &seen.others, (events, &msgs), time.elapsed_secs());
 }
 
 /// `expose` writes every frame for this many, then once in this long.
@@ -2265,10 +2285,10 @@ fn expose(
     tier: Res<look::quality::Tier>,
     mood: Res<look::mood::MoodNow>,
     party: Option<Res<party::PartyView>>,
-    ear: Res<sound::Ear>,
+    (ear, siege): (Res<sound::Ear>, Res<siege::Siege>),
     real: Res<Time<Real>>,
-    siege: Res<siege::Siege>,
-    (look, touch, pad, again): (Res<Look>, Res<touch::Touch>, Res<pad::Pad>, Option<Res<front::Again>>),
+    (look, touch, pad): (Res<Look>, Res<touch::Touch>, Res<pad::Pad>),
+    (again, front, kill): (Option<Res<front::Again>>, Option<Res<front::Front>>, moments::Shown),
     (mut frames, mut described, mut wrote): (Local<u32>, Local<Option<String>>, Local<f64>),
 ) {
     use wasm_bindgen::JsValue;
@@ -2335,6 +2355,7 @@ fn expose(
         Screen::Playing => "playing",
         Screen::Paused => "paused",
         Screen::Settings => "settings",
+        Screen::Kills => "kills",
     };
     set(&o, "screen", name.into());
     // The mixer: clips decoded, still loading, and commands sent it; and
@@ -2347,7 +2368,11 @@ fn expose(
     );
     set(&o, "in_match", matched.into());
     // The next match on its way, as the report says it (`front::Again`).
-    set(&o, "next", again.map_or_else(String::new, |a| a.line.clone()).into());
+    set(
+        &o,
+        "next",
+        again.as_ref().map_or_else(String::new, |a| a.line.clone()).into(),
+    );
     // Siege: each ring as the HUD reads it, [ours, load, state, x, y, z]; our
     // two cards and their cools, the offer open and its ticks left.
     if siege.on {
@@ -2414,8 +2439,23 @@ fn expose(
     // title takes clicks.
     set(&o, "loaded", (!cover.up).into());
     set(&o, "progress", settle.fraction().into());
-    // What the stream last said, and whether it's over.
-    set(&o, "status", st.status.as_str().into());
+    // What the stream last said, and whether it's over; off a match, the
+    // title's line (looking for one, or why not), and whether it is bad news.
+    let line = front.as_ref().filter(|_| !matched);
+    // Under the page's player, the next match on its way.
+    let next = again.as_ref().filter(|a| matched && a.asking());
+    let words = next.map(|a| a.line.as_str()).or(line.map(|f| f.says()));
+    set(&o, "status", words.unwrap_or(&st.status).into());
+    set(&o, "bad", line.is_some_and(|f| f.refused().is_some()).into());
+    // The report's kill: its link, which of how many, and whether it is held.
+    if let Some((url, at, of, held)) = kill.now(real.elapsed_secs()) {
+        let k = js_sys::Object::new();
+        set(&k, "link", url.into());
+        set(&k, "at", (at as u32).into());
+        set(&k, "of", (of as u32).into());
+        set(&k, "held", held.into());
+        set(&o, "kill", k.into());
+    }
     set(&o, "cup", st.cup.as_str().into());
     set(&o, "bye", st.ended.into());
     set(&o, "ended", (st.ended || (live && link.0.closed())).into());
@@ -2518,6 +2558,7 @@ mod web_start {
         follow: js_sys::Function,
     ) {
         let mut o = super::Opts::parse(&opts);
+        super::moments::set_links(super::links_in(&opts));
         o.front = if o.autoplay || o.fxdemo {
             super::front::Start::Join(mode)
         } else if o.watch.is_some() {
@@ -2577,6 +2618,27 @@ mod web_start {
         super::look::gpu::hook_panics();
         app.run();
         Ok(())
+    }
+
+    /// What came of the page's `__oneshotShare`: the link is on the clipboard
+    /// (or handed to the phone's own share sheet), or it isn't.
+    #[wasm_bindgen]
+    pub fn moment_shared(ok: bool) {
+        super::moments::set_shared(ok);
+    }
+
+    /// The page's player opened over the game, or closed (`web/moment.js`):
+    /// while it is open the game takes no press and makes no sound.
+    #[wasm_bindgen]
+    pub fn moment_over(open: bool) {
+        super::moments::set_over(open);
+    }
+
+    /// The player's gold button: PLAY, from the title; on a report, what Enter
+    /// does. What comes of it is `__oneshot.status`.
+    #[wasm_bindgen]
+    pub fn moment_play() {
+        super::moments::ask_play();
     }
 
     /// The clip styles a page may offer (`clip::STYLES`).
@@ -2711,7 +2773,7 @@ mod tests {
         let o = Opts::parse("lite,watch=ABCDEF,streamer");
         assert_eq!(o.watch, proto::party::code_parse("ABCDEF"));
         assert!(o.watch.is_some_and(|c| c != 0));
-        assert!(o.streamer && o.lite);
+        assert!(o.streamer && o.lite && !o.over);
         assert_eq!(Opts::parse("watch").watch, Some(0));
         assert_eq!(Opts::parse("watch=0O").watch, Some(0));
         let plain = Opts::parse("autoplay");

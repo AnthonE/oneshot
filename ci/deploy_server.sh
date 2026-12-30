@@ -20,6 +20,9 @@ DEPLOY=${DEPLOY:-/home/master/oneshot-deploy}
 DATA=${DATA:-/home/master/oneshot-data}
 LIVE="$DATA/live"
 HOST=game.elopros.com
+# The game's page, and where kills' links live (ops/README.md).
+PAGE=https://elopros.com/games/oneshot/play/
+LINKS=https://$HOST/oneshot/k/
 HOOK=/etc/letsencrypt/renewal-hooks/deploy/copy-oneshot-cert.sh
 GO=0
 CUT=0
@@ -88,10 +91,10 @@ if [ "$GO" = 1 ] && [ ! -x target/release/oneshot-server ]; then echo "  !! no o
 
 echo "== 2. stage oneshot@$NEW"
 SLOT="$DEPLOY/$NEW"
-run mkdir -p "$SLOT" "$DATA/replays" "$DATA/bugs"
+run mkdir -p "$SLOT" "$DATA/replays" "$DATA/bugs" "$DATA/moments"
 # Replays (ban evidence) and bug reports (strangers' text) are the slots'
 # alone on a shared box.
-run chmod 750 "$DATA" "$DATA/replays" "$DATA/bugs"
+run chmod 750 "$DATA" "$DATA/replays" "$DATA/bugs" "$DATA/moments"
 for b in oneshot-server oneshot-replay oneshot-review; do
   run cp -f "target/release/$b" "$SLOT/$b.new"
   run mv -f "$SLOT/$b.new" "$SLOT/$b"
@@ -100,7 +103,10 @@ put "$SLOT/slot.env" "GAME_PORT=$GPORT
 HTTP_PORT=$(http_port $NEW)
 ONESHOT_VISITS=$DATA/visits
 ONESHOT_NIGHT=$DATA/night.json
-ONESHOT_DISCORD=$DATA/discord.json"
+ONESHOT_DISCORD=$DATA/discord.json
+ONESHOT_MOMENTS=$DATA/moments
+ONESHOT_PAGE=$PAGE
+ONESHOT_LINKS=$LINKS"
 # The locations name nginx's `oneshot_bugs` zone, which only the box's own
 # http-level config can define (ops/README.md step 4). Staged without it, the
 # box's next nginx reload (Gates' too) would fail: then the old file stays.
@@ -196,4 +202,16 @@ if [ -n "$OLD" ]; then
   echo "  oneshot@$OLD is draining: journalctl -u oneshot@$OLD -f"
 else
   echo "  nothing to drain"
+fi
+
+# Kills' links open once nginx passes them on: said last, so it is seen. (The
+# slot asks for itself every minute, and offers none till then.)
+if [ "$GO" != 1 ]; then
+  echo "  would say whether kills' links open: ${LINKS}ok"
+elif [ "$(curl -fsS -m 5 "${LINKS}ok" 2>/dev/null)" != moments ]; then
+  echo "== kill links are off: nginx doesn't know ${LINKS} yet. Run: sudo nginx -t && sudo systemctl reload nginx"
+elif [ -e "$DATA/moments/off" ]; then
+  echo "== kill links are off, by your $DATA/moments/off"
+else
+  echo "== kill links are on"
 fi

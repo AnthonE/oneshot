@@ -12,6 +12,7 @@ pub mod bits;
 pub mod delta;
 pub mod frame;
 pub mod medal;
+pub mod moment;
 pub mod party;
 pub mod voice;
 
@@ -25,7 +26,7 @@ use sim::movement::Body;
 use sim::vehicle::Vehicle;
 use sim::world::Rules;
 
-pub const PROTO_VER: u16 = 41;
+pub const PROTO_VER: u16 = 42;
 /// What every lobby ticket starts with (the server makes them, `auth.rs`;
 /// the client reads one's own fields back to know whose it is).
 pub const TICKET_PREFIX: &str = "os1.";
@@ -1944,6 +1945,9 @@ pub enum Msg {
         cause: u16,
         /// The blow was to the head.
         head: bool,
+        /// `World::tick` as it fell: with who killed whom, the kill's own
+        /// name in its match ([`moment::id`]).
+        tick: u32,
     },
     Phase {
         phase: u8,
@@ -2364,12 +2368,14 @@ pub fn encode_msg(m: &Msg, out: &mut [u8]) -> R<usize> {
             victim,
             cause,
             head,
+            tick,
         } => {
             w.write(5, 8)?;
             w.write(*killer as u32, SLOT_BITS)?;
             w.write(*victim as u32, SLOT_BITS)?;
             w.write(*cause as u32, 16)?;
             w.write_bit(*head)?;
+            w.write(*tick, 32)?;
         }
         Msg::Phase { phase, winner } => {
             w.write(6, 8)?;
@@ -2668,6 +2674,7 @@ pub fn decode_msg(buf: &[u8]) -> R<Msg> {
             victim: r.read(SLOT_BITS)? as u8,
             cause: r.read(16)? as u16,
             head: r.read_bit()?,
+            tick: r.read(32)?,
         },
         6 => Msg::Phase {
             phase: r.read(2)? as u8,

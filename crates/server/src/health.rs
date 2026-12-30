@@ -215,6 +215,8 @@ pub struct Now {
     /// What became of the signed POSTs to Elo Pros (`elo::Elo::counts`):
     /// a server whose reports don't land says so here.
     pub elo: crate::elo::Counts,
+    /// Kills' links (`moments.rs`), if they are kept.
+    pub moments: Option<crate::moments::Counts>,
 }
 
 fn list(v: &[u64]) -> String {
@@ -222,7 +224,7 @@ fn list(v: &[u64]) -> String {
     format!("[{}]", parts.join(","))
 }
 
-/// The `/health.json` document: one line, numbers and one boolean. Beside
+/// The `/health.json` document: one line, numbers and booleans. Beside
 /// the tick's percentiles since start, its buckets (`tick_us`, as
 /// [`Hist`]'s): two reads give a window's (a load test's).
 pub fn json(now: Now, r: &Read) -> String {
@@ -236,7 +238,7 @@ pub fn json(now: Now, r: &Read) -> String {
          \"events_dropped\":{},\
          \"packets_sent\":{},\"packets_lost\":{},\"bytes_sent\":{},\
          \"rtt_p50_ms\":{},\"rtt_p99_ms\":{},\"rtt_max_ms\":{},\
-         \"elo_sent\":{},\"elo_refused\":{},\"elo_failed\":{},\"elo_unkeyed\":{},\"elo_held\":{}}}",
+         \"elo_sent\":{},\"elo_refused\":{},\"elo_failed\":{},\"elo_unkeyed\":{},\"elo_held\":{},\"moments\":{}}}",
         now.ready,
         now.proto,
         now.players,
@@ -277,6 +279,7 @@ pub fn json(now: Now, r: &Read) -> String {
         now.elo.failed,
         now.elo.unkeyed,
         now.elo.held,
+        now.moments.map_or_else(|| "null".into(), |m| m.json()),
     )
 }
 
@@ -397,6 +400,11 @@ mod tests {
                     refused: 1,
                     ..Default::default()
                 },
+                moments: Some(crate::moments::Counts {
+                    matches: 7,
+                    offered: true,
+                    ..Default::default()
+                }),
             },
             &s.read(&Counts::default()),
         );
@@ -405,9 +413,14 @@ mod tests {
         assert!(doc.contains("\"tick_p50_us\":512"));
         assert!(doc.contains("\"sim_threads\":4,"));
         assert!(doc.contains("\"tick_us\":[0,0,0,0,0,0,0,0,0,1,0,"), "{doc}");
-        assert!(
-            doc.ends_with("\"elo_sent\":2,\"elo_refused\":1,\"elo_failed\":0,\"elo_unkeyed\":0,\"elo_held\":0}"),
-            "{doc}"
+        let v: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        assert_eq!(
+            (&v["elo_sent"], &v["elo_refused"], &v["elo_held"]),
+            (&2.into(), &1.into(), &0.into())
+        );
+        assert_eq!(
+            (&v["moments"]["matches"], &v["moments"]["offered"]),
+            (&7.into(), &true.into())
         );
         assert!(!doc.contains('\n'));
     }

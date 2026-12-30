@@ -341,11 +341,12 @@ fn fact(p: &mut ChildSpawnerCommands, name: &str, value: impl Into<String>) {
     });
 }
 
-/// Every action this build has: TALK is the page's voice's (`web/voice.js`).
+/// Every action this build has: TALK is the page's voice's (`web/voice.js`),
+/// and a kill is watched in the page's player (`web/moment.js`).
 fn actions() -> impl Iterator<Item = &'static Spec> {
     SPECS
         .iter()
-        .filter(|s| s.action != Action::Talk || cfg!(target_arch = "wasm32"))
+        .filter(|s| !matches!(s.action, Action::Talk | Action::WatchKill) || cfg!(target_arch = "wasm32"))
 }
 
 /// SETTINGS > CONTROLLER: how a pad looks, and where everything is on it.
@@ -402,6 +403,10 @@ fn stream(pane: &mut ChildSpawnerCommands, s: &Settings) {
     note(
         pane,
         "COPY WATCH LINK on the PARTY tab: anyone with it watches your match in the game, through your eyes, a little behind (longer in ranked). Set the party to invite only first: the link carries its code.",
+    );
+    note(
+        pane,
+        "COPY LINK on a match's report, or on the title under YOUR LAST MATCH: a link to one of your kills. Whoever opens it sees the kill in their browser, with nothing to install. The names in it are the ones the match had.",
     );
     note(
         pane,

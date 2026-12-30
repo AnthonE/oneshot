@@ -238,7 +238,8 @@ pub(crate) fn watch(
         w.sampled_s = 0.0;
         w.warm_s = WARMUP_S;
     }
-    let playing = *screen.get() == Screen::Playing && in_match.is_some_and(|m| m.0) && settle.shown();
+    let playing =
+        *screen.get() == Screen::Playing && in_match.is_some_and(|m| m.0) && settle.shown() && !crate::moments::over();
     let focused = windows.single().is_ok_and(|w| w.focused);
     if !cfg!(target_arch = "wasm32")
         || !playing

@@ -17,12 +17,12 @@ differences a ranked game needs:
 |---|---|---|
 | The game (WebTransport, UDP) | `game.elopros.com:61250` (slot a), `:61251` (slot b) | `oneshot@.service`, user `master` |
 | Which slot is live | `/home/master/oneshot-data/live` (`host:port`) | written by `ci/deploy_server.sh`; every `server.json` names it |
-| `server.json`, `/nonce`, `/ready`, `/health.json` | `https://game.elopros.com/oneshot/…` | the box's nginx on 443 → either slot, `127.0.0.1:8450` / `:8451` (`game-elopros-oneshot.nginx.conf`) |
+| `server.json`, `/nonce`, `/ready`, `/health.json`, `/k/…` (kills' links) | `https://game.elopros.com/oneshot/…` | the box's nginx on 443 → either slot, `127.0.0.1:8450` / `:8451` (`game-elopros-oneshot.nginx.conf`) |
 | The page | `https://elopros.com/games/oneshot/play/` | the platform's nginx, `alias /data/apps/scry-data/oneshot-web/current/` on `morr` (`ci/publish_web.sh`) |
 | Certificate | `/home/master/oneshot-certs/{fullchain,privkey}.pem` | Let's Encrypt for `game.elopros.com`, copied by `certbot-deploy-hook.sh` |
 | Binaries | `/home/master/oneshot-deploy/{a,b}/` with each slot's `slot.env` | `ci/deploy_server.sh` |
 | `online.json`, `status.json` | `https://game.elopros.com/oneshot/…` | either slot, for both: each writes its roster to `oneshot-data/online/` (`--roster-dir`) |
-| Data, shared | `/home/master/oneshot-data/` | `replays/` (with `review/`, `cups/`, `unreported/`), `bugs/`, `visits/`, `server.pem`, `nonce.key`, `live`, `online/`, `night.json`, `discord.json` (secret) |
+| Data, shared | `/home/master/oneshot-data/` | `replays/` (with `review/`, `cups/`, `unreported/`), `bugs/`, `visits/`, `moments/`, `server.pem`, `nonce.key`, `live`, `online/`, `night.json`, `discord.json` (secret) |
 
 No Docker; no `cargo` at run time. A slot runs its own staged binary, never
 the checkout, and never the other slot's.
@@ -162,6 +162,15 @@ renamed or removed; dropping it archives it on their profile.
   (`crates/server/src/visits.rs`). It needs nginx's `/oneshot/visit`
   location: after the first deploy that has it, `sudo nginx -t && sudo
   systemctl reload nginx`.
+- **Kill links** (`crates/server/src/moments.rs`): every kill a person makes
+  gets one, by itself, once nginx has `/oneshot/k/`: after the first deploy
+  that has it, `sudo nginx -t && sudo systemctl reload nginx` (the deploy's last
+  line says whether they are on). `health.json`'s `moments` counts them, the
+  journal has a line a match, and `visits` says who came by one and played.
+  Take one down with `rm /home/master/oneshot-data/moments/*/<id>.*`; offer none
+  with `touch /home/master/oneshot-data/moments/off` (those out still open).
+  A drain ends a Siege at 15 minutes, its links with it: don't deploy on a
+  match night.
 - **Match night** (`ops/night.sh`, on this box; its head lists the flags):
   `ops/night.sh "sat 15:00" America/New_York` says when that is for players
   elsewhere and prints the words to post; `--go` sets it. Every title counts
