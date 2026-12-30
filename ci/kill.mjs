@@ -136,6 +136,17 @@ async function samples() {
     await until('a kill still being cut is waited for', () => a.p.evaluate(() => window.__moment?.state === 'waiting'), 20000);
     await until('and starts by itself', () => a.p.evaluate(() => window.__moment.state === 'playing' && window.__moment.frames > 3), 60000);
     check('a kill still being cut is waited for, and starts by itself', true);
+    // Round once, and back along its line: the kill, not the black between two
+    // passes.
+    await until('it goes round again', () => a.p.evaluate(() => window.__moment.pass > 0 && window.__moment.playing), 60000);
+    const line = await a.p.locator('#moment .line').boundingBox();
+    await a.p.mouse.move(line.x + line.width * 0.1, line.y + line.height / 2);
+    await a.p.mouse.down();
+    const held = await a.p.evaluate(() => window.__moment.frames);
+    await until('drawn since', () => a.p.evaluate((n) => window.__moment.frames > n + 2, held), 20000);
+    const dark = await a.p.evaluate(() => Number(document.querySelector('#moment .black').style.opacity));
+    await a.p.mouse.up();
+    check('dragged back on a later pass, it is there to see', dark === 0);
     // Its ways about: a key for each camera, Space stops it, Esc is the way out.
     await a.p.keyboard.press('3');
     const keys = [await a.p.evaluate(() => window.__moment.camera)];

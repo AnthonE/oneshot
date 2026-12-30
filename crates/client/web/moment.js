@@ -1382,8 +1382,9 @@ class Film {
     this.deadAt = kill.body(victim, 0) ?? kill.body(victim, -40) ?? kill.body(killer, 0) ?? { p: [0, 0, 0], f: 0 };
     const v = this.deadAt.p;
     const k = kill.body(killer, 0)?.p ?? add(v, [6, 0, 0]);
-    // Every place somebody falls to the killer in this, to look round.
-    this.targets = [...kill.kills, ...(kill.kills.some((x) => x[1] === killer && abs(x[0]) < 2) ? [] : [[0, killer, victim]])].filter((x) => x[1] === killer && kill.chain.some((c) => abs(c - x[0]) < 2))
+    // Every place somebody else falls to the killer in this, to look round.
+    const his = (x) => x[1] === killer && x[2] !== killer;
+    this.targets = [...kill.kills, ...(kill.kills.some((x) => his(x) && abs(x[0]) < 2) ? [] : [[0, killer, victim]])].filter((x) => his(x) && kill.chain.some((c) => abs(c - x[0]) < 2))
       .map((x) => ({ t: x[0], s: x[2], p: (kill.body(x[2], x[0]) ?? this.deadAt).p }))
       .sort((a, b) => a.t - b.t || (a.s === victim) - (b.s === victim));
     // When each has been looked at long enough: once the next is there to be
@@ -1499,12 +1500,14 @@ class Film {
     return mix(rows[floor(q)], rows[floor(q) + 1], q - floor(q));
   }
 
-  // Whether something driven (but by `but`) stands between `a` and `b` at `t`.
+  // Whether something driven (but by `but`, or with him aboard) stands between
+  // `a` and `b` at `t`.
   parked(a, b, t, but) {
+    const on = but >= 0 ? this.kill.body(but, t) : null;
     return this.kill.hulls.some((h) => {
       if (h.s === but || t < h.t - 60 || t > h.t + h.count * h.step) return false;
       const v = Kill.read(h, t);
-      if (!v) return false;
+      if (!v || (on && on.f & RIDING && hypot(v[0] - on.p[0], v[2] - on.p[2]) < h.size[0])) return false;
       const [c, s] = [cos(v[3]), sin(v[3])];
       const into = (p) => { const [x, z] = [p[0] - v[0], p[2] - v[2]]; return [x * c + z * s, p[1] - v[1], z * c - x * s]; };
       const [p, q] = [into(a), into(b)];
@@ -1538,8 +1541,9 @@ class Film {
       dir[1] = 0;
       if (len(dir) < 0.05) dir = facing(at0.yaw, 0).map((q) => -q);
       dir = norm(dir);
-      // Out of a seat he is thrown clear of it.
-      const power = at0.f & RIDING ? 3.2 : boom || k[3] === 104 ? 2.6 : 1.1;
+      // Out of a seat he is thrown clear of it (the dead are in none: a blink
+      // before).
+      const power = (this.kill.body(s, k[0] - 40, seen)?.f ?? 0) & RIDING ? 3.2 : boom || k[3] === 104 ? 2.6 : 1.1;
       // To the clearest way near that one: with room to lie in, not over an
       // edge, and in sight of who did it.
       const from = this.kill.body(k[1], k[0]);
@@ -1551,7 +1555,7 @@ class Film {
         const room = this.map.ray(add(at0.p, [0, 0.5, 0]), way, power * far + 2);
         const slide = clamp(room - 1.9, 0, power * far);
         const end = add(at0.p, way, slide);
-        const lies = this.map.ray(add(end, [0, 0.6, 0]), [0, -1, 0], 5.5) - 0.6;
+        const lies = this.map.ray(add(end, [0, 0.6, 0]), [0, -1, 0], 40.6) - 0.6;
         // How much higher his head comes to lie than his feet.
         const up = 1.4 - this.map.ray(add(add(end, way, 1.6), [0, 1.4 - lies, 0]), [0, -1, 0], 2.4);
         const tilt = up > -0.6 ? clamp(atan2(up, 1.6), -0.36, 0.7) : 0;
@@ -1800,7 +1804,9 @@ class Film {
       const want = clamp(AROUND * big * turn.zoom * (upright ? mix(1.6, 1.12, ease((this.far - 2) / 4)) : 1), 1.6, 16);
       // Pulled in by a wall behind it: as was worked out for the way it goes
       // by itself, or by what is there.
-      let room = turn.held || turn.pitch || turn.zoom !== 1 ? this.room(target, out, want) : min(want, this.roomy(t, leg));
+      const { a: from, step, rows } = leg.rooms;
+      const known = !turn.held && !turn.pitch && turn.zoom === 1 && turn.yaw < 0.15 && t >= from && t <= from + step * (rows.length - 1);
+      let room = known ? min(want, this.roomy(t, leg)) : this.room(target, out, want);
       const dt = abs(t - (this.roomAt ?? 1e9));
       if (dt < 100 && this.cut === i) room = mix(this.pulled, room, 1 - exp(-max(dt, 4) / (room < this.pulled ? 50 : 160)));
       [this.pulled, this.roomAt, this.cut] = [room, t, i];
@@ -1924,7 +1930,8 @@ class Film {
     const { kill } = this;
     const own = camera === 'eyes' ? kill.killer : camera === 'victim' ? kill.victim : null;
     const first = camera === 'victim' ? 0 : kill.chain[0];
-    const start = max(kill.start, this.life(own ?? this.targets[0].s, first)?.t ?? kill.start);
+    // (A life may begin at the kill itself: Siege's Rewind.)
+    const start = max(kill.start, min(this.life(own ?? this.targets[0].s, first)?.t ?? kill.start, first - 350));
     for (let t = start; t < first - 400; t += 100) {
       if (camera === 'around' && this.roomy(t, this.legsOf[0]) < 2) continue;
       for (const s of kill.runs.keys()) if (s !== own && this.sees(t, camera, s) && this.sees(t + 200, camera, s)) return max(start, t - 300);
@@ -2386,6 +2393,8 @@ export function openMoment(o) {
     const r = line.getBoundingClientRect();
     t = mix(kill.from, kill.to, clamp((e.clientX - r.left) / r.width, 0, 1));
     phase = 'play';
+    // No fade from black here, however early it is.
+    began = -1e9;
     black.style.opacity = 0;
   };
   line.addEventListener('pointerdown', (e) => {

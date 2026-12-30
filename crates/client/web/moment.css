@@ -59,4 +59,6 @@
   #moment h1 { font-size: 36px; } #moment header p { margin-top: 3px; font-size: 13px; }
   #moment footer { width: min(100% - 32px, 460px); } #moment .go { min-height: 46px; font-size: 24px; } #moment .line { margin-bottom: 0; } #moment .small { margin-top: 5px; min-height: 0; font-size: 12px; }
 }
-@media (min-width: 900px) { #moment .slam { top: 68%; font-size: min(9.5vh, 84px); } #moment header { left: 32px; top: 26px; } #moment header p { font-size: 17px; } #moment .x { right: 18px; top: 16px; } #moment footer { bottom: 26px; } }
+@media (min-width: 900px) { #moment .slam { top: min(68%, calc(100% - 195px - min(9.5vh, 84px))); font-size: min(9.5vh, 84px); } #moment header { left: 32px; top: 26px; } #moment header p { font-size: 17px; } #moment .x { right: 18px; top: 16px; } #moment footer { bottom: 26px; } }
+/* A phone on its side: just over the names of the cameras. */
+@media (max-height: 480px) { #moment .slam { top: calc(100% - 196px); font-size: 44px; } }
