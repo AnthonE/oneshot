@@ -4360,6 +4360,7 @@ mod tests {
             practice: true,
             modes: 0,
             name: "dome",
+            by: "",
             lo: (-10.0, -10.0),
             hi: (10.0, 10.0),
             void: f32::NEG_INFINITY,

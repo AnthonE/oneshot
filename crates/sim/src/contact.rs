@@ -356,8 +356,8 @@ impl Scene {
                 if feet >= hull.y1 {
                     continue;
                 }
-                let x = quant(nx.clamp(map.lo.0, map.hi.0));
-                let z = quant(nz.clamp(map.lo.1, map.hi.1));
+                let (x, z) = map.inside(nx, nz, BODY_R);
+                let (x, z) = (quant(x), quant(z));
                 if map.occupied(x, z, BODY_R, feet + STEP, feet + h) {
                     continue;
                 }

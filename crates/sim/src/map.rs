@@ -62,6 +62,9 @@ pub struct Launcher {
 pub struct Def {
     pub id: u8,
     pub name: &'static str,
+    /// Whose map it is, as they'd have it written: under its name on the
+    /// loading screen. Empty: ours.
+    pub by: &'static str,
     /// Out of the rotation (the Range; a new map not yet played): played
     /// only when a server or a private match names it.
     pub practice: bool,
@@ -314,6 +317,17 @@ impl Map {
     /// Whether this is a Big Team map ([`Def::big`]).
     pub fn big(&self) -> bool {
         (self.hi.0 - self.lo.0) * (self.hi.1 - self.lo.1) >= BIG_M2
+    }
+
+    /// `(x, z)` held where a body of radius `r` is wholly within the bounds:
+    /// over none of the walls standing round them, so however low an outer
+    /// wall is, its top is nowhere to stand (Overpass's and Tidegate's were
+    /// walked all the way round, over the whole map).
+    pub fn inside(&self, x: f32, z: f32, r: f32) -> (f32, f32) {
+        (
+            x.clamp(self.lo.0 + r, self.hi.0 - r),
+            z.clamp(self.lo.1 + r, self.hi.1 - r),
+        )
     }
 
     /// Builds the grid (the boxes, then the solids); every constructor
@@ -850,6 +864,7 @@ mod tests {
             practice: false,
             modes: 0,
             name: "with solids",
+            by: "",
             lo: (-20.0, -20.0),
             hi: (20.0, 20.0),
             void: f32::NEG_INFINITY,

@@ -36,6 +36,7 @@ fn island() -> Def {
     Def {
         id: 250,
         name: "island",
+        by: "",
         practice: true,
         modes: 0,
         lo: (-18.0, -18.0),

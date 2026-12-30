@@ -13,6 +13,7 @@ use crate::terrain::TerrainDef;
 pub const DEF: Def = Def {
     id: 6,
     name: "Chrysalis",
+    by: "",
     practice: false,
     modes: 0,
     lo: (-29.0, -26.0),

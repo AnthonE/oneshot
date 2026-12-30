@@ -222,7 +222,7 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     if nx != tx {
         v.x = 0.0;
     }
-    p.x = nx.clamp(map.lo.0, map.hi.0);
+    p.x = map.inside(nx, p.z, BODY_R).0;
     let tz = p.z + v.z * DT;
     let mut nz = sweep(
         map,
@@ -242,7 +242,7 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     if nz != tz {
         v.z = 0.0;
     }
-    p.z = nz.clamp(map.lo.1, map.hi.1);
+    p.z = map.inside(p.x, nz, BODY_R).1;
     if !map.solids.is_empty() {
         // Round and turned walls, and ramps too tall to walk onto: out of
         // them, sliding along (crate::solid).
@@ -257,8 +257,7 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
             p.y + STEP,
             (b.pos.x, b.pos.z),
         );
-        p.x = p.x.clamp(map.lo.0, map.hi.0);
-        p.z = p.z.clamp(map.lo.1, map.hi.1);
+        (p.x, p.z) = map.inside(p.x, p.z, BODY_R);
     }
 
     let reach = p.y + if b.grounded { STEP } else { 0.01 };
@@ -485,6 +484,7 @@ mod tests {
             practice: true,
             modes: 0,
             name: "open",
+            by: "",
             lo: (-500.0, -500.0),
             hi: (500.0, 500.0),
             void: f32::NEG_INFINITY,
@@ -763,6 +763,7 @@ mod tests {
         crate::map::Def {
             id: 254,
             name: "cliff",
+            by: "",
             practice: true,
             modes: 0,
             lo: (0.5, 0.5),
@@ -857,6 +858,7 @@ mod tests {
             practice: false,
             modes: 0,
             name: "solids",
+            by: "",
             lo: (0.0, -10.0),
             hi: (40.0, 10.0),
             void: f32::NEG_INFINITY,
@@ -1069,6 +1071,7 @@ mod tests {
             practice: false,
             modes: 0,
             name: "profiles",
+            by: "",
             lo: (-40.0, -20.0),
             hi: (60.0, 20.0),
             void: f32::NEG_INFINITY,

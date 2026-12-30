@@ -659,3 +659,66 @@ fn dry_forks_closed_end_is_its_cliff() {
         );
     }
 }
+
+/// The top of a wall round a map is nowhere to stand, however low it is: a
+/// body put on one comes down inside it. Overpass's and Tidegate's outer
+/// walls could be climbed and walked all the way round, over the whole map.
+#[test]
+fn no_outer_walls_top_is_stood_on() {
+    use sim::geom::V3;
+    use sim::movement::{step, Body};
+    let mut walls = 0;
+    for m in ALL.iter().map(|d| d.build()) {
+        for b in &m.boxes {
+            // Outside the bounds on x (true) or on z, its face at them.
+            let side = |lo: f32, hi: f32, min: f32, max: f32| {
+                (max <= lo && max > lo - BODY_R)
+                    .then_some(lo)
+                    .or((min >= hi && min < hi + BODY_R).then_some(hi))
+            };
+            let (x, z) = (
+                side(m.lo.0, m.hi.0, b.min.x, b.max.x),
+                side(m.lo.1, m.hi.1, b.min.z, b.max.z),
+            );
+            let along = if x.is_some() {
+                (b.min.z, b.max.z)
+            } else {
+                (b.min.x, b.max.x)
+            };
+            if (x.is_none() && z.is_none()) || b.max.y < 1.0 {
+                continue;
+            }
+            walls += 1;
+            for k in 1..20 {
+                let at = along.0 + (along.1 - along.0) * k as f32 / 20.0;
+                let (px, pz) = match (x, z) {
+                    (Some(x), _) => (x, at),
+                    (_, Some(z)) => (at, z),
+                    _ => continue,
+                };
+                // Room on it, and nothing inside the walls as high.
+                let (ix, iz) = m.inside(px, pz, BODY_R);
+                if m.occupied(px, pz, BODY_R, b.max.y, b.max.y + BODY_H)
+                    || m.floor(ix, iz, BODY_R, b.max.y) > b.max.y - 0.5
+                {
+                    continue;
+                }
+                let mut body = Body {
+                    pos: V3::new(px, b.max.y, pz),
+                    grounded: true,
+                    ..Body::default()
+                };
+                for _ in 0..TICK_HZ / 2 {
+                    step(&mut body, &Input::default(), &m);
+                }
+                assert!(
+                    body.pos.y < b.max.y - 0.5,
+                    "{}: stood on the wall at {:?}",
+                    m.name,
+                    body.pos
+                );
+            }
+        }
+    }
+    assert!(walls >= 20, "only {walls} outer walls looked at");
+}

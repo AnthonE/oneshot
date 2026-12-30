@@ -108,13 +108,14 @@ public half goes on Elo Pros' dev desk for `oneshot` (`ops/README.md`).
   either's eyes or all round, on a phone too: the page draws it by itself
   (`crates/client/web/moment.js`), and PLAY under it is the game.
 - **Maps** are data: `maps/<name>/map.json`, compiled to the sim's tables.
-  Proving Grounds, Overpass, Cistern, Bulkhead and Chrysalis (inside an
-  alien hull: pods ringing bottom mid, top mid over it, curved bases with
-  windows, rotations that wrap: the old arena flow, our own layout); Dry
-  Fork is Big Team's (terrain, vehicles); The Range and Cloudbreak are out
-  of the rotation (`--map range`). A room draws from its mode's rotation by
-  its seed. Maps have round, turned and sloped solids beside
-  their boxes, waypoints for bots, and their own light.
+  Proving Grounds, Overpass, Cistern, Bulkhead, Chrysalis (inside an alien
+  hull: pods ringing bottom mid, top mid over it, curved bases with windows,
+  rotations that wrap: the old arena flow, our own layout), and Pithead and
+  Cloudbreak, each over a drop, are the arenas; Dry Fork, Icefall and
+  Tidegate (vintek0's, the first map from outside) are Big Team's, with
+  vehicles; the Range is out of the rotation (`--map range`). A room draws
+  from its mode's rotation by its seed. Maps have round, turned and sloped
+  solids beside their boxes, waypoints for bots, and their own light.
 - **Skins:** worn only if your wallet owns them (Elo Pros' items), drawn as
   trim over the side's colour.
 - **Cups:** Swiss rounds of free-for-all heats, a final of the top eight,

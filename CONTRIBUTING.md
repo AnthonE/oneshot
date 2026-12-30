@@ -15,7 +15,7 @@ which in the PR (below).
 | work | what counts | pay |
 |---|---|---|
 | **An accepted pull request** | anything in scope below, merged | **$2** |
-| **A map into rotation** | a new map that enters a rotation (Duel, Doubles, FFA, CTF or Big Team) | **$10** more, once, when it enters, and your name on the map's card. Big Team maps are the gap: there is one |
+| **A map into rotation** | a new map that enters a rotation (Duel, Doubles, FFA, CTF or Big Team) | **$10** more, once, when it enters, and your name under the map's on its loading screen (`by` in its `map.json`). Big Team maps are the gap: there are three |
 | **A security finding** | a confirmed break of the guarantees in [SECURITY.md](SECURITY.md), reported privately | **$20 / $15 / $10** by severity |
 
 **How you get paid.** Put your wallet in the PR's description
