@@ -432,6 +432,24 @@ mod tests {
         assert_eq!(matter(&map, hit.on), Matter::Concrete);
     }
 
+    /// A round into a road, masonry or cast concrete strikes stone, and into
+    /// what a map's boxes wear of steel, bare, painted or rusted, metal.
+    #[test]
+    fn a_box_is_made_of_what_it_is_drawn_in() {
+        use crate::level::*;
+        let mut map = map_with(vec![], vec![Aabb::new(V3::ZERO, V3::new(1.0, 1.0, 1.0))]);
+        let mut of = |look: u8| {
+            map.looks[0] = look;
+            matter(&map, On::Box(0))
+        };
+        for l in [ROAD, STONE, STONE_DARK, BRICK, MARBLE, BLAST, BLAST_DARK] {
+            assert_eq!(of(l), Matter::Concrete, "look {l}");
+        }
+        for l in [STEEL_RED, STEEL_BLUE, TREAD, RUST, PLATING, PANEL, RIBBED, LINING] {
+            assert_eq!(of(l), Matter::Metal, "look {l}");
+        }
+    }
+
     /// From inside a box a ray meets it at once, through its nearest face.
     #[test]
     fn inside_a_box_is_its_nearest_face() {
