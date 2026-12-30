@@ -563,6 +563,14 @@
       ]
     },
     {
+      "name": "the tanks' backs: shut against the wall, nobody falls in behind one, and too steep along the front to get onto from the gallery's rail",
+      "mirror": true,
+      "boxes": [
+        {"sweep": [-20.171,13.497], "angle": 217, "length": 18.224, "profile": [[-2.4,9,11.6], [0,9,11.6], [0.95,9,11.42], [1.5,9.6,10.6]], "look": "hidden"},
+        {"sweep": [-20.171,-13.497], "angle": 323, "length": 18.224, "profile": [[-2.4,9,11.6], [0,9,11.6], [0.95,9,11.42], [1.5,9.6,10.6]], "look": "hidden"}
+      ]
+    },
+    {
       "name": "the tanks' ribs",
       "mirror": true,
       "dress": true,
