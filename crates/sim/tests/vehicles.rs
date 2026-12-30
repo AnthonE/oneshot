@@ -1156,6 +1156,90 @@ fn nobody_gets_out_into_a_wall() {
     }
 }
 
+/// Tidegate, its countdown over, with seat 0 at the wheel of its first truck
+/// at `at` facing `yaw`.
+fn driving(at: V3, yaw: u16) -> World {
+    let map = sim::maps::ALL.iter().find(|d| d.id == 10).expect("Tidegate").build();
+    let mut w = World::new(map, Rules::big_team(), 7, (1, 2));
+    w.seat(0, 0);
+    while w.phase == Phase::Countdown {
+        w.step(&[Input::default(); MAX_FIGHTERS], &NO_LAG);
+    }
+    let v = &mut w.vehicles[0];
+    (v.pos, v.yaw) = (at, yaw);
+    v.seats[DRIVER] = 1;
+    let body = v.seat_body(DRIVER);
+    w.fighters[0].ride = sim::fighter::Fighter::ride_of(0, DRIVER);
+    w.fighters[0].body = body;
+    w
+}
+
+/// Steered hard into the wall it drives along, forward or back, a truck
+/// comes off it: no part of it is ever deeper in the wall than a turn may
+/// swing it, and it drives away again. Its nose used to go in, where nothing
+/// held it any more, and the cab followed.
+#[test]
+fn a_truck_turned_into_a_wall_stays_out_of_it() {
+    // Tidegate's long north and south walls (z -48 and 48), along each.
+    for (z, into) in [(-46.6, -127i8), (46.6, 127)] {
+        for ahead in [127i8, -127] {
+            let mut w = driving(V3::new(-60.0, 0.0, z), 0);
+            for t in 0..TICK_HZ * 4 {
+                let mx = if t < TICK_HZ / 4 { 0 } else { into };
+                press(
+                    &mut w,
+                    0,
+                    Input {
+                        mz: ahead,
+                        mx,
+                        ..Input::default()
+                    },
+                );
+                let v = w.vehicles[0];
+                for c in v.circles() {
+                    let (lo, hi) = (v.pos.y + VEH_STEP, v.pos.y + VEH_H);
+                    let deep = w.map.depth(c.x, c.z, VEH_HULL_R, v.pos.y, lo, hi, lo);
+                    assert!(deep <= HULL_HELD, "{deep} m in the wall at {c:?}, tick {t}: {v:?}");
+                }
+            }
+            let from = w.vehicles[0].pos;
+            for _ in 0..TICK_HZ * 4 {
+                press(
+                    &mut w,
+                    0,
+                    Input {
+                        mz: -ahead,
+                        mx: 0,
+                        ..Input::default()
+                    },
+                );
+            }
+            let far = (w.vehicles[0].pos - from).len();
+            assert!(far > 5.0, "only {far} m back from the wall");
+        }
+    }
+}
+
+/// Wedged between a round pump and a block, touching both, a truck backs
+/// out the way it came.
+#[test]
+fn a_wedged_truck_backs_out() {
+    let at = V3::new(-3.566_406_3, 0.0, 22.852_54);
+    let mut w = driving(at, 46336);
+    for _ in 0..TICK_HZ * 2 {
+        press(
+            &mut w,
+            0,
+            Input {
+                mz: -127,
+                ..Input::default()
+            },
+        );
+    }
+    let far = (w.vehicles[0].pos - at).len();
+    assert!(far > 8.0, "only {far} m out");
+}
+
 /// Up on Tidegate's bridge at its edge, the wheel's side over a drop: out on
 /// the deck, the other side. Out over the drop with nowhere level to stand,
 /// they fall from the hull's height: never put straight down on the road

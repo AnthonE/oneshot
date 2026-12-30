@@ -494,6 +494,17 @@ impl Solid {
         profile::normal(k, piece, across, end)
     }
 
+    /// Whether it is in the way of a body at (x, z) in the band `lo` to
+    /// `hi`: a ramp only where its slope stands over `climb`. (Not of a
+    /// profile solid, which has its own rules: [`Self::push_band`].)
+    pub fn in_band(&self, x: f32, z: f32, lo: f32, hi: f32, climb: f32) -> bool {
+        self.y0 < hi
+            && match self.shape {
+                Shape::Ramp { .. } => self.top_at(x, z) > climb,
+                _ => self.y1 > lo,
+            }
+    }
+
     /// The top's height at (x, z): flat but on a ramp, where it is the
     /// slope's at the nearest point of the rectangle.
     pub fn top_at(&self, x: f32, z: f32) -> f32 {

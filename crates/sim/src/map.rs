@@ -645,6 +645,35 @@ impl Map {
         hit
     }
 
+    /// How deep a body of radius `r` at (x, z) is in the box or solid it is
+    /// deepest in, by the shortest way out: 0 in none. What blocks it is
+    /// what blocks one moving ([`Self::push_out`]'s `feet`, `lo`, `hi` and
+    /// `climb`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn depth(&self, x: f32, z: f32, r: f32, feet: f32, lo: f32, hi: f32, climb: f32) -> f32 {
+        let mut deep = 0f32;
+        self.each_box_in((x - r, z - r), (x + r, z + r), |b| {
+            if b.over_xz(x, z, r) && b.min.y < hi && b.max.y > lo {
+                let dx = (x + r - b.min.x).min(b.max.x - x + r);
+                let dz = (z + r - b.min.z).min(b.max.z - z + r);
+                deep = deep.max(dx.min(dz));
+            }
+        });
+        self.each_solid_in((x - r, z - r), (x + r, z + r), |s| {
+            let out = if s.is_profile() {
+                s.push_band(x, z, r, crate::profile::Band { feet, lo, hi, climb }, (x, z))
+            } else if s.in_band(x, z, lo, hi, climb) {
+                s.push(x, z, r)
+            } else {
+                None
+            };
+            if let Some((nx, nz, ..)) = out {
+                deep = deep.max(V3::new(nx - x, 0.0, nz - z).len());
+            }
+        });
+        deep
+    }
+
     /// Pushes a body of radius `r` at (x, z) back out of every solid in its
     /// band, its speed into each face taken off (it slides along). `lo` and
     /// `hi`: the band a box blocks in (movement's); a ramp blocks only where
@@ -677,11 +706,7 @@ impl Map {
                 let pushed = if s.is_profile() {
                     s.push_band(*x, *z, r, crate::profile::Band { feet, lo, hi, climb }, back)
                 } else {
-                    let blocks = match s.shape {
-                        crate::solid::Shape::Ramp { .. } => s.y0 < hi && s.top_at(*x, *z) > climb,
-                        _ => s.y0 < hi && s.y1 > lo,
-                    };
-                    if !blocks {
+                    if !s.in_band(*x, *z, lo, hi, climb) {
                         return;
                     }
                     s.push(*x, *z, r)

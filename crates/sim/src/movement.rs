@@ -207,6 +207,7 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     let mut nx = sweep(
         map,
         BODY_R,
+        FACE_EPS,
         p.x,
         tx,
         (
@@ -214,7 +215,7 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
             (p.x.max(tx) + BODY_R, p.z + BODY_R),
         ),
         |bx| (bx.min.x, bx.max.x),
-        |bx| bx.over_z(p.z, BODY_R) && bx.min.y < hi && bx.max.y > lo,
+        |bx| bx.over_z(p.z, SIDE) && bx.min.y < hi && bx.max.y > lo,
     );
     if map.terrain.is_some() && too_steep(map, (p.x, p.z), (nx, p.z), p.y) {
         nx = p.x;
@@ -227,6 +228,7 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     let mut nz = sweep(
         map,
         BODY_R,
+        FACE_EPS,
         p.z,
         tz,
         (
@@ -234,7 +236,7 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
             (p.x + BODY_R, p.z.max(tz) + BODY_R),
         ),
         |bx| (bx.min.z, bx.max.z),
-        |bx| bx.over_x(p.x, BODY_R) && bx.min.y < hi && bx.max.y > lo,
+        |bx| bx.over_x(p.x, SIDE) && bx.min.y < hi && bx.max.y > lo,
     );
     if map.terrain.is_some() && too_steep(map, (p.x, p.z), (p.x, nz), p.y) {
         nz = p.z;
@@ -340,13 +342,15 @@ pub(crate) fn too_steep(map: &Map, a: (f32, f32), b: (f32, f32), feet: f32) -> b
 
 /// Moves a coordinate from `from` toward `to` until it meets a box face
 /// that `blocks` says is in the way on the other axes. "Was outside" allows
-/// [`FACE_EPS`], so a body the grid left a hair inside a face it rests
-/// against is still held by it. `area` (x and z, low and high) holds every
-/// box that could stop the move; the answer is the nearest stop, so which
-/// boxes are visited, and in what order, never changes it.
+/// `held` (a body's, [`FACE_EPS`]), so one the grid left a hair inside a
+/// face it rests against is still held by it. `area` (x and z, low and high)
+/// holds every box that could stop the move; the answer is the nearest stop,
+/// so which boxes are visited, and in what order, never changes it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sweep(
     map: &Map,
     r: f32,
+    held: f32,
     from: f32,
     to: f32,
     area: ((f32, f32), (f32, f32)),
@@ -359,9 +363,9 @@ pub(crate) fn sweep(
             return;
         }
         let (lo, hi) = span(bx);
-        if to > from && from + r <= lo + FACE_EPS && t + r > lo {
+        if to > from && from + r <= lo + held && t + r > lo {
             t = lo - r;
-        } else if to < from && from - r >= hi - FACE_EPS && t - r < hi {
+        } else if to < from && from - r >= hi - held && t - r < hi {
             t = hi + r;
         }
     });
@@ -371,6 +375,11 @@ pub(crate) fn sweep(
 /// Far more than the grid's half step (1/2048 m), far less than a tick's
 /// travel at a walk.
 const FACE_EPS: f32 = 0.01;
+
+/// A body's width to what stands across its way: a hair under [`BODY_R`],
+/// or one the grid left that hair inside the wall it slides along would stop
+/// dead at the next flush box of it, on a seam nobody can see.
+const SIDE: f32 = BODY_R;
 
 impl crate::geom::Aabb {
     pub(crate) fn over_z(&self, z: f32, r: f32) -> bool {

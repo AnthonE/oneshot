@@ -415,6 +415,13 @@ pub const VEH_SNAP: f32 = 0.4;
 pub const VEH_CLIMB: f32 = 0.5;
 /// The footprint the floor under its nose and tail is read over.
 pub const VEH_WHEEL_R: f32 = 0.3;
+/// Turning, a hull may swing an end this far into a wall (less than its
+/// corners stick out past its circles), so it turns where it only just
+/// fits; and a wall holds an end no deeper in it than `HULL_HELD`. One
+/// deeper got there another way (dropped past a ledge's lip), and drives
+/// out.
+pub const HULL_SWING: f32 = 0.1;
+pub const HULL_HELD: f32 = 0.12;
 /// Hit points (in `PT`s, like a fighter's).
 pub const VEH_HEALTH: i32 = 900 * PT;
 /// How near its middle a fighter must stand to get in: at its nose or its
