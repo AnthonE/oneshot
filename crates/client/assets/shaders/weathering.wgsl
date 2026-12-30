@@ -59,6 +59,10 @@ struct Weather {
     // its box, lo and hi; `hall_hi.w` 0: none.
     hall_lo: vec4<f32>,
     hall_hi: vec4<f32>,
+    // A tide that has gone out (`weathering::Tide`): x how high it stood, m
+    // (0: none here), y how much of its weed this block holds, z 1: a floor
+    // it drained off.
+    tide: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> weather: Weather;
@@ -141,6 +145,30 @@ const HALL_LIFT_PALE: f32 = 0.16;
 const HALL_CLOUD: f32 = 0.2;
 const HALL_MARGIN_PALE: f32 = 0.3;
 const HALL_POUR_STEP: f32 = 0.06;
+
+// What the tide left (`weathering::Tide`). Weed up to where it stood, thick and
+// thin in patches: what it multiplies by, and how much of the block's roughness
+// it leaves, being wet; along its top a black band `TIDE_BAND_M` tall, the line
+// itself level but for a hand's wander. On the floor it drained off, pools:
+// where a slow noise is over the first of `POOL_CUT` the ground is damp, over
+// the second it is under water, which mirrors by how low it is looked across
+// (`POOL_MIRROR`: at a graze, from over it). The floor itself leans cold
+// (`SEABED`), and so does its dust, dried silt and less of it: warm, both were
+// the bark's own colour, and whoever stood on them was hard to see from above.
+const WEED: vec3<f32> = vec3<f32>(0.2, 0.29, 0.15);
+const WEED_WET: f32 = 0.7;
+const TIDE_BAND_M: f32 = 0.5;
+const TIDE_BAND_DARK: f32 = 0.55;
+const TIDE_WANDER_M: f32 = 0.22;
+const POOL_FREQ: f32 = 0.17;
+const POOL_CUT: vec2<f32> = vec2<f32>(0.53, 0.62);
+const SILT_WET: f32 = 0.65;
+const SILT: vec3<f32> = vec3<f32>(0.23, 0.28, 0.29);
+const SEABED: vec3<f32> = vec3<f32>(0.9, 1.0, 1.08);
+const POOL_DAMP: f32 = 0.72;
+const POOL_DARK: f32 = 0.45;
+const POOL_ROUGH: f32 = 0.06;
+const POOL_MIRROR: vec2<f32> = vec2<f32>(0.2, 0.9);
 
 // Poured concrete at `p`: the joint (1 in it), the panel's own value and
 // a tie hole (1 in it), in the block's own frame as `courses`.
@@ -488,6 +516,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         c *= 1.0 + HALL_CLOUD * (2.0 * smoothstep(0.36, 0.64, vnoise_aa(p + vec3<f32>(61.0), 0.17, px)) - 1.0) * side * hall;
     }
 
+    // 3b · The tide's mark, on everything that stood in it.
+    if weather.tide.y > 0.0 {
+        let line = weather.tide.x + (vnoise_aa(p + vec3<f32>(23.0), 0.6, px) - 0.5) * TIDE_WANDER_M;
+        let under = 1.0 - smoothstep(line - 0.04, line + 0.04 + px, p.y);
+        let thick = 0.7 + 0.3 * smoothstep(0.3, 0.62, fbm(p + vec3<f32>(61.0), 0.7, px));
+        let weed = under * weather.tide.y * thick;
+        c *= mix(vec3<f32>(1.0), WEED, weed);
+        c *= mix(1.0, TIDE_BAND_DARK, under * weather.tide.y * smoothstep(line - TIDE_BAND_M, line - 0.1, p.y));
+        rough = mix(rough, rough * WEED_WET, weed);
+    }
+
     // 4 · Wear along the edges: chipped concrete and rock, paint worn to
     // the metal. Ragged, and gone where the band is thinner than a pixel.
     let width = max(weather.wear.z, 0.005);
@@ -550,10 +589,27 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let worn = mix(LANE_ROUGH, LANE_ROUGH + 0.12, vnoise_aa(p + vec3<f32>(21.0), 0.5, px));
         rough = mix(mix(rough, worn, lane), LANE_TRACK_ROUGH, track);
     }
-    let dust = clamp(up * patches * weather.wear.x * (1.0 - 0.4 * hall) * (1.0 - lane), 0.0, 1.0);
+    // On a floor the tide drained off it is what silt has dried, and grey-green.
+    let dust = clamp(up * patches * weather.wear.x * (1.0 - 0.4 * hall) * (1.0 - lane) * (1.0 - SILT_WET * weather.tide.z), 0.0, 1.0);
     let grain = 0.75 + 0.5 * vnoise_aa(p, 9.0, px);
-    c = mix(c, weather.dust_tint.rgb * grain, dust);
+    c = mix(c, mix(weather.dust_tint.rgb, SILT, weather.tide.z) * grain, dust);
     rough = mix(rough, 1.0, dust * 0.8);
+
+    // 5a · Pools on a floor the tide drained off: the ground under them dark,
+    // their face level and still. What a low look across one meets in it is the
+    // walls round the floor, not the sky over them, so far off it mirrors less;
+    // that comes on ahead of the shine, or the rim between was a bright line.
+    if weather.tide.z > 0.5 && ng.y > 0.9 {
+        let lie = fbm(p, POOL_FREQ, px) + 0.05 * (vnoise_aa(p + vec3<f32>(7.0), 1.3, px) - 0.5);
+        let damp = smoothstep(POOL_CUT.x, POOL_CUT.y, lie);
+        let pool = smoothstep(POOL_CUT.y, POOL_CUT.y + 0.012, lie);
+        c *= SEABED * mix(1.0, POOL_DAMP, damp) * mix(1.0, POOL_DARK, pool);
+        rough = mix(rough, POOL_ROUGH, pool);
+        pbr_input.N = normalize(mix(pbr_input.N, ng, pool));
+        let over = normalize(view.world_position - p).y;
+        let mirror = mix(POOL_MIRROR.x, POOL_MIRROR.y, smoothstep(0.06, 0.5, over));
+        pbr_input.specular_occlusion *= mix(1.0, mirror, smoothstep(POOL_CUT.y - 0.03, POOL_CUT.y, lie));
+    }
 
     pbr_input.material.base_color = vec4<f32>(c, pbr_input.material.base_color.a);
     pbr_input.material.perceptual_roughness = rough;

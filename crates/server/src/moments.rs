@@ -985,6 +985,21 @@ mod tests {
         }
     }
 
+    /// Every map a kill can happen on has the picture its link shows, of the
+    /// size its page says it is.
+    #[test]
+    fn every_map_has_its_picture() {
+        let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../client/web/k");
+        for id in sim::maps::ALL.iter().filter_map(|d| pic(d.id)) {
+            let jpg = std::fs::read(web.join(format!("{id}.jpg"))).unwrap_or_else(|e| panic!("k/{id}.jpg: {e}"));
+            // The frame's own header, progressive or not: its height, then its width.
+            let frame = |w: &[u8]| w[0] == 0xff && matches!(w[1], 0xc0 | 0xc2);
+            let at = jpg.windows(2).position(frame).expect("a JPEG");
+            let size = [5, 7].map(|k| u16::from_be_bytes([jpg[at + k], jpg[at + k + 1]]));
+            assert_eq!(size, [630, 1200], "k/{id}.jpg");
+        }
+    }
+
     #[test]
     fn a_card_says_the_same_from_the_kill_and_from_its_file() {
         let f = fell(1);

@@ -18,8 +18,9 @@ use sim::solid::{Shape, Solid};
 
 use super::table::Matter;
 
-/// Box and solid looks drawn in metal (`level.rs::dress`).
-pub const METAL_LOOKS: [u8; 9] = [1, 3, 4, 5, 25, 26, 27, 28, 29];
+/// Box and solid looks drawn in metal, bare, painted or rusted
+/// (`level.rs::dress`): what is not here is stone, a road or cast concrete.
+pub const METAL_LOOKS: [u8; 19] = [1, 2, 3, 4, 5, 7, 11, 25, 26, 27, 28, 29, 42, 45, 46, 47, 48, 49, 50];
 
 /// What a ray met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -429,6 +430,24 @@ mod tests {
         let hit = cast(&map, &mut near, Vec3::new(30.0, 2.0, 30.0), Vec3::NEG_Y, 10.0).unwrap();
         assert_eq!(hit.on, On::Ground);
         assert_eq!(matter(&map, hit.on), Matter::Concrete);
+    }
+
+    /// A round into a road, masonry or cast concrete strikes stone, and into
+    /// what a map's boxes wear of steel, bare, painted or rusted, metal.
+    #[test]
+    fn a_box_is_made_of_what_it_is_drawn_in() {
+        use crate::level::*;
+        let mut map = map_with(vec![], vec![Aabb::new(V3::ZERO, V3::new(1.0, 1.0, 1.0))]);
+        let mut of = |look: u8| {
+            map.looks[0] = look;
+            matter(&map, On::Box(0))
+        };
+        for l in [ROAD, STONE, STONE_DARK, BRICK, MARBLE, BLAST, BLAST_DARK] {
+            assert_eq!(of(l), Matter::Concrete, "look {l}");
+        }
+        for l in [STEEL_RED, STEEL_BLUE, TREAD, RUST, PLATING, PANEL, RIBBED, LINING] {
+            assert_eq!(of(l), Matter::Metal, "look {l}");
+        }
     }
 
     /// From inside a box a ray meets it at once, through its nearest face.

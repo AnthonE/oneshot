@@ -149,6 +149,9 @@ pub struct Set {
     /// draws a ground that is stood on (Overpass's road: yes; Cistern's is
     /// under its water).
     pub ground: bool,
+    /// The look most of what is stood on is drawn in: its solids are
+    /// `hidden` in the map, and a step on one sounds of this (`sound/mod.rs`).
+    pub underfoot: u8,
 }
 
 const BRONZE_PAINT: Paint = Paint::Metal(BRONZE, BRONZE_ROUGH, BRONZE_METAL);
@@ -175,6 +178,7 @@ const OBSERVATORY: Set = Set {
     turns: (Vec3::new(0.0, 33.0, 21.0), 0.05),
     lift: None,
     ground: false,
+    underfoot: STONE,
 };
 
 const CISTERN: Set = Set {
@@ -206,6 +210,7 @@ const CISTERN: Set = Set {
         beam: Color::srgba(0.5, 0.68, 0.95, 0.04),
     }),
     ground: false,
+    underfoot: STONE,
 };
 
 const OVERPASS: Set = Set {
@@ -241,6 +246,7 @@ const OVERPASS: Set = Set {
     turns: (Vec3::ZERO, 0.0),
     lift: None,
     ground: true,
+    underfoot: ROAD,
 };
 
 const DOCK: Set = Set {
@@ -279,6 +285,7 @@ const DOCK: Set = Set {
     turns: (Vec3::ZERO, 0.0),
     lift: None,
     ground: false,
+    underfoot: TREAD,
 };
 
 const RANGE: Set = Set {
@@ -306,6 +313,7 @@ const RANGE: Set = Set {
     turns: (Vec3::ZERO, 0.0),
     lift: None,
     ground: false,
+    underfoot: BLAST,
 };
 
 /// Pithead's paint: what the Blender kit colours per vertex (`pithead.py`'s
@@ -365,6 +373,7 @@ const PITHEAD: Set = Set {
     turns: (Vec3::ZERO, 0.0),
     lift: None,
     ground: false,
+    underfoot: TREAD,
 };
 
 /// The built set of map `id`, if it has one.

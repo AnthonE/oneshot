@@ -77,6 +77,10 @@ const FADE_S: f32 = 0.35;
 /// The bar, in pixels at 1280 by 720 (the title's panel is 380 wide).
 const BAR_W: f32 = 520.0;
 const BAR_H: f32 = 8.0;
+/// The map's name, and under it whose it is on a map somebody sent us: on a
+/// phone as large as it takes to be read, never larger than the map's.
+const NAME_PX: f32 = 18.0;
+const BY_PX: f32 = 14.0;
 /// The sweep along the bar while something has no count to show (shaders
 /// compiling): its width as a share of the bar, and seconds a pass. The
 /// page's splash bar moves the same way (`web/index.html`).
@@ -482,10 +486,10 @@ fn start(
     let esc = hands
         .menu()
         .map_or_else(String::new, |k| format!(" · {k} opens the menu"));
-    let map = sim::maps::ALL
-        .iter()
-        .find(|d| d.id == map_id)
-        .map_or("THE MAP", |d| d.name);
+    let def = sim::maps::ALL.iter().find(|d| d.id == map_id);
+    let map = def.map_or("THE MAP", |d| d.name);
+    // Whose it is, a contributor's (CONTRIBUTING.md): none on ours.
+    let by = def.map_or("", |d| d.by);
     let mode = front.map_or("", |f| crate::front::mode_name(f.mode));
     commands
         .spawn((
@@ -502,12 +506,23 @@ fn start(
             // The side, the goal and the keys, while there is time to read.
             crate::words::brief(p, link.0.session(), &hands, scale.0);
             p.spawn((
-                ui::strong(format!("LOADING {}", map.to_uppercase()), 18.0, ui::TEXT_COLOR),
+                ui::strong(format!("LOADING {}", map.to_uppercase()), NAME_PX, ui::TEXT_COLOR),
                 Node {
                     margin: UiRect::top(Val::Px(22.0)),
                     ..default()
                 },
             ));
+            if !by.is_empty() {
+                // The name as they write it, close under the map's.
+                let px = crate::words::legible(BY_PX, scale.0).min(NAME_PX);
+                p.spawn((
+                    ui::label(format!("by {by}"), px, ui::DIM),
+                    Node {
+                        margin: UiRect::top(Val::Px(-6.0)),
+                        ..default()
+                    },
+                ));
+            }
             loading_bar(p);
             p.spawn(ui::label(format!("{foot}{esc}"), 12.0, ui::FAINT));
         });

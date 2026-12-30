@@ -180,7 +180,9 @@ export const LOOKS = ['wall', 'block', 'trim', 'red', 'blue', 'dark', 'rock', 'h
   // hull's grey or a side's paint, and ribbed sheet (cargo).
   'plating', 'panel', 'panel_red', 'panel_blue', 'ribbed',
   // A shed's inner sheet (Pithead's shaft houses): ribbed, painted, its tone the kit's.
-  'lining'];
+  'lining',
+  // Plain white paint, as `trim` is plain yellow (Tidegate's tide gauges).
+  'white'];
 /** sim::arms, by the names map.json uses. */
 export const WEAPONS = { ar: 'AR', br: 'BR', magnum: 'MAGNUM', sniper: 'SNIPER', shotgun: 'SHOTGUN', rocket: 'ROCKET', smg: 'SMG', sword: 'SWORD',
   carbine: 'CARBINE', beam_rifle: 'BEAM_RIFLE', ion_rifle: 'ION_RIFLE', ion_pistol: 'ION_PISTOL', shards: 'SHARDS',
