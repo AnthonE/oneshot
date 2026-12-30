@@ -271,6 +271,9 @@ pub const RIBBED: u8 = 49;
 /// A shed's inner sheet (Pithead's shaft houses): ribbed and painted, its
 /// tone the kit's own per vertex. Flat paint on a flat wall was no surface.
 pub const LINING: u8 = 50;
+/// Plain white paint, as `trim` is plain yellow (a tide gauge's stripes, a
+/// lighthouse): no photograph, so nothing to fetch for it.
+const WHITE: u8 = 51;
 
 /// The rock look (tools/maps/compile.mjs LOOKS).
 const ROCK: u8 = 6;
@@ -856,6 +859,7 @@ fn look(i: u8) -> (Color, f32, f32) {
         0 => (Color::srgb(0.54, 0.56, 0.59), 0.9, 0.0), // wall
         1 => (Color::srgb(0.62, 0.64, 0.67), 0.6, 0.2), // block
         2 => (Color::srgb(0.79, 0.64, 0.15), 0.5, 0.4), // trim
+        WHITE => (Color::srgb(0.8, 0.8, 0.77), 0.6, 0.0),
         3 => (Color::srgb(0.54, 0.33, 0.31), 0.6, 0.2), // red
         4 => (Color::srgb(0.31, 0.39, 0.54), 0.6, 0.2), // blue
         5 => (Color::srgb(0.29, 0.31, 0.34), 0.7, 0.2), // dark
