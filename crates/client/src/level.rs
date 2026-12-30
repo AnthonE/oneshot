@@ -65,7 +65,7 @@ const FLOOR: u8 = 255;
 const DECK: u8 = 16;
 const GOLD: u8 = 17;
 const VAULT: u8 = 18;
-const HIDDEN: u8 = 19;
+pub const HIDDEN: u8 = 19;
 const RIB: u8 = 22;
 /// A tree's looks: grown by look::trees at the solid's foot, never drawn
 /// as a cylinder.

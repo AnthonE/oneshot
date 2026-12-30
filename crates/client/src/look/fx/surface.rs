@@ -18,8 +18,9 @@ use sim::solid::{Shape, Solid};
 
 use super::table::Matter;
 
-/// Box and solid looks drawn in metal (`level.rs::dress`).
-pub const METAL_LOOKS: [u8; 9] = [1, 3, 4, 5, 25, 26, 27, 28, 29];
+/// Box and solid looks drawn in metal, bare, painted or rusted
+/// (`level.rs::dress`): what is not here is stone, a road or cast concrete.
+pub const METAL_LOOKS: [u8; 19] = [1, 2, 3, 4, 5, 7, 11, 25, 26, 27, 28, 29, 42, 45, 46, 47, 48, 49, 50];
 
 /// What a ray met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
