@@ -1336,5 +1336,44 @@ mod tests {
         assert!(x > 5.2 + BODY_R && fabs(z) < 1e-4, "out: {x} {z}");
         let (x, ..) = s.push_band(5.1, 0.0, BODY_R, band, (4.4, 0.0)).unwrap();
         assert!(x < 4.8 - BODY_R, "in: {x}");
+        // Stepping off it as it closes on them (feet come down on a bulge):
+        // out on their own side still, not through it the way they lean.
+        let (x, ..) = s.push_band(5.42, 0.0, BODY_R, band, (5.4, 0.0)).unwrap();
+        assert!(x > 5.2 + BODY_R, "stepping off: {x}");
+        let (x, ..) = s.push_band(4.58, 0.0, BODY_R, band, (4.6, 0.0)).unwrap();
+        assert!(x < 4.8 - BODY_R, "stepping off inside: {x}");
+    }
+
+    #[test]
+    fn the_end_of_a_walls_bulge_is_no_ledge() {
+        // A wall 3 m high along x to x = 10, its -z face bulging 0.4 m out
+        // from 0.5 to 2.5 m up.
+        let map = with_profiles(
+            &[(
+                5,
+                [5.0, 0.0, 0.0, 1.0, 0.0, 5.0, 0.0, 0.0],
+                &[
+                    [-0.7, 1.5, 1.5],
+                    [-0.6, 0.84, 2.16],
+                    [-0.3, 0.5, 2.5],
+                    [-0.3, 0.0, 3.0],
+                    [0.3, 0.0, 3.0],
+                ],
+                0,
+            )],
+            &[],
+        );
+        let drop = |z: f32, y: f32| {
+            let mut b = Body {
+                pos: V3::new(10.1, y, z),
+                ..Body::default()
+            };
+            run(&mut b, Input::default(), &map, TICK_HZ);
+            assert!(b.grounded, "{:?}", b.pos);
+            b.pos.y
+        };
+        assert_eq!(drop(-0.75, 2.6), 0.0, "stood on the bulge");
+        // The wall's own top holds a body past its end, as a box's does.
+        assert_eq!(drop(0.0, 3.2), 3.0);
     }
 }

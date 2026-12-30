@@ -651,8 +651,8 @@ impl Map {
     /// its slope stands more than `climb` over the feet, at `feet`; a
     /// profile solid by its own rules ([`crate::profile`]). Three rounds,
     /// for a body in a corner where two solids meet. A push that would put
-    /// the body in a box is undone: it stays where it started the tick,
-    /// `back`.
+    /// the body in a box, or take its middle into anything or through it, is
+    /// undone: it stays where it started the tick, `back`.
     #[allow(clippy::too_many_arguments)]
     pub fn push_out(
         &self,
@@ -670,6 +670,7 @@ impl Map {
             return;
         }
         let mut pushed = false;
+        let mut pushes = 0;
         for _ in 0..3 {
             let mut moved = false;
             let (qx, qz) = (*x, *z);
@@ -695,6 +696,7 @@ impl Map {
                         v.z -= uz * into;
                     }
                     moved = true;
+                    pushes += 1;
                 }
             });
             pushed |= moved;
@@ -705,11 +707,21 @@ impl Map {
         if !pushed {
             return;
         }
-        let mut in_box = false;
+        let mut undone = false;
         self.each_box_in((*x - r, *z - r), (*x + r, *z + r), |b| {
-            in_box |= b.over_xz(*x, *z, r) && b.min.y < hi && b.max.y > lo;
+            undone |= b.over_xz(*x, *z, r) && b.min.y < hi && b.max.y > lo;
         });
-        if in_box {
+        let (dx, dz) = (*x - back.0, *z - back.1);
+        let d = (dx * dx + dz * dz).sqrt();
+        if !undone && d > if pushes > 1 { 0.0 } else { r } {
+            // Two that push it either way (a wall and a tank against it, a
+            // ramp's end) shook it out of the wall's far side. One alone,
+            // no farther than its radius, never does.
+            let mid = V3::new(back.0, (lo + hi) * 0.5, back.1);
+            let t = self.ray(mid, V3::new(dx / d, 0.0, dz / d), d);
+            undone = t > 0.0 && t < d;
+        }
+        if undone {
             *x = back.0;
             *z = back.1;
             v.x = 0.0;
