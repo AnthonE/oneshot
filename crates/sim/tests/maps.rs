@@ -802,3 +802,62 @@ fn nobody_goes_through_a_wall() {
         }
     }
 }
+
+/// Nobody who falls between a wall and ground too steep to stand on lies
+/// there for good, neither standing nor able to jump: the corners of
+/// Pithead's halls, over the rock's cut ones, and the notch between
+/// Icefall's snow shed and the mountain kept whoever fell in.
+#[test]
+fn no_wall_on_a_slope_holds_anybody_for_good() {
+    use sim::geom::V3;
+    use sim::input::JUMP;
+    use sim::movement::{step, Body};
+    let mut falls = 0;
+    for m in ALL.iter().filter(|d| d.terrain.is_some()).map(|d| d.build()) {
+        // Whether it stands, or is lost to the void, within `ticks`.
+        let away = |b: &mut Body, inp: &Input, ticks: u32| {
+            (0..ticks).any(|_| {
+                step(b, inp, &m);
+                b.grounded || b.pos.y < m.void
+            })
+        };
+        for w in &m.boxes {
+            // Down against each of its faces, every tenth of a metre.
+            let r = BODY_R + 0.01;
+            let (x0, x1, z0, z1) = (w.min.x - r, w.max.x + r, w.min.z - r, w.max.z + r);
+            let along_x = (0..=((x1 - x0) * 10.0) as i32).flat_map(|k| [z0, z1].map(|z| (x0 + k as f32 * 0.1, z)));
+            let along_z = (0..=((z1 - z0) * 10.0) as i32).flat_map(|k| [x0, x1].map(|x| (x, z0 + k as f32 * 0.1)));
+            for (x, z) in along_x.chain(along_z) {
+                let y = m.ground(x, z) + 0.02;
+                if m.ground_normal(x, z).y >= WALK_NY
+                    || !(w.min.y..w.max.y).contains(&(y + STEP))
+                    || y < m.void
+                    || m.inside(x, z, BODY_R) != (x, z)
+                    || blocked(&m, x, z, y, BODY_R)
+                {
+                    continue;
+                }
+                falls += 1;
+                let mut b = Body {
+                    pos: V3::new(x, y, z),
+                    ..Body::default()
+                };
+                if away(&mut b, &Input::default(), TICK_HZ * 2) {
+                    continue;
+                }
+                let out = (0..16u32).any(|k| {
+                    let inp = Input {
+                        yaw: (k * 8192) as u16,
+                        mz: 127,
+                        buttons: if k < 8 { 0 } else { JUMP },
+                        ..Input::default()
+                    };
+                    let mut b = b;
+                    away(&mut b, &inp, TICK_HZ * 2)
+                });
+                assert!(out, "{}: nobody gets out of {:?}", m.name, b.pos);
+            }
+        }
+    }
+    assert!(falls >= 100, "only {falls} falls tried");
+}
