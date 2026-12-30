@@ -1509,10 +1509,11 @@ fn a_truck_turned_into_a_wall_stays_out_of_it() {
 #[test]
 fn a_jammed_truck_drives_out() {
     for (id, at, yaw) in [
-        // Tidegate: between a round pump and a block; by a round gauge and
-        // the end wall; twice across the slot under the bridge, shorter than
-        // it is.
+        // Tidegate: twice between a round pump and a block (out of the one
+        // is into the other); by a round gauge and the end wall; twice across
+        // the slot under the bridge, shorter than it is.
         (10, [-3.566_406_3, 0.0, 22.852_54], 46336),
+        (10, [4.0, 0.0, 16.605_469], 63178),
         (10, [-77.664_06, 0.0, 30.031_25], 40754),
         (10, [-15.142_578, 0.0, -4.351_562_5], 9064),
         (10, [-15.017_578, 0.0, 3.833_984_4], 55581),

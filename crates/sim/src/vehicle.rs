@@ -817,6 +817,21 @@ impl Vehicle {
         let mut p = self.pos;
         let fore = self.nose(was);
         let feet = self.feet(p, fore, map, [p.y; 3]);
+        // Whether it may stand at `p` facing `yaw`: no circle deeper in a wall
+        // than it may scrape, or than it was as the tick began. One deeper
+        // than a wall holds fell in there (off the side of a ramp, across a
+        // slot too short for it), and drives out any way it can; the others
+        // are held still.
+        let mut began = None;
+        let mut fits = |p: V3, yaw: u16| {
+            let deep = self.depths(p, yaw, map, feet);
+            deep.iter().all(|d| *d <= HULL_SCRAPE) || {
+                let began = *began.get_or_insert_with(|| self.depths(self.pos, was, map, feet));
+                deep.iter()
+                    .zip(began)
+                    .all(|(d, b)| b > HULL_HELD || *d <= b.max(HULL_SCRAPE))
+            }
+        };
         // Each axis as far as every hull circle may go.
         for axis in 0..2 {
             let d = if axis == 0 { v.x * DT } else { v.z * DT };
@@ -869,16 +884,17 @@ impl Vehicle {
                 if to != from + d {
                     blocked = true;
                     // As far as the face and no farther, however slowly it
-                    // comes; a hair in it already, no way at all.
+                    // comes; in it already (a turn swung it), back out to it.
                     let got = to - from;
-                    go = if d > 0.0 {
-                        go.min(got.max(0.0))
-                    } else {
-                        go.max(got.min(0.0))
-                    };
+                    go = if d > 0.0 { go.min(got) } else { go.max(got) };
                 }
             }
-            let next = if axis == 0 { (p.x + go, p.z) } else { (p.x, p.z + go) };
+            let along = |go: f32| if axis == 0 { (p.x + go, p.z) } else { (p.x, p.z + go) };
+            let mut next = along(go);
+            if go * d < 0.0 && !fits(V3::new(next.0, p.y, next.1), was) {
+                // Nowhere to back out into.
+                next = along(0.0);
+            }
             let steep = self.uphill((p.x, p.z), next, p.y, map);
             if steep || blocked {
                 // Stopped on this axis: a wall or a slope too steep.
@@ -921,33 +937,18 @@ impl Vehicle {
         // the round walls it met; the same, not turned; turned where it
         // moved, off nothing (jammed, that is what frees it); only moved; or
         // where it was. Measured on the grid, where it will stand: a hair
-        // deeper a tick, it would creep in.
+        // deeper a tick, it would creep in. Nor is it pushed as far as it is
+        // wide: that is through a wall.
         if self.yaw != was || p != moved {
             let (pushed, slid) = (p, v);
             if self.yaw != was {
                 self.swing(&mut p, &mut v, map, feet);
             }
-            // No circle deeper in a wall than it may scrape, or than it was.
-            // One deeper than a wall holds fell in there (off the side of a
-            // ramp, across a slot too short for it), and drives out any way
-            // it can; the others are held still. Nor pushed as far as it is
-            // wide: that is through a wall.
-            let mut began = None;
-            let mut fits = |p: V3, yaw: u16| {
-                let deep = self.depths(p, yaw, map, feet);
-                (p - moved).flat().len() < s.hull_r
-                    && (deep.iter().all(|d| *d <= HULL_SCRAPE) || {
-                        let began = *began.get_or_insert_with(|| self.depths(self.pos, was, map, feet));
-                        deep.iter()
-                            .zip(began)
-                            .all(|(d, b)| b > HULL_HELD || *d <= b.max(HULL_SCRAPE))
-                    })
-            };
             let now = self.yaw;
             let (at, speed, yaw) = [(p, v, now), (pushed, slid, was), (moved, slid, now), (moved, slid, was)]
                 .into_iter()
                 .map(|(p, v, yaw)| (V3::new(quant(p.x), p.y, quant(p.z)), v, yaw))
-                .find(|&(p, _, yaw)| fits(p, yaw))
+                .find(|&(p, _, yaw)| (p - moved).flat().len() < s.hull_r && fits(p, yaw))
                 .unwrap_or_else(|| {
                     let k = (HULL_STRAIN / v.flat().len().max(HULL_STRAIN)).min(1.0);
                     (self.pos, V3::new(v.x * k, v.y, v.z * k), was)
