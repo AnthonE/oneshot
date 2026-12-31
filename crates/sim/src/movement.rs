@@ -105,7 +105,9 @@ pub fn step(b: &mut Body, inp: &Input, map: &Map) {
 pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     // Crouch while held; stand back up only where the head fits. In the
     // air (Halo's crouch jump) crouching tucks the legs up under a head
-    // that stays, and letting go puts them back down where there's room.
+    // that stays, and letting go puts them back down where there's room
+    // (from a centimetre up, as landing looks for a floor: the grid can leave
+    // feet a hair under the slope they are over, and legs went into it).
     // On the ground the head goes down and up over CROUCH_TICKS; in the
     // air the legs move and the head stays, so the eye is there at once.
     let was = b.crouched;
@@ -116,7 +118,9 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
         if map.ceiling(b.pos.x, b.pos.z, BODY_R, b.pos.y + 0.01) >= b.pos.y + BODY_H {
             b.crouched = false;
         }
-    } else if b.crouched && map.floor_with(b.pos.x, b.pos.z, BODY_R, b.pos.y, b.pos.y) <= b.pos.y - CROUCH_LIFT {
+    } else if b.crouched
+        && map.floor_with(b.pos.x, b.pos.z, BODY_R, b.pos.y + 0.01, b.pos.y + 0.01) <= b.pos.y - CROUCH_LIFT
+    {
         b.pos.y -= CROUCH_LIFT;
         b.crouched = false;
         legs = true;
@@ -284,6 +288,10 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
         ny = stand;
         v.y = 0.0;
     } else {
+        // Still in the air, but no lower than that either: rounded a hair
+        // under the top they were about to land on, feet were in it for a
+        // tick, and a round or turned one threw the body off its side.
+        ny = ny.max(stand);
         b.grounded = false;
     }
     p.y = ny;
@@ -1342,6 +1350,52 @@ mod tests {
         assert!(x > 5.2 + BODY_R, "stepping off: {x}");
         let (x, ..) = s.push_band(4.58, 0.0, BODY_R, band, (4.6, 0.0)).unwrap();
         assert!(x < 4.8 - BODY_R, "stepping off inside: {x}");
+    }
+
+    #[test]
+    fn feet_come_down_on_a_top_and_never_in_it() {
+        // A round step and a ramp, their tops off the grid. Bodies come down
+        // on each, tucked, from places and at speeds a hair apart, so that some
+        // are a hair over the top a tick before they land, where the nearest
+        // step of the grid is under it.
+        let map = with_profiles(
+            &[],
+            &[
+                (0, [8.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0001]),
+                (2, [20.0, -3.0, 26.0, 3.0, 0.0, 0.0, 0.0, 3.1]),
+            ],
+        );
+        let tuck = Input {
+            buttons: CROUCH,
+            ..Input::default()
+        };
+        let fine = |was: &Body, b: &Body| {
+            let went = (b.pos - was.pos).flat().len();
+            assert!(went < 0.03, "thrown {went} m off its side at {:?}", was.pos);
+            let top = map.floor(b.pos.x, b.pos.z, BODY_R, 9.0);
+            assert!(b.pos.y > top - 0.01, "in it at {:?}", b.pos);
+        };
+        for x in [8.0, 22.0] {
+            for k in 0..8192 {
+                let x = x + (k % 61) as f32 / QUANT;
+                let mut b = Body {
+                    pos: V3::new(x, map.floor(x, 0.5, BODY_R, 9.0) + 0.038, 0.5),
+                    vel: V3::new(2.0 + (k % 9) as f32 * 0.1, -3.0 - k as f32 / 4096.0, 1.0),
+                    crouched: true,
+                    duck: CROUCH_TICKS,
+                    ..Body::default()
+                };
+                while !b.grounded {
+                    let was = b;
+                    step(&mut b, &tuck, &map);
+                    fine(&was, &b);
+                    // And the legs let down at any moment.
+                    let mut legs = b;
+                    step(&mut legs, &Input::default(), &map);
+                    fine(&b, &legs);
+                }
+            }
+        }
     }
 
     #[test]
