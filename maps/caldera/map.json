@@ -1,0 +1,285 @@
+{
+  "id": 19,
+  "name": "Caldera",
+  "about": "An outpost built over a volcanic basin. Drive the twin viaducts, cross the service walk for the rocket or launch from either bay to the drill. Two low routes pass under the island and climb back to the rim.",
+  "modes": ["big_team"],
+  "bounds": [-66, 66, -46, 46],
+  "mirror": "x",
+  "terrain": {
+    "cell": 2,
+    "base": 6,
+    "margin": 4,
+    "shapes": [
+      {"plateau": [-16, -20, 16, 20], "h": -8, "edge": 14},
+      {"ridge": [[-64, -46], [64, -46]], "h": 10, "w": 8},
+      {"ridge": [[-64, 46], [64, 46]], "h": 10, "w": 8},
+      {"ridge": [[-66, -45], [-66, 45]], "h": 8, "w": 6, "mirror": true},
+      {"hill": [-28, 42], "h": 6, "r": 10, "mirror": true},
+      {"hill": [-43, -44], "h": 5, "r": 10, "mirror": true}
+    ]
+  },
+  "light": {
+    "sun": 0.67,
+    "fill": 1,
+    "lamps": [
+      {"at": [0, 0, 11], "color": [1, 0.55, 0.17], "lm": 190000},
+      {"at": [0, 14, -1], "color": [1, 0.29, 0.07], "lm": 200000},
+      {"at": [0, -14, -1], "color": [1, 0.29, 0.07], "lm": 200000},
+      {"at": [-48, 0, 10], "color": [0.5, 0.82, 1], "lm": 80000, "mirror": true}
+    ]
+  },
+  "structures": [
+    {
+      "name": "rim shelters",
+      "mirror": true,
+      "boxes": [
+        [-48, 6, -21, -46, 11, -5, "blast_dark"],
+        [-48, 6, 5, -46, 11, 21, "blast_dark"],
+        [-48, 10, -21, -45.8, 10.5, -5, "red_glow"],
+        [-48, 10, 5, -45.8, 10.5, 21, "red_glow"],
+        [-58, 6, -4, -56, 11, 4, "steel_red"],
+        [-59, 11, -16, -46, 11.5, 16, "steel_red"],
+        [-59, 6, -16, -58, 11, -13, "steel"],
+        [-59, 6, 13, -58, 11, 16, "steel"],
+        [-56, 11.5, -2, -54, 17, 2, "steel_red"],
+        [-57, 17, -4, -53, 18, 4, "red_glow"],
+        [-43, 6, -4, -41, 12, 4, "panel_red"],
+        [-43, 12, -4, -41, 12.5, 4, "gold"]
+      ]
+    },
+    {
+      "name": "basalt along the rim",
+      "mirror": true,
+      "boxes": [
+        {"turned": [-53, -30], "size": [8, 3], "angle": 26, "y": [5, 10], "look": "rock"},
+        {"turned": [-54, 30], "size": [10, 4], "angle": -24, "y": [5, 10], "look": "rock"},
+        {"turned": [-37, -33], "size": [7, 4], "angle": 20, "y": [5, 12], "look": "rock"},
+        {"turned": [-35, 34], "size": [6, 4], "angle": -28, "y": [5, 12], "look": "rock"},
+        [-39, 6, -14, -36, 9, -11, "steel"],
+        [-39, 6, 11, -36, 9, 14, "steel"],
+        [-33, 6, -7, -31, 8, -4, "rust"],
+        [-33, 6, 4, -31, 8, 7, "rust"]
+      ]
+    },
+    {
+      "name": "north and south viaducts",
+      "boxes": [
+        [-33, 5.1, -27, 33, 6, -17, "tread"],
+        [-33, 4.8, -27, 33, 5.2, -17, "blast"],
+        [-31, 5.3, -27.15, 31, 5.7, -27, "gold"],
+        [-31, 5.3, -17, 31, 5.7, -16.85, "gold"],
+        [-5, 5.1, -32, 5, 6, -14, "steel"],
+        [-5, 5, -32, 5, 5.4, -14, "glow"],
+        [-33, 5.1, 17, 33, 6, 27, "tread"],
+        [-33, 4.8, 17, 33, 5.2, 27, "blast"],
+        [-31, 5.3, 16.85, 31, 5.7, 17, "gold"],
+        [-31, 5.3, 27, 31, 5.7, 27.15, "gold"],
+        [-5, 5.1, 14, 5, 6, 32, "steel"],
+        [-5, 5, 14, 5, 5.4, 32, "glow"]
+      ]
+    },
+    {
+      "name": "suspension frames and shoulders",
+      "mirror": true,
+      "boxes": [
+        [-21, -3, -27, -19, 15, -26, "steel_red"],
+        [-21, -3, -18, -19, 15, -17, "steel_red"],
+        [-21, 14, -27, -19, 15, -17, "steel_red"],
+        [-21, 13, -25, -19, 14, -19, "red_glow"],
+        [-14, 0, -28, -10, 5, -16, "steel"],
+        [-14, -3, -25, -10, 1, -19, "blast_dark"],
+        [-21, -3, 17, -19, 15, 18, "steel_red"],
+        [-21, -3, 26, -19, 15, 27, "steel_red"],
+        [-21, 14, 17, -19, 15, 27, "steel_red"],
+        [-21, 13, 19, -19, 14, 25, "red_glow"],
+        [-14, 0, 16, -10, 5, 28, "steel"],
+        [-14, -3, 19, -10, 1, 25, "blast_dark"]
+      ]
+    },
+    {
+      "name": "drill island and service walks",
+      "boxes": [
+        {"round": [0, 0], "r": 12.5, "y": [4.5, 6], "look": "deck"},
+        {"round": [0, 0], "r": 11, "y": [3.5, 4.5], "look": "steel"},
+        {"round": [0, 0], "r": 11.4, "y": [3, 3.5], "look": "glow"},
+        {"round": [0, 0], "r": 8, "y": [-3, 3], "look": "blast_dark"},
+        {"round": [0, 0], "r": 8.2, "y": [-0.25, 0.25], "look": "glow"},
+        [-33, 5.3, -2.5, -12, 6, 2.5, "plating"],
+        [12, 5.3, -2.5, 33, 6, 2.5, "plating"],
+        [-2, 15, -2, 2, 25, 2, "rust"],
+        [-3, 14, -3, 3, 15, 3, "gold"],
+        {"round": [0, 0], "r": 1.3, "y": [11, 14], "look": "glow"},
+        {"round": [0, 0], "r": 1, "y": [25, 30], "look": "steel"}
+      ]
+    },
+    {
+      "name": "drill derrick",
+      "mirror": true,
+      "boxes": [
+        {"round": [-5, -5], "r": 1.3, "y": [6, 18], "look": "rust"},
+        {"round": [-5, -5], "r": 1.4, "y": [9, 9.5], "look": "gold"},
+        {"round": [-5, -5], "r": 1.4, "y": [15, 15.5], "look": "glow"},
+        [-5.5, 16, -5.5, -1, 17, -4.5, "steel"],
+        {"round": [-5, 5], "r": 1.3, "y": [6, 18], "look": "rust"},
+        {"round": [-5, 5], "r": 1.4, "y": [9, 9.5], "look": "gold"},
+        {"round": [-5, 5], "r": 1.4, "y": [15, 15.5], "look": "glow"},
+        [-5.5, 16, 4.5, -1, 17, 5.5, "steel"],
+        [-2, 16, -5, 0, 17, 5, "steel"],
+        [-28, 5, -2.6, -12, 5.4, -2.4, "red_glow"],
+        [-28, 5, 2.4, -12, 5.4, 2.6, "red_glow"]
+      ]
+    },
+    {
+      "name": "rim overlooks",
+      "mirror": true,
+      "boxes": [
+        [-21, 4, -40, -17, 9, -37, "stone_dark"],
+        [-12, 4, 36, -9, 9, 39, "stone"],
+        [-22, 4, 34, -19, 10, 37, "stone_dark"],
+        [-11, 4, -38, -8, 10, -35, "stone"],
+        {"round": [-33, -15], "r": 0.8, "y": [6, 9], "look": "steel"},
+        {"round": [-33, 15], "r": 0.8, "y": [6, 9], "look": "steel"}
+      ]
+    },
+    {"name": "north bay apron", "boxes": [[-5, 5, -37, 5, 6, -31, "tread"]]},
+    {"name": "south bay apron", "boxes": [[-5, 5, 31, 5, 6, 37, "tread"]]},
+    {
+      "name": "guard rails on the crossings",
+      "mirror": true,
+      "boxes": [
+        [-31, 5.7, -2.5, -11.7, 7.38, -2, "steel"],
+        [-31, 5.7, -17.6, -4.7, 7.38, -17, "blast"],
+        [-31, 5.7, -27, -4.7, 7.38, -26.4, "blast"],
+        [-5, 5.7, -17.6, -4.5, 7.4, -14, "steel"],
+        [-5, 5.7, -14.4, 0, 7.4, -14, "gold"],
+        [-31, 5.7, 2, -11.7, 7.38, 2.5, "steel"],
+        [-31, 5.7, 17, -4.7, 7.38, 17.6, "blast"],
+        [-31, 5.7, 26.4, -4.7, 7.38, 27, "blast"],
+        [-5, 5.7, 14, -4.5, 7.4, 17.6, "steel"],
+        [-5, 5.7, 14, 0, 7.4, 14.4, "gold"]
+      ]
+    },
+    {
+      "name": "crown rail",
+      "boxes": [
+        {"arc": [0, 0], "r": 12.1, "from": 10, "to": 170, "thick": 0.5, "y": [6, 7.4], "look": "gold"},
+        {"arc": [0, 0], "r": 12.1, "from": 190, "to": 350, "thick": 0.5, "y": [6, 7.4], "look": "gold"}
+      ]
+    },
+    {
+      "name": "heat exchangers under the walk",
+      "mirror": true,
+      "boxes": [
+        [-17, -3, -4, -14, 5.5, 4, "steel"],
+        [-17.2, 0, -4.1, -13.8, 0.6, 4.1, "gold"],
+        [-22, -2, -15, -19, 3, -12.5, "blast_dark"],
+        [-22, -2, 12.5, -19, 3, 15, "blast_dark"],
+        [-22.1, 2.5, -15.1, -18.9, 3, -12.4, "red_glow"],
+        [-22.1, 2.5, 12.4, -18.9, 3, 15.1, "red_glow"]
+      ]
+    }
+  ],
+  "spawns": [
+    {"at": [-56, -19], "team": "red", "yaw": 46, "mirror": true},
+    {"at": [-56, -10], "team": "red", "yaw": 46, "mirror": true},
+    {"at": [-56, 10], "team": "red", "yaw": -46, "mirror": true},
+    {"at": [-56, 19], "team": "red", "yaw": -46, "mirror": true},
+    {"at": [-51, -19], "team": "red", "yaw": 46, "mirror": true},
+    {"at": [-51, -10], "team": "red", "yaw": 46, "mirror": true},
+    {"at": [-51, 10], "team": "red", "yaw": -46, "mirror": true},
+    {"at": [-51, 19], "team": "red", "yaw": -46, "mirror": true}
+  ],
+  "pads": [
+    {"weapon": "br", "at": [-50, 0, 6], "respawn": 25, "mirror": true},
+    {"weapon": "smg", "at": [-51, 6, 6], "respawn": 25, "mirror": true},
+    {"weapon": "frags", "at": [-51, -6, 6], "respawn": 30, "mirror": true},
+    {"weapon": "sniper", "at": [-34, -10, 6], "respawn": 90, "mirror": true},
+    {"weapon": "launcher", "at": [-34, 10, 6], "respawn": 65, "mirror": true},
+    {"weapon": "stickies", "at": [-17, 0, 6], "respawn": 25, "mirror": true},
+    {"weapon": "carbine", "at": [-24, -22, 6], "respawn": 35, "mirror": true},
+    {"weapon": "ion_rifle", "at": [-24, 22, 6], "respawn": 40, "mirror": true},
+    {"weapon": "shotgun", "at": [-8, 0, 6], "respawn": 50, "mirror": true},
+    {"weapon": "rocket", "at": [0, 0, 6], "respawn": 110},
+    {"weapon": "overshield", "at": [0, -15, 6], "respawn": 115},
+    {"weapon": "camo", "at": [0, 15, 6], "respawn": 115}
+  ],
+  "vehicles": [
+    {"at": [-39, -22, 6], "yaw": 0, "respawn": 40, "mirror": true, "turret": "minigun"},
+    {"at": [-39, 22, 6], "yaw": 0, "respawn": 40, "mirror": true, "turret": "minigun"},
+    {"at": [-42, -8, 6], "yaw": 0, "respawn": 40, "mirror": true, "kind": "skimmer"},
+    {"at": [-42, 8, 6], "yaw": 0, "respawn": 40, "mirror": true, "kind": "skimmer"}
+  ],
+  "roam": [
+    [0, 0, 6],
+    [0, -7, 6],
+    [0, -22, 6],
+    [0, -30, 6],
+    [0, -37, 6],
+    [-53, 0, 6],
+    [-49, 4, 6],
+    [-49, -4, 6],
+    [-45, 23, 6],
+    [-45, -23, 6],
+    [-39, 7, 6],
+    [-39, -7, 6],
+    [-32, 0, 6],
+    [-19, 0, 6],
+    [-9, 0, 6],
+    [-15, 22, 6],
+    [-15, -22, 6],
+    [-30, 22, 6],
+    [-30, -22, 6],
+    [-38, 29, 6],
+    [-38, -29, 6],
+    [-26, 37],
+    [-26, -37],
+    [0, 7, 6],
+    [0, 22, 6],
+    [0, 30, 6],
+    [0, 37, 6],
+    [53, 0, 6],
+    [49, 4, 6],
+    [49, -4, 6],
+    [45, 23, 6],
+    [45, -23, 6],
+    [39, 7, 6],
+    [39, -7, 6],
+    [32, 0, 6],
+    [19, 0, 6],
+    [9, 0, 6],
+    [15, 22, 6],
+    [15, -22, 6],
+    [30, 22, 6],
+    [30, -22, 6],
+    [38, 29, 6],
+    [38, -29, 6],
+    [26, 37],
+    [26, -37],
+    [-28, -10],
+    [-15, -10],
+    [0, -10, -2],
+    [15, -10],
+    [28, -10],
+    [-28, 10],
+    [-15, 10],
+    [0, 10, -2],
+    [15, 10],
+    [28, 10]
+  ],
+  "callouts": [
+    {"name": "Drill", "at": [0, 0, 6]},
+    {"name": "North bay", "at": [0, -29, 6]},
+    {"name": "South bay", "at": [0, 29, 6]},
+    {"name": "Red shelter", "at": [-53, 0, 6]},
+    {"name": "Blue shelter", "at": [53, 0, 6]},
+    {"name": "North vent", "at": [0, -10, -2]},
+    {"name": "South vent", "at": [0, 10, -2]}
+  ],
+  "flag": {
+    "at": [-53, 0, 6]
+  },
+  "launchers": [
+    {"at": [0, -29, 6], "to": [0, -8, 6], "size": [2.5, 2.5], "time": 1.45},
+    {"at": [0, 29, 6], "to": [0, 8, 6], "size": [2.5, 2.5], "time": 1.45}
+  ]
+}
