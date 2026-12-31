@@ -335,6 +335,14 @@
       ]
     },
     {
+      "name": "where the vault meets each half dome: it carries on a metre past the line, and a flat lid lies within its thickness. A body thrown up fast there was put out past the end of one into the other, and went up between them onto the roof",
+      "mirror": true,
+      "boxes": [
+        {"vault": [-11,-19.3,-9,19.3], "along": "x", "spring": 12.5, "crown": 18, "roof": 18.5, "look": "hidden"},
+        [-12,18,-19.1,-8,18.5,19.1, "hidden"]
+      ]
+    },
+    {
       "name": "the half domes over the ends",
       "mirror": true,
       "boxes": [

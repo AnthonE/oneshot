@@ -803,6 +803,68 @@ fn nobody_goes_through_a_wall() {
     }
 }
 
+/// Ways through Chrysalis that a search found, each a body and the keys it
+/// held: its middle goes through nothing on them now.
+#[test]
+fn the_ways_found_through_chrysalis_are_shut() {
+    use sim::geom::V3;
+    use sim::input::CROUCH;
+    use sim::movement::{step, Body};
+    let m = by_id(6).unwrap();
+    let up = V3::new(0.0, 1.0, 0.0);
+    for (way, pos, vel, tucked, yaw, buttons) in [
+        (
+            "under red's back ramp, whose edge and the room's wall push either way",
+            V3::new(-21.0615, 1.2158, -4.209),
+            V3::new(3.2363, 0.5654, -2.8213),
+            false,
+            32383,
+            0,
+        ),
+        (
+            "thrown up where the vault meets a half dome",
+            V3::new(9.3486, 15.1963, 9.4141),
+            V3::new(8.083, 8.7607, 9.3613),
+            false,
+            5493,
+            CROUCH,
+        ),
+        (
+            "legs let down a hair under the top of a tank",
+            V3::new(-18.6064, 11.5996, 16.543),
+            V3::new(-3.3887, -3.6914, -1.6875),
+            true,
+            23539,
+            0,
+        ),
+    ] {
+        let mut b = Body {
+            pos,
+            vel,
+            grounded: false,
+            crouched: tucked,
+            duck: if tucked { CROUCH_TICKS } else { 0 },
+        };
+        let inp = Input {
+            yaw,
+            mz: 127,
+            buttons,
+            ..Input::default()
+        };
+        for t in 0..TICK_HZ / 4 {
+            let was = b.pos + up * (b.height() * 0.5);
+            step(&mut b, &inp, &m);
+            let level = V3::new(b.pos.x - was.x, 0.0, b.pos.z - was.z);
+            let went = level.len();
+            assert!(
+                went == 0.0 || m.ray(was, level * (1.0 / went), went) >= went,
+                "{way}: through something at tick {t}, from {was:?} to {:?}",
+                b.pos
+            );
+        }
+    }
+}
+
 /// Nobody lies for good on ground too steep to stand on, neither standing
 /// nor able to jump. The corners of Pithead's halls, over the rock's cut
 /// ones, the notch between Icefall's snow shed and the mountain and the one
