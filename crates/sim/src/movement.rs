@@ -115,7 +115,9 @@ pub fn step(b: &mut Body, inp: &Input, map: &Map) {
 pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     // Crouch while held; stand back up only where the head fits. In the
     // air (Halo's crouch jump) crouching tucks the legs up under a head
-    // that stays, and letting go puts them back down where there's room.
+    // that stays, and letting go puts them back down where there's room
+    // (from a centimetre up, as landing looks for a floor: the grid can leave
+    // feet a hair under the slope they are over, and legs went into it).
     // On the ground the head goes down and up over CROUCH_TICKS; in the
     // air the legs move and the head stays, so the eye is there at once.
     let was = b.crouched;
@@ -234,7 +236,7 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
         |bx| (bx.min.x, bx.max.x),
         |bx| bx.over_z(p.z, SIDE) && bx.min.y < hi && bx.max.y > lo,
     );
-    if map.terrain.is_some() && too_steep(map, (p.x, p.z), (nx, p.z), p.y) {
+    if map.terrain.is_some() && slope_stops(map, (p.x, p.z), (nx, p.z), p.y) {
         nx = p.x;
     }
     if nx != tx {
@@ -255,7 +257,7 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
         |bx| (bx.min.z, bx.max.z),
         |bx| bx.over_x(p.x, SIDE) && bx.min.y < hi && bx.max.y > lo,
     );
-    if map.terrain.is_some() && too_steep(map, (p.x, p.z), (p.x, nz), p.y) {
+    if map.terrain.is_some() && slope_stops(map, (p.x, p.z), (p.x, nz), p.y) {
         nz = p.z;
     }
     if nz != tz {
@@ -303,6 +305,10 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
         ny = stand;
         v.y = 0.0;
     } else {
+        // Still in the air, but no lower than that either: rounded a hair
+        // under the top they were about to land on, feet were in it for a
+        // tick, and a round or turned one threw the body off its side.
+        ny = ny.max(stand);
         b.grounded = false;
     }
     p.y = ny;
@@ -355,6 +361,16 @@ pub(crate) fn too_steep(map: &Map, a: (f32, f32), b: (f32, f32), feet: f32) -> b
     }
     let run = crate::fmath::fabs(b.0 - a.0) + crate::fmath::fabs(b.1 - a.1);
     g1 - map.ground(a.0, a.1) > run * MAX_CLIMB
+}
+
+/// [`too_steep`] for one on foot, who may always go down a face, level, or
+/// along it at a rise as gentle as [`ALONG_FACE`], whatever their feet say:
+/// the grid leaves those a hair under the ground as often as over it, and in
+/// a notch between two faces, or a face and a wall, every step out then
+/// looked like one up. They hung there till somebody killed them.
+fn slope_stops(map: &Map, a: (f32, f32), b: (f32, f32), feet: f32) -> bool {
+    let run = crate::fmath::fabs(b.0 - a.0) + crate::fmath::fabs(b.1 - a.1);
+    too_steep(map, a, b, feet) && too_steep(map, a, b, map.ground(a.0, a.1) + run * ALONG_FACE)
 }
 
 /// Moves a coordinate from `from` toward `to` until it meets a box face
@@ -1387,6 +1403,52 @@ mod tests {
             };
             run(&mut b, Input::default(), &map, TICK_HZ);
             assert_eq!(b.pos.y, lands, "{over} m over it");
+        }
+    }
+
+    #[test]
+    fn feet_come_down_on_a_top_and_never_in_it() {
+        // A round step and a ramp, their tops off the grid. Bodies come down
+        // on each, tucked, from places and at speeds a hair apart, so that some
+        // are a hair over the top a tick before they land, where the nearest
+        // step of the grid is under it.
+        let map = with_profiles(
+            &[],
+            &[
+                (0, [8.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0001]),
+                (2, [20.0, -3.0, 26.0, 3.0, 0.0, 0.0, 0.0, 3.1]),
+            ],
+        );
+        let tuck = Input {
+            buttons: CROUCH,
+            ..Input::default()
+        };
+        let fine = |was: &Body, b: &Body| {
+            let went = (b.pos - was.pos).flat().len();
+            assert!(went < 0.03, "thrown {went} m off its side at {:?}", was.pos);
+            let top = map.floor(b.pos.x, b.pos.z, BODY_R, 9.0);
+            assert!(b.pos.y > top - 0.01, "in it at {:?}", b.pos);
+        };
+        for x in [8.0, 22.0] {
+            for k in 0..8192 {
+                let x = x + (k % 61) as f32 / QUANT;
+                let mut b = Body {
+                    pos: V3::new(x, map.floor(x, 0.5, BODY_R, 9.0) + 0.038, 0.5),
+                    vel: V3::new(2.0 + (k % 9) as f32 * 0.1, -3.0 - k as f32 / 4096.0, 1.0),
+                    crouched: true,
+                    duck: CROUCH_TICKS,
+                    ..Body::default()
+                };
+                while !b.grounded {
+                    let was = b;
+                    step(&mut b, &tuck, &map);
+                    fine(&was, &b);
+                    // And the legs let down at any moment.
+                    let mut legs = b;
+                    step(&mut legs, &Input::default(), &map);
+                    fine(&b, &legs);
+                }
+            }
         }
     }
 

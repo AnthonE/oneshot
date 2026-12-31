@@ -28,7 +28,7 @@ fn the_bot_match_matches_its_golden() {
 /// `bot_match_on(3, 2, 1, 20_000)`: sixteen bots in Big Team on Dry Fork,
 /// the terrain's golden (slopes, launchers, rays over the ground). Moves
 /// with a terrain or Big Team rule, like [`GOLDEN`] with the rest.
-const GOLDEN_DRY_FORK: u64 = 0x6a9a_60db_8ead_04bd;
+const GOLDEN_DRY_FORK: u64 = 0x92d6_1b4e_e1b4_24f1;
 
 #[test]
 fn big_team_on_dry_fork_matches_its_golden() {

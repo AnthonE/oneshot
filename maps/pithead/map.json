@@ -76,6 +76,13 @@
     [-21, 7, 12.6, -20.2, 12.4, 13.4, "hidden"],
     [-16.6, 7, 8.4, -15.4, 8.2, 9.6, "hidden"]
    ]},
+  {"name": "the headframe's legs come to a point inside the beam that is drawn on them, too steep to stand on: they were a perch over the whole map, up from the spur's lift", "mirror": true,
+   "boxes": [
+    {"lathe": [-13.8, 2.6], "y": 0, "profile": [[0, 12.4, 13.25], [0.8, 12.4, 12.4]], "look": "hidden"},
+    {"lathe": [-13.8, 13], "y": 0, "profile": [[0, 12.4, 13.25], [0.8, 12.4, 12.4]], "look": "hidden"},
+    {"lathe": [-20.6, 2.6], "y": 0, "profile": [[0, 12.4, 13.25], [0.8, 12.4, 12.4]], "look": "hidden"},
+    {"lathe": [-20.6, 13], "y": 0, "profile": [[0, 12.4, 13.25], [0.8, 12.4, 12.4]], "look": "hidden"}
+   ]},
   {"name": "red's headframe's beams over the crown", "mirror": true, "dress": true,
    "boxes": [
     [-21, 12.4, 2.2, -13.4, 13, 3, "hidden"],

@@ -982,17 +982,98 @@ fn nobody_goes_through_a_wall() {
     }
 }
 
-/// Nobody who falls between a wall and ground too steep to stand on lies
-/// there for good, neither standing nor able to jump: the corners of
-/// Pithead's halls, over the rock's cut ones, and the notch between
-/// Icefall's snow shed and the mountain kept whoever fell in.
+/// Ways through Chrysalis that a search found, each a body and the keys it
+/// held: its middle goes through nothing on them now.
 #[test]
-fn no_wall_on_a_slope_holds_anybody_for_good() {
+fn the_ways_found_through_chrysalis_are_shut() {
+    use sim::geom::V3;
+    use sim::input::CROUCH;
+    use sim::movement::{step, Body};
+    let m = by_id(6).unwrap();
+    let up = V3::new(0.0, 1.0, 0.0);
+    for (way, pos, vel, tucked, yaw, buttons) in [
+        (
+            "under red's back ramp, whose edge and the room's wall push either way",
+            V3::new(-21.0615, 1.2158, -4.209),
+            V3::new(3.2363, 0.5654, -2.8213),
+            false,
+            32383,
+            0,
+        ),
+        (
+            "thrown up where the vault meets a half dome",
+            V3::new(9.3486, 15.1963, 9.4141),
+            V3::new(8.083, 8.7607, 9.3613),
+            false,
+            5493,
+            CROUCH,
+        ),
+        (
+            "legs let down a hair under the top of a tank",
+            V3::new(-18.6064, 11.5996, 16.543),
+            V3::new(-3.3887, -3.6914, -1.6875),
+            true,
+            23539,
+            0,
+        ),
+    ] {
+        let mut b = Body {
+            pos,
+            vel,
+            grounded: false,
+            crouched: tucked,
+            duck: if tucked { CROUCH_TICKS } else { 0 },
+        };
+        let inp = Input {
+            yaw,
+            mz: 127,
+            buttons,
+            ..Input::default()
+        };
+        for t in 0..TICK_HZ / 4 {
+            let was = b.pos + up * (b.height() * 0.5);
+            step(&mut b, &inp, &m);
+            let level = V3::new(b.pos.x - was.x, 0.0, b.pos.z - was.z);
+            let went = level.len();
+            assert!(
+                went == 0.0 || m.ray(was, level * (1.0 / went), went) >= went,
+                "{way}: through something at tick {t}, from {was:?} to {:?}",
+                b.pos
+            );
+        }
+    }
+}
+
+/// Nobody lies for good on ground too steep to stand on, neither standing
+/// nor able to jump. The corners of Pithead's halls, over the rock's cut
+/// ones, the notch between Icefall's snow shed and the mountain and the one
+/// where Cloudbreak's north walk turns kept whoever fell in; and wherever two
+/// steep faces met, one the grid had left a hair under the ground hung there.
+#[test]
+fn nobody_lies_for_good_on_steep_ground() {
     use sim::geom::V3;
     use sim::input::JUMP;
     use sim::movement::{step, Body};
     let mut falls = 0;
-    for m in ALL.iter().filter(|d| d.terrain.is_some()).map(|d| d.build()) {
+    for d in ALL.iter().filter(|d| d.terrain.is_some()) {
+        let m = d.build();
+        let mut spots = Vec::new();
+        // Down against every wall's faces, each tenth of a metre.
+        for w in m.boxes.iter().copied().chain(m.solids.iter().map(|s| s.bounds())) {
+            let r = BODY_R + 0.01;
+            let (x0, x1, z0, z1) = (w.min.x - r, w.max.x + r, w.min.z - r, w.max.z + r);
+            let along_x = (0..=((x1 - x0) * 10.0) as i32).flat_map(|k| [z0, z1].map(|z| (x0 + k as f32 * 0.1, z)));
+            let along_z = (0..=((z1 - z0) * 10.0) as i32).flat_map(|k| [x0, x1].map(|x| (x, z0 + k as f32 * 0.1)));
+            let beside = |&(x, z): &(f32, f32)| (w.min.y..w.max.y).contains(&(m.ground(x, z) + STEP));
+            spots.extend(along_x.chain(along_z).filter(beside));
+        }
+        // And all over an arena, each quarter (a big map's mountains have
+        // notches of their own, where only a flier gets).
+        if !d.big() {
+            let (nx, nz) = ((m.hi.0 - m.lo.0) as i32 * 4, (m.hi.1 - m.lo.1) as i32 * 4);
+            let at = |i: i32, k: i32| (m.lo.0 + i as f32 * 0.25, m.lo.1 + k as f32 * 0.25);
+            spots.extend((1..nx).flat_map(|i| (1..nz).map(move |k| at(i, k))));
+        }
         // Whether it stands, or is lost to the void, within `ticks`.
         let away = |b: &mut Body, inp: &Input, ticks: u32| {
             (0..ticks).any(|_| {
@@ -1000,43 +1081,35 @@ fn no_wall_on_a_slope_holds_anybody_for_good() {
                 b.grounded || b.pos.y < m.void
             })
         };
-        for w in &m.boxes {
-            // Down against each of its faces, every tenth of a metre.
-            let r = BODY_R + 0.01;
-            let (x0, x1, z0, z1) = (w.min.x - r, w.max.x + r, w.min.z - r, w.max.z + r);
-            let along_x = (0..=((x1 - x0) * 10.0) as i32).flat_map(|k| [z0, z1].map(|z| (x0 + k as f32 * 0.1, z)));
-            let along_z = (0..=((z1 - z0) * 10.0) as i32).flat_map(|k| [x0, x1].map(|x| (x, z0 + k as f32 * 0.1)));
-            for (x, z) in along_x.chain(along_z) {
-                let y = m.ground(x, z) + 0.02;
-                if m.ground_normal(x, z).y >= WALK_NY
-                    || !(w.min.y..w.max.y).contains(&(y + STEP))
-                    || y < m.void
-                    || m.inside(x, z, BODY_R) != (x, z)
-                    || blocked(&m, x, z, y, BODY_R)
-                {
-                    continue;
-                }
-                falls += 1;
-                let mut b = Body {
-                    pos: V3::new(x, y, z),
-                    ..Body::default()
-                };
-                if away(&mut b, &Input::default(), TICK_HZ * 2) {
-                    continue;
-                }
-                let out = (0..16u32).any(|k| {
-                    let inp = Input {
-                        yaw: (k * 8192) as u16,
-                        mz: 127,
-                        buttons: if k < 8 { 0 } else { JUMP },
-                        ..Input::default()
-                    };
-                    let mut b = b;
-                    away(&mut b, &inp, TICK_HZ * 2)
-                });
-                assert!(out, "{}: nobody gets out of {:?}", m.name, b.pos);
+        for (x, z) in spots {
+            let y = m.ground(x, z) + 0.02;
+            if m.ground_normal(x, z).y >= WALK_NY
+                || y < m.void
+                || m.inside(x, z, BODY_R) != (x, z)
+                || blocked(&m, x, z, y, BODY_R)
+            {
+                continue;
             }
+            falls += 1;
+            let mut b = Body {
+                pos: V3::new(x, y, z),
+                ..Body::default()
+            };
+            if away(&mut b, &Input::default(), TICK_HZ * 2) {
+                continue;
+            }
+            let out = (0..16u32).any(|k| {
+                let inp = Input {
+                    yaw: (k * 8192) as u16,
+                    mz: 127,
+                    buttons: if k < 8 { 0 } else { JUMP },
+                    ..Input::default()
+                };
+                let mut b = b;
+                away(&mut b, &inp, TICK_HZ * 2)
+            });
+            assert!(out, "{}: nobody gets out of {:?}", m.name, b.pos);
         }
     }
-    assert!(falls >= 100, "only {falls} falls tried");
+    assert!(falls >= 2000, "only {falls} falls tried");
 }
