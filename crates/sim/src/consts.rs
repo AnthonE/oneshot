@@ -92,6 +92,9 @@ pub const SNAP: f32 = 0.25;
 /// this per metre (tan 46°) stops a step up it.
 pub const WALK_NY: f32 = 0.694_658_4;
 pub const MAX_CLIMB: f32 = 1.035_530_4;
+/// The rise (over run) at which one may still go along a face too steep to
+/// stand on: a tenth, so nobody lies stuck in a notch, nor gets up a cliff.
+pub const ALONG_FACE: f32 = 0.1;
 /// How hard a too-steep slope pushes a body down it, in m/s².
 pub const SLIDE_ACCEL: f32 = 14.0;
 pub const HIT_R: f32 = 0.35;
