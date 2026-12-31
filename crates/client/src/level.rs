@@ -390,15 +390,22 @@ pub(crate) struct Faces {
     idx: Vec<u32>,
 }
 
+/// The order to take a quad's corners in for it to face `n`: by its
+/// diagonals, so one with two corners in one place (a ramp's side, its low
+/// end on its base) is wound right too.
+fn wound(p: &[Vec3; 4], n: Vec3) -> [usize; 4] {
+    if (p[2] - p[0]).cross(p[3] - p[1]).dot(n) >= 0.0 {
+        [0, 1, 2, 3]
+    } else {
+        [0, 3, 2, 1]
+    }
+}
+
 impl Faces {
     /// A flat quad, wound to face `n`, its texture from `uv` of each corner.
     fn quad(&mut self, p: [Vec3; 4], n: Vec3, uv: impl Fn(Vec3) -> [f32; 2]) {
         let base = self.pos.len() as u32;
-        let order: [usize; 4] = if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) >= 0.0 {
-            [0, 1, 2, 3]
-        } else {
-            [0, 3, 2, 1]
-        };
+        let order = wound(&p, n);
         for &k in &order {
             self.pos.push(p[k].to_array());
             self.nor.push(n.to_array());
@@ -412,11 +419,7 @@ impl Faces {
     /// given (metres, divided by `tile` here).
     pub(crate) fn quad_uv(&mut self, p: [Vec3; 4], n: Vec3, uv: [[f32; 2]; 4], tile: f32) {
         let base = self.pos.len() as u32;
-        let order: [usize; 4] = if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) >= 0.0 {
-            [0, 1, 2, 3]
-        } else {
-            [0, 3, 2, 1]
-        };
+        let order = wound(&p, n);
         for &k in &order {
             self.pos.push(p[k].to_array());
             self.nor.push(n.to_array());
@@ -2469,4 +2472,30 @@ pub fn build(
             .unwrap_or_default();
         world.spawn((LevelPart, crate::look::rig::sun(k, &mood, &tier, ev)));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ramp with its low end on its own base has sides of three corners:
+    /// they face out like the rest, whichever way it climbs.
+    #[test]
+    fn a_ramps_faces_all_face_out() {
+        for dir in 0..4 {
+            let s = sim::solid::Solid::from_def(2, [-3.0, -5.0, 3.0, 5.0, dir as f32, 0.0, 0.0, 6.0]);
+            let m = ramp_mesh(&s, 1.0).expect("a ramp");
+            let read = |a| match m.attribute(a) {
+                Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.clone(),
+                _ => panic!("no such attribute"),
+            };
+            let (pos, nor) = (read(Mesh::ATTRIBUTE_POSITION), read(Mesh::ATTRIBUTE_NORMAL));
+            let idx: Vec<usize> = m.indices().expect("indices").iter().collect();
+            for t in idx.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(pos[t[k]]));
+                let faces = (b - a).cross(c - a).dot(Vec3::from(nor[t[0]]));
+                assert!(faces > -1e-6, "climbing way {dir}: {a} {b} {c}");
+            }
+        }
+    }
 }
