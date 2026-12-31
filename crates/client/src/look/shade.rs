@@ -231,6 +231,23 @@ mod tests {
         }
     }
 
+    /// Paint on a floor lies clear of this and of the floor's own shade
+    /// (`floor_shade.rs`): two faces in one plane flicker as the eye moves,
+    /// and here that was under everybody who stood on a road's line.
+    #[test]
+    fn no_paint_lies_in_its_plane() {
+        for def in sim::maps::ALL {
+            let map = def.build();
+            for (b, _) in def.dress {
+                let (x, z) = ((b[0] + b[3]) * 0.5, (b[2] + b[5]) * 0.5);
+                let up = b[4] - map.floor(x, z, 0.0, b[4]);
+                for shade in [super::super::floor_shade::LIFT_M, LIFT_M] {
+                    assert!((up - shade).abs() > 0.004, "{}: {b:?} is {up} m up", def.name);
+                }
+            }
+        }
+    }
+
     /// Cover that hides a body hides its shade: past the body's own radius
     /// there is next to none of it.
     #[test]

@@ -162,11 +162,11 @@
       [-17, 4, -46, -16.96, 4.5, -44.8, "dark"],
       [-17, 4.5, -46, -16.96, 5, -44.8, "white"]
     ]},
-    {"name": "lanes painted on the ground: to the underpass, and down each road", "dress": true, "mirror": true, "boxes": [
-      [-49, 0, 1.4, -32.2, 0.02, 1.8, "white"],
-      [-49, 0, -1.8, -32.2, 0.02, -1.4, "white"],
-      [-44, 0, -29.2, -11, 0.02, -28.8, "trim"],
-      [-54, 0, 29.8, -22, 0.02, 30.2, "trim"]
+    {"name": "lanes painted on the ground: to the underpass, and down each road. 14 mm: midway between the floor's shade (8) and a body's (20)", "dress": true, "mirror": true, "boxes": [
+      [-49, 0, 1.4, -32.2, 0.014, 1.8, "white"],
+      [-49, 0, -1.8, -32.2, 0.014, -1.4, "white"],
+      [-44, 0, -29.2, -11, 0.014, -28.8, "trim"],
+      [-54, 0, 29.8, -22, 0.014, 30.2, "trim"]
     ]},
     {"name": "a breakwater outside", "dress": true, "mirror": true, "boxes": [
       [-130, 0, -176, 0, 5.8, -168, "stone_dark"],

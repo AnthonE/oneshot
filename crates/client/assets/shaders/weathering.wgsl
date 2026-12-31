@@ -151,10 +151,14 @@ const HALL_POUR_STEP: f32 = 0.06;
 // it leaves, being wet; along its top a black band `TIDE_BAND_M` tall, the line
 // itself level but for a hand's wander. On the floor it drained off, pools:
 // where a slow noise is over the first of `POOL_CUT` the ground is damp, over
-// the second it is under water, which mirrors by how low it is looked across
-// (`POOL_MIRROR`: at a graze, from over it). The floor itself leans cold
-// (`SEABED`), and so does its dust, dried silt and less of it: warm, both were
-// the bark's own colour, and whoever stood on them was hard to see from above.
+// the second it is under water. That mirrors a sky between two showers, blue
+// and cloud as they are exposed (`POOL_SKY`, `POOL_CLOUD`), the clouds a noise
+// over the way the mirrored look goes, so they stay far off as one walks by; a
+// look low across it meets the walls round the floor (`POOL_WALL`: all of it
+// to none of it between the two of `POOL_OVER`, how far down one looks). The
+// floor itself leans cold (`SEABED`), and so does its dust, dried silt and
+// less of it: warm, both were the bark's own colour, and whoever stood on them
+// was hard to see from above.
 const WEED: vec3<f32> = vec3<f32>(0.2, 0.29, 0.15);
 const WEED_WET: f32 = 0.7;
 const TIDE_BAND_M: f32 = 0.5;
@@ -168,7 +172,12 @@ const SEABED: vec3<f32> = vec3<f32>(0.9, 1.0, 1.08);
 const POOL_DAMP: f32 = 0.72;
 const POOL_DARK: f32 = 0.45;
 const POOL_ROUGH: f32 = 0.06;
-const POOL_MIRROR: vec2<f32> = vec2<f32>(0.2, 0.9);
+const POOL_SKY: vec3<f32> = vec3<f32>(0.12, 0.22, 0.4);
+const POOL_CLOUD: vec3<f32> = vec3<f32>(0.8, 0.86, 0.96);
+const POOL_CLOUD_FREQ: f32 = 2.3;
+const POOL_CLOUD_CUT: vec2<f32> = vec2<f32>(0.46, 0.62);
+const POOL_WALL: vec3<f32> = vec3<f32>(0.035, 0.04, 0.04);
+const POOL_OVER: vec2<f32> = vec2<f32>(0.06, 0.36);
 
 // Poured concrete at `p`: the joint (1 in it), the panel's own value and
 // a tie hole (1 in it), in the block's own frame as `courses`.
@@ -596,9 +605,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     rough = mix(rough, 1.0, dust * 0.8);
 
     // 5a · Pools on a floor the tide drained off: the ground under them dark,
-    // their face level and still. What a low look across one meets in it is the
-    // walls round the floor, not the sky over them, so far off it mirrors less;
-    // that comes on ahead of the shine, or the rim between was a bright line.
+    // their face level and still, and what it mirrors. Not the fill's cube,
+    // which is a blur and half of it ground: wearing that, a pool in the shade
+    // was a patch of grey mud.
+    var mirrored = vec3<f32>(0.0);
     if weather.tide.z > 0.5 && ng.y > 0.9 {
         let lie = fbm(p, POOL_FREQ, px) + 0.05 * (vnoise_aa(p + vec3<f32>(7.0), 1.3, px) - 0.5);
         let damp = smoothstep(POOL_CUT.x, POOL_CUT.y, lie);
@@ -606,9 +616,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         c *= SEABED * mix(1.0, POOL_DAMP, damp) * mix(1.0, POOL_DARK, pool);
         rough = mix(rough, POOL_ROUGH, pool);
         pbr_input.N = normalize(mix(pbr_input.N, ng, pool));
-        let over = normalize(view.world_position - p).y;
-        let mirror = mix(POOL_MIRROR.x, POOL_MIRROR.y, smoothstep(0.06, 0.5, over));
-        pbr_input.specular_occlusion *= mix(1.0, mirror, smoothstep(POOL_CUT.y - 0.03, POOL_CUT.y, lie));
+        if pool > 0.0 {
+            let to = normalize(view.world_position - p);
+            let deck = fbm(vec3<f32>(-to.x, 0.0, -to.z) / (to.y + 0.22), POOL_CLOUD_FREQ, 0.0);
+            let cloud = smoothstep(POOL_CLOUD_CUT.x, POOL_CLOUD_CUT.y, deck);
+            let sky = mix(POOL_SKY, POOL_CLOUD * (0.15 + deck), cloud);
+            // Water's own share of what is over it: little from above, all at a graze.
+            let share = 0.03 + 0.97 * pow(clamp(1.0 - to.y, 0.0, 1.0), 5.0);
+            mirrored = mix(POOL_WALL, sky, smoothstep(POOL_OVER.x, POOL_OVER.y, to.y)) * share * pool;
+        }
+        // Gone a hair before the shine comes on, or the rim between was a bright line.
+        pbr_input.specular_occlusion *= 1.0 - smoothstep(POOL_CUT.y - 0.004, POOL_CUT.y, lie);
     }
 
     pbr_input.material.base_color = vec4<f32>(c, pbr_input.material.base_color.a);
@@ -636,6 +654,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else {
         out.color = pbr_input.material.base_color;
     }
+    out.color = vec4<f32>(out.color.rgb + mirrored, out.color.a);
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     // WebGL2's shafts: the sun's share of the mist taken back where this
     // face's ray crossed shade.

@@ -833,6 +833,12 @@ fn strip(i: u8) -> Option<Color> {
     })
 }
 
+/// Whether a box in this look is drawn as the box it is: one that is hidden
+/// isn't drawn, and a vault or a rib is a curve inside its box.
+pub fn as_a_box(look: u8) -> bool {
+    !matches!(look, HIDDEN | VAULT | RIB)
+}
+
 /// A strip's material.
 pub(crate) fn strip_material(c: Color, roughness: f32) -> StandardMaterial {
     StandardMaterial {

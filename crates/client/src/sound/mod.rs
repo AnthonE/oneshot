@@ -829,6 +829,7 @@ fn ground(near: &mut Near, map: &sim::map::Map, p: V3) -> &'static str {
     let look = match surface::cast(map, near, v(p) + Vec3::Y * 0.3, Vec3::NEG_Y, 0.8).map(|h| h.on) {
         Some(On::Box(i)) => map.looks.get(i as usize).copied(),
         Some(On::Solid(i)) => map.solid_looks.get(i as usize).copied(),
+        Some(On::Laid(l)) => Some(l),
         _ if map.terrain.is_none() => Some(map.light.floor),
         _ => {
             let w = level::splat_at(map, p.x, p.z);
