@@ -665,9 +665,8 @@ impl Vehicle {
             vf = (vf + throttle * rate * DT).clamp(-VEH_REVERSE, VEH_TOP);
             vf -= vf * (VEH_ROLL * DT);
             vr -= vr * (VEH_GRIP * DT).min(1.0);
-            // Turning bites with speed, and backs up the other way. Straining
-            // against a wall or in a ditch it still turns a little: nose and
-            // tail each up a bank, it could go no way at all.
+            // Turning bites with speed, and backs up the other way; straining
+            // against a wall, a little all the same.
             let strain = if throttle == 0.0 { 0.0 } else { HULL_STRAIN };
             let bite = (fabs(vf).max(strain) / VEH_TURN_FULL).min(1.0);
             let turn = steer * VEH_TURN * DT * if vf < 0.0 { -bite } else { bite };
@@ -934,26 +933,22 @@ impl Vehicle {
             }
         }
         // Where it stands: the first of these it fits. Turned, moved and off
-        // the round walls it met; the same, not turned; turned where it
-        // moved, off nothing (jammed, that is what frees it); only moved; or
-        // where it was. Measured on the grid, where it will stand: a hair
-        // deeper a tick, it would creep in. Nor is it pushed as far as it is
-        // wide: that is through a wall.
+        // the round walls it met; turned where it moved, off nothing (jammed,
+        // that is what frees it); only moved; or, with no way at all, where it
+        // was. Measured on the grid, where it will stand: a hair deeper a
+        // tick, it would creep in. Nor is it pushed as far as it is wide:
+        // that is through a wall.
         if self.yaw != was || p != moved {
-            let (pushed, slid) = (p, v);
+            let slid = v;
             if self.yaw != was {
                 self.swing(&mut p, &mut v, map, feet);
             }
             let now = self.yaw;
-            let (at, speed, yaw) = [(p, v, now), (pushed, slid, was), (moved, slid, now), (moved, slid, was)]
+            (p, v, self.yaw) = [(p, v, now), (moved, slid, now), (moved, slid, was)]
                 .into_iter()
                 .map(|(p, v, yaw)| (V3::new(quant(p.x), p.y, quant(p.z)), v, yaw))
                 .find(|&(p, _, yaw)| (p - moved).flat().len() < s.hull_r && fits(p, yaw))
-                .unwrap_or_else(|| {
-                    let k = (HULL_STRAIN / v.flat().len().max(HULL_STRAIN)).min(1.0);
-                    (self.pos, V3::new(v.x * k, v.y, v.z * k), was)
-                });
-            (p, v, self.yaw) = (at, speed, yaw);
+                .unwrap_or((self.pos, V3::new(0.0, v.y, 0.0), was));
         }
         if flying {
             let floor = map.floor_with(p.x, p.z, FLY_BODY_HALF_W, p.y + s.step, p.y + s.step);

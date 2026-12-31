@@ -1502,6 +1502,122 @@ fn a_truck_turned_into_a_wall_stays_out_of_it() {
     }
 }
 
+/// Nose on a wall with the throttle held, a truck can still be steered off
+/// it: a turn bites with speed, and against a wall it has none.
+#[test]
+fn a_truck_nose_on_to_a_wall_turns_along_it() {
+    let map = Map::open();
+    for steer in [127i8, -127] {
+        // Facing the wall at x 50.
+        let mut v = Vehicle::new(V3::new(46.0, 0.0, 0.0), 0, 0, NO_TURRET);
+        let inp = Input {
+            mz: 127,
+            mx: steer,
+            ..Input::default()
+        };
+        for _ in 0..TICK_HZ {
+            v.step_local(&Input { mx: 0, ..inp }, &map);
+        }
+        for _ in 0..TICK_HZ * 4 {
+            v.step_local(&inp, &map);
+        }
+        let turned = (v.yaw as i16).unsigned_abs();
+        assert!(turned > 6000, "turned {turned} in 4 s, steered {steer}: {v:?}");
+    }
+}
+
+/// Scraped along a wall made of several boxes, flush, a truck runs on past
+/// their seams: its nose rides a little way in, and met the next one's end.
+#[test]
+fn a_truck_scrapes_past_a_walls_seams() {
+    let mut map = Map::open();
+    for k in -10..10 {
+        let x = k as f32 * 4.0;
+        map.boxes
+            .push(Aabb::new(V3::new(x, 0.0, 4.0), V3::new(x + 4.0, 4.0, 5.0)));
+    }
+    map.looks.resize(map.boxes.len(), 0);
+    let map = map.indexed();
+    for k in 0..200u32 {
+        // Along it from 1.1 to 1.6 m off, steered into it harder or less.
+        let z = 4.0 - VEH_HULL_R - (k % 9) as f32 * 0.061;
+        let mut v = Vehicle::new(V3::new(-34.0, 0.0, z), 0, 0, NO_TURRET);
+        v.vel = V3::new((k % 7) as f32 * 3.0, 0.0, 0.0);
+        let mut last = v;
+        for t in 0..TICK_HZ * 3 {
+            let inp = Input {
+                mz: 127,
+                // On and off it, as whoever hugs a wall steers.
+                mx: if t % 96 < 48 { 10 + (k % 50) as i8 } else { -8 },
+                ..Input::default()
+            };
+            v.step_local(&inp, &map);
+            let (was, now) = (last.vel.flat().len(), v.vel.flat().len());
+            assert!(
+                was - now < 3.0,
+                "run {k}, tick {t}: from {was} m/s to {now} at {:?}",
+                v.pos
+            );
+            last = v;
+        }
+    }
+}
+
+/// Steered off the side of the bridge's ramp at speed, a truck goes over it:
+/// the ramp its nose had just been over was a wall to it the tick its wheels
+/// left, and it stopped dead there, hooked on it as long as it was steered.
+#[test]
+fn a_truck_steered_off_a_ramps_side_is_not_hooked_on_it() {
+    let map = sim::map::by_id(10).expect("Tidegate");
+    for (x, z, yaw, from, mx) in [
+        (48.0, -0.5, 32768, 222, -80),
+        (48.0, -0.5, 32768, 228, 80),
+        (48.0, -1.5, 32768, 240, 80),
+        (48.0, 3.0, 32768, 210, -127),
+        (-48.0, 3.5, 0, 156, -40),
+    ] {
+        let mut v = Vehicle::new(V3::new(x, 0.0, z), yaw, 0, NO_TURRET);
+        let mut stood = (v.pos, 0);
+        for t in 0..600 {
+            let inp = Input {
+                mz: 127,
+                mx: if t < from { 0 } else { mx },
+                ..Input::default()
+            };
+            v.step_local(&inp, &map);
+            stood = if (v.pos - stood.0).len() > 0.5 {
+                (v.pos, 0)
+            } else {
+                (stood.0, stood.1 + 1)
+            };
+            assert!(
+                stood.1 < TICK_HZ || v.pos.y < 0.5,
+                "steered {mx} from tick {from}: hooked at {:?}",
+                v.pos
+            );
+        }
+    }
+}
+
+/// Off a round wall and a turned one together, a hull is never put as far
+/// aside as it is wide: that is through one of them.
+#[test]
+fn a_hull_is_not_pushed_through_a_wall() {
+    let map = dry_fork();
+    // By red's tower, its nose between the ring and a buttress.
+    let mut v = Vehicle::new(V3::new(-117.310_55, -0.001_953_125, 2.800_781_3), 51618, 0, NO_TURRET);
+    v.vel = V3::new(0.529_296_9, 0.0, -0.105_468_75);
+    let was = v.pos;
+    let inp = Input {
+        mz: 127,
+        mx: -127,
+        ..Input::default()
+    };
+    v.step_local(&inp, &map);
+    let far = (v.pos - was).flat().len();
+    assert!(far < VEH_HULL_R, "{far} m aside in a tick, to {:?}", v.pos);
+}
+
 /// Jammed with an end in a wall as far as it goes and the other against
 /// something too, or nose and tail each up a bank, a truck still drives out
 /// before long, its keys held at random. Every way it could move was once
@@ -1509,14 +1625,20 @@ fn a_truck_turned_into_a_wall_stays_out_of_it() {
 #[test]
 fn a_jammed_truck_drives_out() {
     for (id, at, yaw) in [
-        // Tidegate: twice between a round pump and a block (out of the one
+        // Tidegate: thrice between a round pump and a block (out of the one
         // is into the other); by a round gauge and the end wall; twice across
         // the slot under the bridge, shorter than it is.
         (10, [-3.566_406_3, 0.0, 22.852_54], 46336),
         (10, [4.0, 0.0, 16.605_469], 63178),
+        (10, [-4.099_609_4, 0.0, 16.563_477], 2713),
         (10, [-77.664_06, 0.0, 30.031_25], 40754),
         (10, [-15.142_578, 0.0, -4.351_562_5], 9064),
         (10, [-15.017_578, 0.0, 3.833_984_4], 55581),
+        // Set down with an end over a metre in a wall: thrice under the
+        // bridge and in a slot by a ramp.
+        (10, [-14.64, 0.0, -0.12], 29750),
+        (10, [-14.28, 0.0, -2.8], 63719),
+        (10, [78.57, 0.75, 23.94], 35775),
         // Icefall: up on red's deck, across it; two dips in the ground.
         (9, [-208.753_9, 5.0, 10.656_25], 17247),
         (9, [-95.991_21, 0.120_117_19, -23.997_07], 64463),
