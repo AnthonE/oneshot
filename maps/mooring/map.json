@@ -145,6 +145,16 @@
         [-4, 0, 6, 4, 5.2, 8, "blast_dark"],
         [-4.1, 4.6, 6, 4.1, 5, 8, "gold"]
       ]
+    },
+    {
+      "name": "crosswalls screening the reserve starts",
+      "mirror": true,
+      "boxes": [
+        [-81, 0, -14, -73, 3.5, -13, "steel_red"],
+        [-81, 0, 13, -73, 3.5, 14, "steel_red"],
+        [-81, 3.5, -14, -73, 3.8, -13, "gold"],
+        [-81, 3.5, 13, -73, 3.8, 14, "gold"]
+      ]
     }
   ],
   "spawns": [

@@ -21,6 +21,25 @@ fn the_opening_wave_is_screened() {
 }
 
 #[test]
+fn at_least_half_the_starts_are_hidden_from_a_raider_at_the_flag() {
+    let m = by_id(21).unwrap();
+    let up = V3::new(0.0, EYE, 0.0);
+    for (team, flag) in m.flags.unwrap().into_iter().enumerate() {
+        for dx in [-2.0, 0.0, 2.0] {
+            for dz in [-2.0, 0.0, 2.0] {
+                let eye = flag + V3::new(dx, EYE, dz);
+                let hidden = m
+                    .spawns
+                    .iter()
+                    .filter(|s| s.team as usize == team && !m.clear(eye, s.pos + up))
+                    .count();
+                assert!(hidden >= 4, "team {team}, {hidden} starts hidden from {eye:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn all_dispatch_gates_land_in_their_lanes() {
     let m = by_id(21).unwrap();
     assert_eq!(m.launchers.len(), 6);
