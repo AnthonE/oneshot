@@ -4,7 +4,10 @@
 //! `Map::ray` says how far a round went; this says what it stopped on, so an
 //! impact throws off the face it struck and a mark lies on that face
 //! (`marks.rs`), on a pillar as on a crate. Drawing only: the sim's own
-//! shapes read back, never a second opinion on where anything stopped.
+//! shapes read back, never a second opinion on where anything stopped. A map
+//! may draw a thin slab over one of them that the sim knows nothing of (a
+//! gate on its wall, a line on a road): the round stopped behind it, and
+//! what was struck is the slab.
 //!
 //! After Gates' `crates/client/src/render/skin.rs` and `surface.rs` (MIT,
 //! © 2026 MoreRight DAO), which ray the drawn meshes; ours are the sim's
@@ -19,8 +22,10 @@ use sim::solid::{Shape, Solid};
 use super::table::Matter;
 
 /// Box and solid looks drawn in metal, bare, painted or rusted
-/// (`level.rs::dress`): what is not here is stone, a road or cast concrete.
-pub const METAL_LOOKS: [u8; 19] = [1, 2, 3, 4, 5, 7, 11, 25, 26, 27, 28, 29, 42, 45, 46, 47, 48, 49, 50];
+/// (`level.rs::dress`), the plain yellow and white with them. What is not
+/// here answers as stone: masonry, roads and cast concrete, and also the
+/// ship's hull, a strip of light and snow.
+pub const METAL_LOOKS: [u8; 20] = [1, 2, 3, 4, 5, 7, 11, 25, 26, 27, 28, 29, 42, 45, 46, 47, 48, 49, 50, 51];
 
 /// What a ray met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,16 +35,21 @@ pub enum On {
     Box(u32),
     /// `Map::solids[i]`.
     Solid(u32),
+    /// A slab drawn over one of those and never collided (`Def::dress`), by
+    /// its look.
+    Laid(u8),
 }
 
 /// Where a ray met the drawn map: how far along, the point, the face's
-/// outward normal (as it is shaded), and what it was.
+/// outward normal (as it is shaded), what it was, and how far out of the
+/// sim's own face it is drawn (a slab's thickness, or nothing).
 #[derive(Clone, Copy, Debug)]
 pub struct Hit {
     pub t: f32,
     pub at: Vec3,
     pub normal: Vec3,
     pub on: On,
+    pub out: f32,
 }
 
 /// What `on` is made of: a metal look is metal, any other box concrete; the
@@ -55,6 +65,7 @@ pub fn matter(map: &Map, on: On) -> Matter {
         }
         On::Box(i) => map.looks.get(i as usize),
         On::Solid(i) => map.solid_looks.get(i as usize),
+        On::Laid(ref l) => Some(l),
     };
     match look {
         Some(l) if METAL_LOOKS.contains(l) => Matter::Metal,
@@ -277,20 +288,44 @@ fn ground_face(map: &Map, o: Vec3, d: Vec3, tmax: f32) -> Option<(f32, Vec3)> {
 }
 
 /// The faces near a place, gathered once and cast against many times (a
-/// mark's every vertex): indices into the map's boxes and solids, the
-/// buffers kept between uses.
+/// mark's every vertex): indices into the map's boxes and solids, the slabs
+/// it draws over them, the buffers kept between uses.
 #[derive(Default)]
 pub struct Near {
     boxes: Vec<u32>,
     solids: Vec<u32>,
+    laid: Vec<([f32; 6], u8)>,
+}
+
+/// How far a slab drawn over a wall or a floor may stand out of it and still
+/// be what a round there strikes, metres: a hand.
+const LAID_M: f32 = 0.12;
+/// One in a plain colour no thicker than this is only paint, metres.
+const PAINT_M: f32 = 0.025;
+
+/// How thick the slab `b` is, if it is only paint.
+fn paint(b: &[f32; 6], look: u8) -> Option<f32> {
+    let thick = (0..3).map(|k| b[k + 3] - b[k]).fold(f32::MAX, f32::min);
+    (thick <= PAINT_M && crate::level::set_of(look).is_none()).then_some(thick)
 }
 
 impl Near {
     /// The boxes and solids whose bounds come within `lo..hi`, but those
-    /// in `skip` (boxes drawn as something else: `Marks::bare`).
+    /// in `skip` (boxes drawn as something else: `Marks::bare`), and the
+    /// slabs drawn there, with whatever is close behind them.
     pub fn gather(&mut self, map: &Map, lo: Vec3, hi: Vec3, skip: &[(Vec3, Vec3)]) {
         self.boxes.clear();
         self.solids.clear();
+        self.laid.clear();
+        let def = sim::maps::ALL.iter().find(|d| d.id == map.id);
+        for &(b, look) in def.map_or(&[][..], |d| d.dress) {
+            let (a, c) = (Vec3::new(b[0], b[1], b[2]), Vec3::new(b[3], b[4], b[5]));
+            if a.cmple(hi).all() && c.cmpge(lo).all() && crate::level::as_a_box(look) {
+                self.laid.push((b, look));
+            }
+        }
+        let behind = Vec3::splat(self.deeper());
+        let (lo, hi) = (lo - behind, hi + behind);
         let over = |a: Vec3, b: Vec3| a.cmple(hi).all() && b.cmpge(lo).all();
         for (i, b) in map.boxes.iter().enumerate() {
             let (a, c) = (
@@ -319,10 +354,64 @@ impl Near {
         }
     }
 
+    /// How much further than what is seen here the face under it may be, m.
+    fn deeper(&self) -> f32 {
+        if self.laid.is_empty() {
+            0.0
+        } else {
+            LAID_M
+        }
+    }
+
+    /// `hit`, on the slab laid over the face there, if one is: where the ray
+    /// `d` went into it (`t` under 0 where that was before the ray began).
+    /// Paint is on what it is on.
+    fn laid(&self, d: Vec3, hit: Hit) -> Hit {
+        let (at, n) = (hit.at, hit.normal);
+        let Some(k) = (0..3).find(|&k| n[k].abs() > 0.999) else {
+            return hit;
+        };
+        let proud = |b: &[f32; 6]| if n[k] > 0.0 { b[k + 3] - at[k] } else { at[k] - b[k] };
+        let covers = |b: &[f32; 6]| (0..3).all(|j| j == k || (b[j]..=b[j + 3]).contains(&at[j]));
+        let slab = self
+            .laid
+            .iter()
+            .filter(|(b, _)| proud(b) > 0.0 && proud(b) <= LAID_M && covers(b))
+            .max_by(|a, b| proud(&a.0).total_cmp(&proud(&b.0)));
+        let Some((b, look)) = slab else {
+            return hit;
+        };
+        // Back along the ray to the plane of the slab's face, and onto the
+        // face if it came in past an edge of it.
+        let into = -d.dot(n);
+        let back = if into > 1e-3 { proud(b) / into } else { 0.0 };
+        let (lo, hi) = (Vec3::new(b[0], b[1], b[2]), Vec3::new(b[3], b[4], b[5]));
+        let mut spot = (at - d * back).clamp(lo, hi);
+        spot[k] = if n[k] > 0.0 { hi[k] } else { lo[k] };
+        Hit {
+            t: hit.t - back,
+            at: spot,
+            normal: n,
+            on: paint(b, *look).map_or(On::Laid(*look), |_| hit.on),
+            out: proud(b),
+        }
+    }
+
+    /// How thick the paint within `lo..hi` is, metres; 0 where there is none.
+    /// A mark across a line's edge lies over the whole of it: fitted to the
+    /// line and to the road beside it, a scorch dived under halfway over.
+    pub fn paint(&self, lo: Vec3, hi: Vec3) -> f32 {
+        let meets = |b: &[f32; 6]| (0..3).all(|k| b[k] <= hi[k] && b[k + 3] >= lo[k]);
+        let near = self.laid.iter().filter(|(b, _)| meets(b));
+        near.filter_map(|(b, look)| paint(b, *look)).fold(0.0, f32::max)
+    }
+
     /// The first face a ray from `o` along unit `d` meets within `tmax`:
-    /// the ground, or one of the gathered boxes and solids.
+    /// the ground, or one of the gathered boxes and solids, or what is laid
+    /// over it.
     pub fn cast(&self, map: &Map, o: Vec3, d: Vec3, tmax: f32) -> Option<Hit> {
-        let mut best = ground_face(map, o, d, tmax).map(|(t, n)| (t, n, On::Ground));
+        let deep = tmax + self.deeper();
+        let mut best = ground_face(map, o, d, deep).map(|(t, n)| (t, n, On::Ground));
         let mut nearer = |t: f32, n: Vec3, on: On| {
             if best.is_none_or(|b| t < b.0) {
                 best = Some((t, n, on));
@@ -334,21 +423,26 @@ impl Near {
                 Vec3::new(b.min.x, b.min.y, b.min.z),
                 Vec3::new(b.max.x, b.max.y, b.max.z),
             );
-            if let Some((t, n)) = aabb_face(o, d, lo, hi, tmax) {
+            if let Some((t, n)) = aabb_face(o, d, lo, hi, deep) {
                 nearer(t, n, On::Box(i));
             }
         }
         for &i in &self.solids {
-            if let Some((t, n)) = solid_face(&map.solids[i as usize], o, d, tmax) {
+            if let Some((t, n)) = solid_face(&map.solids[i as usize], o, d, deep) {
                 nearer(t, n, On::Solid(i));
             }
         }
-        best.map(|(t, normal, on)| Hit {
-            t,
-            at: o + d * t,
-            normal,
-            on,
+        best.map(|(t, normal, on)| {
+            let hit = Hit {
+                t,
+                at: o + d * t,
+                normal,
+                on,
+                out: 0.0,
+            };
+            self.laid(d, hit)
         })
+        .filter(|hit| hit.t <= tmax)
     }
 }
 
@@ -448,6 +542,45 @@ mod tests {
         for l in [STEEL_RED, STEEL_BLUE, TREAD, RUST, PLATING, PANEL, RIBBED, LINING] {
             assert_eq!(of(l), Matter::Metal, "look {l}");
         }
+    }
+
+    /// What a map draws over a face takes the round: Tidegate's gate is met
+    /// where the round went into it and is steel, the paint on its road is
+    /// marked and is still the road, and beside either all is as it was.
+    #[test]
+    fn a_slab_laid_over_a_face_is_what_is_struck() {
+        let map = sim::maps::ALL.iter().find(|d| d.id == 10).unwrap().build();
+        let mut near = Near::default();
+        let mut strike = |eye: Vec3, at: Vec3| {
+            let d = (at - eye).normalize();
+            let to = eye + d * map.ray(v3(eye), v3(d), 90.0);
+            let hit = struck(&map, &mut near, to, d).expect("a face");
+            // On the line the round flew down, wherever that was struck.
+            assert!((hit.at - eye).cross(d).length() < 1e-3, "{hit:?} from {eye}");
+            (hit, matter(&map, hit.on))
+        };
+        // Its leaf, square on and low across it, and from the bridge the
+        // yellow rail along its top.
+        let (leaf, rail) = (Vec3::new(-11.0, 2.0, -47.92), Vec3::new(-13.0, 5.2, -47.92));
+        for (eye, at) in [
+            (Vec3::new(-11.0, 1.6, -40.0), leaf),
+            (Vec3::new(-15.9, 1.6, -47.3), leaf),
+            (Vec3::new(-13.0, 7.6, -4.0), rail),
+        ] {
+            let (hit, of) = strike(eye, at);
+            assert!(hit.at.abs_diff_eq(at, 1e-3), "{:?} from {eye}", hit.at);
+            assert_eq!((hit.normal, of), (Vec3::Z, Matter::Metal));
+        }
+        let (hit, of) = strike(Vec3::new(-30.0, 1.6, -40.0), Vec3::new(-30.0, 2.0, -48.0));
+        assert!((hit.at.z + 48.0).abs() < 1e-3 && of == Matter::Concrete);
+        let (line, of) = strike(Vec3::new(-30.0, 1.6, -26.0), Vec3::new(-30.0, 0.0, -29.0));
+        let (road, _) = strike(Vec3::new(-30.0, 1.6, -26.0), Vec3::new(-30.0, 0.0, -28.0));
+        assert_eq!((line.on, of, road.on), (On::Ground, Matter::Concrete, On::Ground));
+        assert!(line.at.y > 0.01 && road.at.y.abs() < 1e-3);
+        // A look long enough for a tide gauge finds it on its pier, and past
+        // its edge not the pier, which is further.
+        let mut look = |z: f32| cast(&map, &mut near, Vec3::new(-10.09, 2.2, z), Vec3::X, 0.07).map(|h| h.at.x);
+        assert_eq!((look(-31.0), look(-30.0)), (Some(-10.04), None));
     }
 
     /// From inside a box a ray meets it at once, through its nearest face.
