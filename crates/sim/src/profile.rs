@@ -266,7 +266,9 @@ pub fn blocks(k: Knots, c: Cover, b: Band, inner: bool) -> bool {
 pub fn floor(k: Knots, c: Cover, reach: f32, ramp_reach: f32, inner: bool) -> Option<f32> {
     let mut f: Option<f32> = None;
     let mut put = |v: f32| f = Some(f.map_or(v, |g: f32| g.max(v)));
-    if c.end {
+    // Past an end, all of its top is floor, as a box's is: but not where it
+    // is steep, or the end of a wall's bulge is a ledge halfway up the wall.
+    if c.end && gentle(k, c.sc).is_some() {
         let (_, mt) = extremes(k, c.sa, c.sb);
         if mt <= reach {
             put(mt);

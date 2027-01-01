@@ -13,6 +13,7 @@ use crate::terrain::TerrainDef;
 pub const DEF: Def = Def {
     id: 1,
     name: "Overpass",
+    by: "",
     practice: false,
     modes: 0,
     lo: (-32.0, -22.0),

@@ -100,6 +100,7 @@ use sim::consts::{MAX_FIGHTERS, MAX_VEHICLES, SHIELD_MAX, TICK_HZ};
 use sim::events::Kind;
 use sim::geom::V3;
 
+use crate::level;
 use crate::look::fx::surface::{self, Near, On};
 use crate::look::fx::table::Matter;
 use crate::look::fx::HEARD;
@@ -818,27 +819,38 @@ pub fn names() -> Vec<String> {
 }
 
 /// What a body stands on, for its steps: water over its feet, or the face
-/// under them as a round's mark reads it (`look/fx/surface.rs`): a box or a
-/// solid by its look, a terrain by what it is drawn as there (`level.rs`), or
-/// the arena floor's plates.
+/// under them as a round's mark reads it (`look/fx/surface.rs`): a box, a
+/// solid or a flat map's floor by its look, a terrain by what it is drawn as
+/// there (`level.rs`).
 fn ground(near: &mut Near, map: &sim::map::Map, p: V3) -> &'static str {
     if p.y < map.light.sea {
         return "step_water";
     }
     let look = match surface::cast(map, near, v(p) + Vec3::Y * 0.3, Vec3::NEG_Y, 0.8).map(|h| h.on) {
-        Some(On::Box(i)) => map.looks.get(i as usize),
-        Some(On::Solid(i)) => map.solid_looks.get(i as usize),
-        _ if map.terrain.is_none() => return "step_metal",
+        Some(On::Box(i)) => map.looks.get(i as usize).copied(),
+        Some(On::Solid(i)) => map.solid_looks.get(i as usize).copied(),
+        Some(On::Laid(l)) => Some(l),
+        _ if map.terrain.is_none() => Some(map.light.floor),
         _ => {
-            let w = crate::level::splat_at(map, p.x, p.z);
+            let w = level::splat_at(map, p.x, p.z);
             let most = (0..w.len()).max_by(|a, b| w[*a].total_cmp(&w[*b])).unwrap_or(0);
             return ["step_sand", "step_grass", "step_gravel", "step_rock"][most];
         }
     };
-    // tools/maps/compile.mjs LOOKS: wall, stone, stone_dark; rock.
+    // What a built set draws over its hidden boxes (`look/built.rs`).
+    let set = crate::look::built::of(map.id).map(|s| s.underfoot);
+    step_on(look.map(|l| if l == level::HIDDEN { set.unwrap_or(l) } else { l }))
+}
+
+/// A step on a look (tools/maps/compile.mjs LOOKS): the arenas' walls, a
+/// road, masonry and cast concrete are hard and dull, snow is what a valley's
+/// is, and the rest is a plate of steel, the arena's own floor with it.
+fn step_on(look: Option<u8>) -> &'static str {
+    use crate::level::{BLAST, BLAST_DARK, BRICK, MARBLE, ROAD, SNOW, STONE, STONE_DARK};
     match look {
-        Some(0 | 30 | 31) => "step_concrete",
+        Some(0 | STONE | STONE_DARK | BRICK | MARBLE | ROAD | BLAST | BLAST_DARK) => "step_concrete",
         Some(6) => "step_rock",
+        Some(SNOW) => "step_sand",
         _ => "step_metal",
     }
 }
@@ -2554,6 +2566,30 @@ mod tests {
         }
         let (taken, tied, lost) = (Some("taken_lead"), Some("tied_for_lead"), Some("lost_lead"));
         assert_eq!(said, [None, taken, None, tied, lost, None, None, tied, taken]);
+    }
+
+    /// A floor sounds of what it is laid in, and a box of what it is drawn in,
+    /// a built set's hidden ones with it.
+    #[test]
+    fn a_step_sounds_of_what_is_underfoot() {
+        use crate::look::fx::surface::Near;
+        use sim::geom::V3;
+        let under = |id: u8, x: f32, y: f32, z: f32| {
+            let def = sim::maps::ALL.iter().find(|d| d.id == id).unwrap();
+            super::ground(&mut Near::default(), &def.build(), V3::new(x, y, z))
+        };
+        // Tidegate: its road, its flag room's roof, the pale wall of a shelter.
+        assert_eq!(under(10, 0.0, 0.0, 0.0), "step_concrete");
+        assert_eq!(under(10, -68.0, 6.0, 6.0), "step_metal");
+        assert_eq!(under(10, -42.0, 0.0, -33.0), "step_concrete");
+        // Overpass's road and its parking block's floors, all `hidden`.
+        assert_eq!(under(1, 0.0, 0.0, 0.0), "step_concrete");
+        // The snow outside a range's bunkers; a dock's plates, a mine's decks.
+        assert_eq!(under(0, 0.0, 0.0, 12.0), "step_sand");
+        assert_eq!(under(5, 0.0, 0.0, 0.0), "step_metal");
+        assert_eq!(under(8, 0.0, 7.0, 0.0), "step_metal");
+        // And an arena's own floor.
+        assert_eq!(under(4, 0.0, 0.0, 0.0), "step_metal");
     }
 
     /// Every cut asked for is there, and a line whose file isn't in the build is

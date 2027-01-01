@@ -65,7 +65,7 @@ const FLOOR: u8 = 255;
 const DECK: u8 = 16;
 const GOLD: u8 = 17;
 const VAULT: u8 = 18;
-const HIDDEN: u8 = 19;
+pub const HIDDEN: u8 = 19;
 const RIB: u8 = 22;
 /// A tree's looks: grown by look::trees at the solid's foot, never drawn
 /// as a cylinder.
@@ -271,6 +271,9 @@ pub const RIBBED: u8 = 49;
 /// A shed's inner sheet (Pithead's shaft houses): ribbed and painted, its
 /// tone the kit's own per vertex. Flat paint on a flat wall was no surface.
 pub const LINING: u8 = 50;
+/// Plain white paint, as `trim` is plain yellow (a tide gauge's stripes, a
+/// lighthouse): no photograph, so nothing to fetch for it.
+const WHITE: u8 = 51;
 
 /// The rock look (tools/maps/compile.mjs LOOKS).
 const ROCK: u8 = 6;
@@ -346,6 +349,22 @@ fn surface(look: u8) -> Surface {
     }
 }
 
+/// What a tide that stood `high` metres up left on a look: weed on masonry,
+/// less of it on bare metal, none on what is kept painted; pools on a road.
+fn tide_on(look: u8, high: f32) -> weathering::Tide {
+    let weed = match look {
+        _ if high <= 0.0 => 0.0,
+        STONE | STONE_DARK | BLAST | BLAST_DARK | BRICK => 1.0,
+        STEEL | RUST | RIBBED | PANEL => 0.5,
+        _ => 0.0,
+    };
+    weathering::Tide {
+        high,
+        weed,
+        pools: high > 0.0 && look == ROAD,
+    }
+}
+
 /// The key a map's rock relief is drawn with: one field per map, so
 /// neighbouring rock boxes' faces carry on as one rock.
 fn rock_key(id: u8) -> u32 {
@@ -371,15 +390,22 @@ pub(crate) struct Faces {
     idx: Vec<u32>,
 }
 
+/// The order to take a quad's corners in for it to face `n`: by its
+/// diagonals, so one with two corners in one place (a ramp's side, its low
+/// end on its base) is wound right too.
+fn wound(p: &[Vec3; 4], n: Vec3) -> [usize; 4] {
+    if (p[2] - p[0]).cross(p[3] - p[1]).dot(n) >= 0.0 {
+        [0, 1, 2, 3]
+    } else {
+        [0, 3, 2, 1]
+    }
+}
+
 impl Faces {
     /// A flat quad, wound to face `n`, its texture from `uv` of each corner.
     fn quad(&mut self, p: [Vec3; 4], n: Vec3, uv: impl Fn(Vec3) -> [f32; 2]) {
         let base = self.pos.len() as u32;
-        let order: [usize; 4] = if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) >= 0.0 {
-            [0, 1, 2, 3]
-        } else {
-            [0, 3, 2, 1]
-        };
+        let order = wound(&p, n);
         for &k in &order {
             self.pos.push(p[k].to_array());
             self.nor.push(n.to_array());
@@ -393,11 +419,7 @@ impl Faces {
     /// given (metres, divided by `tile` here).
     pub(crate) fn quad_uv(&mut self, p: [Vec3; 4], n: Vec3, uv: [[f32; 2]; 4], tile: f32) {
         let base = self.pos.len() as u32;
-        let order: [usize; 4] = if (p[1] - p[0]).cross(p[2] - p[0]).dot(n) >= 0.0 {
-            [0, 1, 2, 3]
-        } else {
-            [0, 3, 2, 1]
-        };
+        let order = wound(&p, n);
         for &k in &order {
             self.pos.push(p[k].to_array());
             self.nor.push(n.to_array());
@@ -634,6 +656,8 @@ pub fn dress_level(
         .iter()
         .find(|d| d.id == mood.map)
         .is_some_and(|d| Land::of(d) == Land::Alpine);
+    // Where the sea lies over a map's wall, it has stood on this side too.
+    let high = crate::look::water::beyond(mood.map).map_or(0.0, |b| b.mark);
     for (e, look, block) in boxes.iter() {
         let (Some(mut base), Some((set, _, _))) = (box_material(look.0), dress(look.0)) else {
             commands.entity(e).insert(Dressed);
@@ -679,10 +703,12 @@ pub fn dress_level(
             ..base
         };
         let mut ec = commands.entity(e);
-        // Snow takes no grime or seams, nor a soaked road dust.
-        match block.filter(|_| look.0 != SNOW && !(look.0 == ROAD && wet > 0.0)) {
+        let tide = tide_on(look.0, high);
+        // Snow takes no grime or seams, nor a soaked road dust, unless the
+        // tide lies on it.
+        match block.filter(|_| look.0 != SNOW && !(look.0 == ROAD && wet > 0.0 && !tide.pools)) {
             Some(b) => {
-                let w = weathering::material(m, surface(look.0), b, dusty, mood.roofed, alpine);
+                let w = weathering::material(m, surface(look.0), b, dusty, mood.roofed, alpine, tide);
                 ec.remove::<MeshMaterial3d<StandardMaterial>>()
                     .insert(MeshMaterial3d(level_mats.add(w)));
             }
@@ -810,6 +836,12 @@ fn strip(i: u8) -> Option<Color> {
     })
 }
 
+/// Whether a box in this look is drawn as the box it is: one that is hidden
+/// isn't drawn, and a vault or a rib is a curve inside its box.
+pub fn as_a_box(look: u8) -> bool {
+    !matches!(look, HIDDEN | VAULT | RIB)
+}
+
 /// A strip's material.
 pub(crate) fn strip_material(c: Color, roughness: f32) -> StandardMaterial {
     StandardMaterial {
@@ -836,6 +868,7 @@ fn look(i: u8) -> (Color, f32, f32) {
         0 => (Color::srgb(0.54, 0.56, 0.59), 0.9, 0.0), // wall
         1 => (Color::srgb(0.62, 0.64, 0.67), 0.6, 0.2), // block
         2 => (Color::srgb(0.79, 0.64, 0.15), 0.5, 0.4), // trim
+        WHITE => (Color::srgb(0.8, 0.8, 0.77), 0.6, 0.0),
         3 => (Color::srgb(0.54, 0.33, 0.31), 0.6, 0.2), // red
         4 => (Color::srgb(0.31, 0.39, 0.54), 0.6, 0.2), // blue
         5 => (Color::srgb(0.29, 0.31, 0.34), 0.7, 0.2), // dark
@@ -2141,6 +2174,7 @@ pub fn build(
             bevy::light::NotShadowCaster,
         ));
     }
+    let sun_at = crate::look::mood::of(id).to_sun();
     match &def.terrain {
         Some(t) => {
             // The ground cover, from the map's seed: the grass off the pads
@@ -2287,15 +2321,8 @@ pub fn build(
             if map.light.sea.is_finite() && land == Land::Isle {
                 crate::look::cloud_sea::spawn(commands, meshes, cloud_mats, Vec2::new(cx, cz), map.light.sea);
             } else if map.light.sea.is_finite() {
-                crate::look::water::spawn(
-                    commands,
-                    meshes,
-                    water_mats,
-                    images,
-                    t,
-                    map.light.sea,
-                    crate::look::mood::of(id).to_sun(),
-                );
+                let sea = crate::look::water::mesh(t, map.light.sea);
+                crate::look::water::spawn(commands, meshes, water_mats, images, sea, sun_at);
             }
         }
         None => {
@@ -2342,6 +2369,11 @@ pub fn build(
                 ));
             }
             commands.insert_resource(crate::look::cliffs::SkinLift(None));
+            // The sea outside its wall, where it stands by one.
+            if let Some(b) = crate::look::water::beyond(id) {
+                let sea = crate::look::water::beyond_mesh(&b);
+                crate::look::water::spawn(commands, meshes, water_mats, images, sea, sun_at);
+            }
         }
     }
     let lift = crate::look::built::of(id).and_then(|s| s.lift);
@@ -2440,4 +2472,30 @@ pub fn build(
             .unwrap_or_default();
         world.spawn((LevelPart, crate::look::rig::sun(k, &mood, &tier, ev)));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ramp with its low end on its own base has sides of three corners:
+    /// they face out like the rest, whichever way it climbs.
+    #[test]
+    fn a_ramps_faces_all_face_out() {
+        for dir in 0..4 {
+            let s = sim::solid::Solid::from_def(2, [-3.0, -5.0, 3.0, 5.0, dir as f32, 0.0, 0.0, 6.0]);
+            let m = ramp_mesh(&s, 1.0).expect("a ramp");
+            let read = |a| match m.attribute(a) {
+                Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.clone(),
+                _ => panic!("no such attribute"),
+            };
+            let (pos, nor) = (read(Mesh::ATTRIBUTE_POSITION), read(Mesh::ATTRIBUTE_NORMAL));
+            let idx: Vec<usize> = m.indices().expect("indices").iter().collect();
+            for t in idx.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(pos[t[k]]));
+                let faces = (b - a).cross(c - a).dot(Vec3::from(nor[t[0]]));
+                assert!(faces > -1e-6, "climbing way {dir}: {a} {b} {c}");
+            }
+        }
+    }
 }

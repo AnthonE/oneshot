@@ -642,10 +642,10 @@ fn nothing_a_client_should_not_know_reaches_it_in_doubles() {
 
 #[test]
 fn nothing_a_client_should_not_know_reaches_it_on_any_map() {
-    // A map kept to Big Team (Icefall) is not gated at four seats or eight:
-    // across it they meet too seldom in two minutes for the gate to mean
-    // anything. Big Team's gates below play it with sixteen.
-    for d in sim::maps::ALL.iter().filter(|d| d.modes != sim::map::ROT_BIG_TEAM) {
+    // A Big Team map is not gated at four seats or eight: across it they meet
+    // too seldom in two minutes for the gate to mean anything. Big Team's
+    // gates below play it with sixteen.
+    for d in sim::maps::ALL.iter().filter(|d| !d.big()) {
         for rules in [Rules::doubles(), Rules::ffa()] {
             gate(
                 d.build(),
@@ -891,8 +891,9 @@ fn gate_at(map: Map, rules: Rules, every: u32) -> usize {
     if !g.room.world.rules.gun_game && !g.room.world.rules.ctf {
         assert!(g.drops_seen > 100, "only {} drops sent to check", g.drops_seen);
     }
-    // A big map holds far ones between their updates; the gate checks them.
-    if sim::maps::ALL.iter().any(|d| d.id == g.room.world.map.id && d.big()) {
+    // A wide map holds far ones between their updates; the gate checks them.
+    let wide = |d: &sim::map::Def| d.big() && d.hi.0 - d.lo.0 > room::WIDE_M;
+    if sim::maps::ALL.iter().any(|d| d.id == g.room.world.map.id && wide(d)) {
         assert!(g.held_seen > 100, "only {} held to check", g.held_seen);
     }
     if !g.room.world.map.vehicles.is_empty() {

@@ -54,6 +54,16 @@ pub fn quant(v: f32) -> f32 {
     fmath::round(v * QUANT) * (1.0 / QUANT)
 }
 
+/// Onto the grid no lower: feet on a top, never a hair inside it.
+pub fn quant_up(v: f32) -> f32 {
+    fmath::ceil(v * QUANT) * (1.0 / QUANT)
+}
+
+/// Onto the grid no higher: a head under a ceiling.
+pub fn quant_down(v: f32) -> f32 {
+    fmath::floor(v * QUANT) * (1.0 / QUANT)
+}
+
 fn quant3(v: V3) -> V3 {
     V3::new(quant(v.x), quant(v.y), quant(v.z))
 }
@@ -105,7 +115,9 @@ pub fn step(b: &mut Body, inp: &Input, map: &Map) {
 pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     // Crouch while held; stand back up only where the head fits. In the
     // air (Halo's crouch jump) crouching tucks the legs up under a head
-    // that stays, and letting go puts them back down where there's room.
+    // that stays, and letting go puts them back down where there's room
+    // (from a centimetre up, as landing looks for a floor: the grid can leave
+    // feet a hair under the slope they are over, and legs went into it).
     // On the ground the head goes down and up over CROUCH_TICKS; in the
     // air the legs move and the head stays, so the eye is there at once.
     let was = b.crouched;
@@ -113,10 +125,14 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     if inp.held(CROUCH) {
         b.crouched = true;
     } else if b.crouched && b.grounded {
-        if map.ceiling(b.pos.x, b.pos.z, BODY_R, b.pos.y + 0.01) >= b.pos.y + BODY_H {
+        if map.ceiling(b.pos.x, b.pos.z, SIDE, b.pos.y + 0.01) >= b.pos.y + BODY_H {
             b.crouched = false;
         }
-    } else if b.crouched && map.floor_with(b.pos.x, b.pos.z, BODY_R, b.pos.y, b.pos.y) <= b.pos.y - CROUCH_LIFT {
+    } else if b.crouched
+        && map.floor_with(b.pos.x, b.pos.z, SIDE, b.pos.y + 0.01, b.pos.y + STEP) <= b.pos.y - CROUCH_LIFT
+    {
+        // (Room down to what the feet would land on below: a top they are a
+        // hair under, or a slope a step over them, is floor, not room.)
         b.pos.y -= CROUCH_LIFT;
         b.crouched = false;
         legs = true;
@@ -199,14 +215,18 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     let h = b.height();
     let mut p = b.pos;
     // On the ground the body's band starts a step up: it walks onto
-    // anything lower and only what is taller blocks it.
+    // anything lower and only what is taller blocks it. It ends a hair under
+    // the head: what the head has only just met is a ceiling, below, and no
+    // wall to be put out from under (a jump into the lip over Dry Fork's
+    // bunker doors was, metres in a tick).
     let lo = p.y + if b.grounded { STEP } else { 0.0 };
-    let hi = p.y + h;
+    let hi = p.y + h - FACE_EPS;
 
     let tx = p.x + v.x * DT;
     let mut nx = sweep(
         map,
         BODY_R,
+        FACE_EPS,
         p.x,
         tx,
         (
@@ -214,19 +234,20 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
             (p.x.max(tx) + BODY_R, p.z + BODY_R),
         ),
         |bx| (bx.min.x, bx.max.x),
-        |bx| bx.over_z(p.z, BODY_R) && bx.min.y < hi && bx.max.y > lo,
+        |bx| bx.over_z(p.z, SIDE) && bx.min.y < hi && bx.max.y > lo,
     );
-    if map.terrain.is_some() && too_steep(map, (p.x, p.z), (nx, p.z), p.y) {
+    if map.terrain.is_some() && slope_stops(map, (p.x, p.z), (nx, p.z), p.y) {
         nx = p.x;
     }
     if nx != tx {
         v.x = 0.0;
     }
-    p.x = nx.clamp(map.lo.0, map.hi.0);
+    p.x = map.inside(nx, p.z, BODY_R).0;
     let tz = p.z + v.z * DT;
     let mut nz = sweep(
         map,
         BODY_R,
+        FACE_EPS,
         p.z,
         tz,
         (
@@ -234,15 +255,15 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
             (p.x + BODY_R, p.z.max(tz) + BODY_R),
         ),
         |bx| (bx.min.z, bx.max.z),
-        |bx| bx.over_x(p.x, BODY_R) && bx.min.y < hi && bx.max.y > lo,
+        |bx| bx.over_x(p.x, SIDE) && bx.min.y < hi && bx.max.y > lo,
     );
-    if map.terrain.is_some() && too_steep(map, (p.x, p.z), (p.x, nz), p.y) {
+    if map.terrain.is_some() && slope_stops(map, (p.x, p.z), (p.x, nz), p.y) {
         nz = p.z;
     }
     if nz != tz {
         v.z = 0.0;
     }
-    p.z = nz.clamp(map.lo.1, map.hi.1);
+    p.z = map.inside(p.x, nz, BODY_R).1;
     if !map.solids.is_empty() {
         // Round and turned walls, and ramps too tall to walk onto: out of
         // them, sliding along (crate::solid).
@@ -257,25 +278,24 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
             p.y + STEP,
             (b.pos.x, b.pos.z),
         );
-        p.x = p.x.clamp(map.lo.0, map.hi.0);
-        p.z = p.z.clamp(map.lo.1, map.hi.1);
+        (p.x, p.z) = map.inside(p.x, p.z, BODY_R);
     }
 
     let reach = p.y + if b.grounded { STEP } else { 0.01 };
-    let floor = map.floor_with(p.x, p.z, BODY_R, reach, p.y + STEP);
-    let ceil = map.ceiling(p.x, p.z, BODY_R, p.y + h - 0.01);
+    let floor = map.floor_with(p.x, p.z, SIDE, reach, p.y + STEP);
+    let ceil = map.ceiling(p.x, p.z, SIDE, hi);
     let mut ny = p.y + v.y * DT;
     if ny + h > ceil {
         // On the grid below it: rounded to the nearest, a head stopped at a
         // ceiling could end a hair inside it, and the next tick pushed the
         // body out sideways (Dry Fork's bunker threw a jump metres back).
-        ny = fmath::floor((ceil - h) * QUANT) * (1.0 / QUANT);
+        ny = quant_down(ceil - h);
         v.y = v.y.min(0.0);
     }
     // On the grid above it, as the head is under a ceiling: feet rounded
     // into a top (a wreck's, a crate's) were pushed off it sideways on the
     // tick a jump let the band down to them.
-    let stand = fmath::ceil(floor * QUANT) * (1.0 / QUANT);
+    let stand = quant_up(floor);
     if ny <= floor {
         ny = stand;
         v.y = v.y.max(0.0);
@@ -285,6 +305,10 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
         ny = stand;
         v.y = 0.0;
     } else {
+        // Still in the air, but no lower than that either: rounded a hair
+        // under the top they were about to land on, feet were in it for a
+        // tick, and a round or turned one threw the body off its side.
+        ny = ny.max(stand);
         b.grounded = false;
     }
     p.y = ny;
@@ -339,15 +363,27 @@ pub(crate) fn too_steep(map: &Map, a: (f32, f32), b: (f32, f32), feet: f32) -> b
     g1 - map.ground(a.0, a.1) > run * MAX_CLIMB
 }
 
+/// [`too_steep`] for one on foot, who may always go down a face, level, or
+/// along it at a rise as gentle as [`ALONG_FACE`], whatever their feet say:
+/// the grid leaves those a hair under the ground as often as over it, and in
+/// a notch between two faces, or a face and a wall, every step out then
+/// looked like one up. They hung there till somebody killed them.
+fn slope_stops(map: &Map, a: (f32, f32), b: (f32, f32), feet: f32) -> bool {
+    let run = crate::fmath::fabs(b.0 - a.0) + crate::fmath::fabs(b.1 - a.1);
+    too_steep(map, a, b, feet) && too_steep(map, a, b, map.ground(a.0, a.1) + run * ALONG_FACE)
+}
+
 /// Moves a coordinate from `from` toward `to` until it meets a box face
 /// that `blocks` says is in the way on the other axes. "Was outside" allows
-/// [`FACE_EPS`], so a body the grid left a hair inside a face it rests
-/// against is still held by it. `area` (x and z, low and high) holds every
-/// box that could stop the move; the answer is the nearest stop, so which
-/// boxes are visited, and in what order, never changes it.
+/// `held` (a body's, [`FACE_EPS`]), so one the grid left a hair inside a
+/// face it rests against is still held by it. `area` (x and z, low and high)
+/// holds every box that could stop the move; the answer is the nearest stop,
+/// so which boxes are visited, and in what order, never changes it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sweep(
     map: &Map,
     r: f32,
+    held: f32,
     from: f32,
     to: f32,
     area: ((f32, f32), (f32, f32)),
@@ -360,9 +396,9 @@ pub(crate) fn sweep(
             return;
         }
         let (lo, hi) = span(bx);
-        if to > from && from + r <= lo + FACE_EPS && t + r > lo {
+        if to > from && from + r <= lo + held && t + r > lo {
             t = lo - r;
-        } else if to < from && from - r >= hi - FACE_EPS && t - r < hi {
+        } else if to < from && from - r >= hi - held && t - r < hi {
             t = hi + r;
         }
     });
@@ -372,6 +408,13 @@ pub(crate) fn sweep(
 /// Far more than the grid's half step (1/2048 m), far less than a tick's
 /// travel at a walk.
 const FACE_EPS: f32 = 0.01;
+
+/// A body's width to what stands across its way, over its head and under its
+/// feet: a hair under [`BODY_R`], or one the grid, or a push off a slope's
+/// side, left that hair inside the wall it moves along would stop dead at the
+/// next flush box of it, on a seam nobody can see: running, jumping, or stood
+/// on it in the air. Under [`FACE_EPS`], or no face would hold it.
+pub(crate) const SIDE: f32 = BODY_R - 1.0 / 128.0;
 
 impl crate::geom::Aabb {
     pub(crate) fn over_z(&self, z: f32, r: f32) -> bool {
@@ -485,6 +528,7 @@ mod tests {
             practice: true,
             modes: 0,
             name: "open",
+            by: "",
             lo: (-500.0, -500.0),
             hi: (500.0, 500.0),
             void: f32::NEG_INFINITY,
@@ -763,6 +807,7 @@ mod tests {
         crate::map::Def {
             id: 254,
             name: "cliff",
+            by: "",
             practice: true,
             modes: 0,
             lo: (0.5, 0.5),
@@ -857,6 +902,7 @@ mod tests {
             practice: false,
             modes: 0,
             name: "solids",
+            by: "",
             lo: (0.0, -10.0),
             hi: (40.0, 10.0),
             void: f32::NEG_INFINITY,
@@ -1069,6 +1115,7 @@ mod tests {
             practice: false,
             modes: 0,
             name: "profiles",
+            by: "",
             lo: (-40.0, -20.0),
             hi: (60.0, 20.0),
             void: f32::NEG_INFINITY,
@@ -1333,5 +1380,108 @@ mod tests {
         assert!(x > 5.2 + BODY_R && fabs(z) < 1e-4, "out: {x} {z}");
         let (x, ..) = s.push_band(5.1, 0.0, BODY_R, band, (4.4, 0.0)).unwrap();
         assert!(x < 4.8 - BODY_R, "in: {x}");
+        // Stepping off it as it closes on them (feet come down on a bulge):
+        // out on their own side still, not through it the way they lean.
+        let (x, ..) = s.push_band(5.42, 0.0, BODY_R, band, (5.4, 0.0)).unwrap();
+        assert!(x > 5.2 + BODY_R, "stepping off: {x}");
+        let (x, ..) = s.push_band(4.58, 0.0, BODY_R, band, (4.6, 0.0)).unwrap();
+        assert!(x < 4.8 - BODY_R, "stepping off inside: {x}");
+    }
+
+    #[test]
+    fn a_hairs_breadth_of_a_top_holds_nobody() {
+        // Beside a crate 2 m high, over it by as little as the grid or a push
+        // may leave them inside its side: down past it, not stood on it.
+        let mut map = Map::open();
+        map.boxes
+            .push(crate::geom::Aabb::new(V3::new(0.0, 0.0, 0.0), V3::new(4.0, 2.0, 4.0)));
+        let map = map.indexed();
+        for (over, lands) in [(0.004, 0.0), (0.03, 2.0)] {
+            let mut b = Body {
+                pos: V3::new(over - BODY_R, 2.5, 2.0),
+                ..Body::default()
+            };
+            run(&mut b, Input::default(), &map, TICK_HZ);
+            assert_eq!(b.pos.y, lands, "{over} m over it");
+        }
+    }
+
+    #[test]
+    fn feet_come_down_on_a_top_and_never_in_it() {
+        // A round step and a ramp, their tops off the grid. Bodies come down
+        // on each, tucked, from places and at speeds a hair apart, so that some
+        // are a hair over the top a tick before they land, where the nearest
+        // step of the grid is under it.
+        let map = with_profiles(
+            &[],
+            &[
+                (0, [8.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0001]),
+                (2, [20.0, -3.0, 26.0, 3.0, 0.0, 0.0, 0.0, 3.1]),
+            ],
+        );
+        let tuck = Input {
+            buttons: CROUCH,
+            ..Input::default()
+        };
+        let fine = |was: &Body, b: &Body| {
+            let went = (b.pos - was.pos).flat().len();
+            assert!(went < 0.03, "thrown {went} m off its side at {:?}", was.pos);
+            let top = map.floor(b.pos.x, b.pos.z, BODY_R, 9.0);
+            assert!(b.pos.y > top - 0.01, "in it at {:?}", b.pos);
+        };
+        for x in [8.0, 22.0] {
+            for k in 0..8192 {
+                let x = x + (k % 61) as f32 / QUANT;
+                let mut b = Body {
+                    pos: V3::new(x, map.floor(x, 0.5, BODY_R, 9.0) + 0.038, 0.5),
+                    vel: V3::new(2.0 + (k % 9) as f32 * 0.1, -3.0 - k as f32 / 4096.0, 1.0),
+                    crouched: true,
+                    duck: CROUCH_TICKS,
+                    ..Body::default()
+                };
+                while !b.grounded {
+                    let was = b;
+                    step(&mut b, &tuck, &map);
+                    fine(&was, &b);
+                    // And the legs let down at any moment.
+                    let mut legs = b;
+                    step(&mut legs, &Input::default(), &map);
+                    fine(&b, &legs);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_end_of_a_walls_bulge_is_no_ledge() {
+        // A wall 3 m high along x to x = 10, its -z face bulging 0.4 m out
+        // from 0.5 to 2.5 m up.
+        let map = with_profiles(
+            &[(
+                5,
+                [5.0, 0.0, 0.0, 1.0, 0.0, 5.0, 0.0, 0.0],
+                &[
+                    [-0.7, 1.5, 1.5],
+                    [-0.6, 0.84, 2.16],
+                    [-0.3, 0.5, 2.5],
+                    [-0.3, 0.0, 3.0],
+                    [0.3, 0.0, 3.0],
+                ],
+                0,
+            )],
+            &[],
+        );
+        let drop = |z: f32, y: f32| {
+            let mut b = Body {
+                pos: V3::new(10.1, y, z),
+                ..Body::default()
+            };
+            run(&mut b, Input::default(), &map, TICK_HZ);
+            assert!(b.grounded, "{:?}", b.pos);
+            b.pos.y
+        };
+        assert_eq!(drop(-0.75, 2.6), 0.0, "stood on the bulge");
+        // The wall's own top holds a body past its end, as a box's does.
+        assert_eq!(drop(0.0, 3.2), 3.0);
     }
 }

@@ -623,6 +623,42 @@ fn a_jump_is_never_thrown_sideways() {
     }
 }
 
+/// Nor is one whose head has only just met a ledge over them, the grid a
+/// hair into it: that is a ceiling. The lip over Dry Fork's bunker doors, and
+/// a pipe of Cistern's, were a wall to it, and put them out from under
+/// metres off.
+#[test]
+fn a_head_just_under_a_ledge_is_not_thrown_out_from_under_it() {
+    use sim::geom::V3;
+    use sim::input::CROUCH;
+    use sim::movement::{step, Body};
+    // (map, where, how fast, facing), legs tucked in the air.
+    for (id, at, vel, yaw) in [
+        (3, [-98.682_6, 2.700_195_3, -7.500_976_6], [4.538, 1.572, 1.802], 43161),
+        (3, [96.290_04, 2.700_195_3, 2.517_578], [-4.396, 10.441, -5.046], 43810),
+        (2, [4.192_383, 3.400_390_6, 0.482_421_88], [0.714, 8.947, -1.56], 19197),
+    ] {
+        let m = by_id(id).unwrap();
+        let mut b = Body {
+            pos: V3::new(at[0], at[1], at[2]),
+            vel: V3::new(vel[0], vel[1], vel[2]),
+            grounded: false,
+            crouched: true,
+            duck: CROUCH_TICKS,
+        };
+        let inp = Input {
+            yaw,
+            mz: 127,
+            buttons: CROUCH,
+            ..Input::default()
+        };
+        let was = b.pos;
+        step(&mut b, &inp, &m);
+        let d = (b.pos - was).flat().len();
+        assert!(d < 0.3, "{}: thrown {d} m, from {was:?} to {:?}", m.name, b.pos);
+    }
+}
+
 /// Dry Fork's closed end is held by its cliff, never by the bound: a run up
 /// the bank behind red's base, jumping all the way, stops against rock
 /// short of it. The bound once stood 20 m out on the bank, a wall nobody
@@ -658,4 +694,422 @@ fn dry_forks_closed_end_is_its_cliff() {
             m.lo.0
         );
     }
+}
+
+/// The top of a wall round a map is nowhere to stand, however low it is: a
+/// body put on one comes down inside it. Overpass's and Tidegate's outer
+/// walls could be climbed and walked all the way round, over the whole map.
+#[test]
+fn no_outer_walls_top_is_stood_on() {
+    use sim::geom::V3;
+    use sim::movement::{step, Body};
+    let mut tried = 0;
+    for m in ALL.iter().map(|d| d.build()) {
+        for b in &m.boxes {
+            // Outside the bounds on x (true) or on z, its face at them.
+            let side = |lo: f32, hi: f32, min: f32, max: f32| {
+                (max <= lo && max > lo - BODY_R)
+                    .then_some(lo)
+                    .or((min >= hi && min < hi + BODY_R).then_some(hi))
+            };
+            let (x, z) = (
+                side(m.lo.0, m.hi.0, b.min.x, b.max.x),
+                side(m.lo.1, m.hi.1, b.min.z, b.max.z),
+            );
+            let along = if x.is_some() {
+                (b.min.z, b.max.z)
+            } else {
+                (b.min.x, b.max.x)
+            };
+            if (x.is_none() && z.is_none()) || b.max.y < 1.0 {
+                continue;
+            }
+            for k in 1..20 {
+                let at = along.0 + (along.1 - along.0) * k as f32 / 20.0;
+                let (px, pz) = match (x, z) {
+                    (Some(x), _) => (x, at),
+                    (_, Some(z)) => (at, z),
+                    _ => continue,
+                };
+                // Room on it, and nothing inside the walls as high.
+                let (ix, iz) = (
+                    px.clamp(m.lo.0 + BODY_R, m.hi.0 - BODY_R),
+                    pz.clamp(m.lo.1 + BODY_R, m.hi.1 - BODY_R),
+                );
+                if m.occupied(px, pz, BODY_R, b.max.y, b.max.y + BODY_H)
+                    || m.floor(ix, iz, BODY_R, b.max.y) > b.max.y - 0.5
+                {
+                    continue;
+                }
+                tried += 1;
+                let mut body = Body {
+                    pos: V3::new(px, b.max.y, pz),
+                    grounded: true,
+                    ..Body::default()
+                };
+                for _ in 0..TICK_HZ / 2 {
+                    step(&mut body, &Input::default(), &m);
+                }
+                assert!(
+                    body.pos.y < b.max.y - 0.5,
+                    "{}: stood on the wall at {:?}",
+                    m.name,
+                    body.pos
+                );
+            }
+        }
+    }
+    assert!(tried >= 200, "only {tried} places tried");
+}
+
+/// Nobody running along a wall stops on a seam of it. Where two flush boxes
+/// make one wall, a body the grid had left a hair inside the first met the
+/// second's end and stood there, room ahead: on Bulkhead, one run along a
+/// wall in 25.
+#[test]
+fn nobody_stops_on_a_walls_seam() {
+    use sim::geom::V3;
+    use sim::movement::{step, Body};
+    use sim::solid::Shape;
+    for d in ALL.iter().filter(|d| d.terrain.is_none()) {
+        let m = d.build();
+        let mut n = 0xD1B5_4A32u32 ^ d.id as u32;
+        let mut next = |of: f32| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            (n >> 8) as f32 / (1 << 24) as f32 * of
+        };
+        let mut runs = 0;
+        while runs < 400 {
+            let (x, z) = (m.lo.0 + next(m.hi.0 - m.lo.0), m.lo.1 + next(m.hi.1 - m.lo.1));
+            let y = m.floor(x, z, BODY_R, next(8.0));
+            // By a wall.
+            if blocked(&m, x, z, y, BODY_R) || !m.occupied(x, z, 1.5, y + STEP, y + BODY_H) {
+                continue;
+            }
+            runs += 1;
+            let mut b = Body {
+                pos: V3::new(x, y, z),
+                grounded: true,
+                ..Body::default()
+            };
+            let inp = Input {
+                yaw: next(65536.0) as u16,
+                mz: 127,
+                ..Input::default()
+            };
+            for _ in 0..TICK_HZ * 2 {
+                step(&mut b, &inp, &m);
+            }
+            // Round a pillar's face they slide, slowly head on.
+            let mut round = false;
+            m.each_solid_in((b.pos.x - 1.0, b.pos.z - 1.0), (b.pos.x + 1.0, b.pos.z + 1.0), |s| {
+                round |= !matches!(s.shape, Shape::Ramp { .. })
+            });
+            if round {
+                continue;
+            }
+            let (s, c) = sim::geom::yaw_sincos(inp.yaw);
+            let free = |dx: f32, dz: f32| {
+                let (px, pz) = (b.pos.x + dx, b.pos.z + dz);
+                m.inside(px, pz, BODY_R) == (px, pz)
+                    && !m.occupied(px, pz, BODY_R - 0.01, b.pos.y + 0.01, b.pos.y + BODY_H)
+            };
+            let on = |of: f32| if of < 0.0 { -0.2 } else { 0.2 };
+            let ahead = (fabs(c) > 0.3 && free(on(c), 0.0)) || (fabs(s) > 0.3 && free(0.0, on(s)));
+            assert!(
+                !b.grounded || b.vel.flat().len() > 0.5 || !ahead,
+                "{}: stopped with room ahead at {:?}, facing {} from ({x}, {y}, {z})",
+                m.name,
+                b.pos,
+                inp.yaw
+            );
+        }
+    }
+}
+
+/// Nor does anybody jumping beside a wall: where its boxes stand one on
+/// another, flush, a head the grid had left a hair inside the lower met the
+/// upper's bottom and came down again. On Cloudbreak, one jump against a wall
+/// in seven.
+#[test]
+fn nobody_jumping_by_a_wall_stops_on_its_seam() {
+    use sim::geom::V3;
+    use sim::input::JUMP;
+    use sim::movement::{step, Body};
+    for m in ALL.iter().map(|d| d.build()) {
+        let mut n = 0xD1B5_4A32u32 ^ m.id as u32;
+        let mut next = |of: f32| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            (n >> 8) as f32 / (1 << 24) as f32 * of
+        };
+        let (mut jumps, mut tries) = (0, 0);
+        while jumps < 200 && tries < 60_000 {
+            tries += 1;
+            let (x, z) = (m.lo.0 + next(m.hi.0 - m.lo.0), m.lo.1 + next(m.hi.1 - m.lo.1));
+            let y = m.floor(x, z, BODY_R, m.ground(x, z) + next(8.0));
+            if blocked(&m, x, z, y, BODY_R) || !m.occupied(x, z, 1.0, y + STEP, y + BODY_H) {
+                continue;
+            }
+            // Up against it, and up.
+            let mut b = Body {
+                pos: V3::new(x, y, z),
+                grounded: true,
+                ..Body::default()
+            };
+            let mut inp = Input {
+                yaw: next(65536.0) as u16,
+                mz: 127,
+                ..Input::default()
+            };
+            for _ in 0..TICK_HZ / 2 {
+                step(&mut b, &inp, &m);
+            }
+            let p = b.pos;
+            if !b.grounded || !m.occupied(p.x, p.z, BODY_R + 0.02, p.y + STEP, p.y + BODY_H) {
+                continue;
+            }
+            jumps += 1;
+            (inp.mz, inp.buttons) = (0, JUMP);
+            loop {
+                let up = b.vel.y;
+                step(&mut b, &inp, &m);
+                inp.buttons = 0;
+                if b.vel.y > 0.0 {
+                    continue;
+                }
+                // At the top of it, or under something.
+                let head = b.pos.y + b.height();
+                let over = m.ceiling(b.pos.x, b.pos.z, BODY_R - 0.02, head - 0.02);
+                assert!(
+                    up < 1.0 || over - head < 0.1,
+                    "{}: a jump from {p:?} stopped by nothing at {:?}",
+                    m.name,
+                    b.pos
+                );
+                break;
+            }
+        }
+        assert!(jumps >= 50, "{}: only {jumps} jumps by a wall", m.name);
+    }
+}
+
+/// Whoever runs, jumps and tucks about beside a curved wall, the keys at
+/// random and a blast at the feet now and then, is never moved through
+/// anything, and never out from under Chrysalis' vault. Its walls bulge, as
+/// Dry Fork's bunkers' do, and whoever came down on a bulge stepping off it
+/// was thrown out of the wall's far side: outside, or under the main deck,
+/// where nobody could follow.
+#[test]
+fn nobody_goes_through_a_wall() {
+    use sim::geom::V3;
+    use sim::input::{CROUCH, JUMP};
+    use sim::movement::{step, Body};
+    use sim::rng::Pcg32;
+    let up = V3::new(0.0, 1.0, 0.0);
+    for m in ALL.iter().map(|d| d.build()) {
+        let curved: Vec<_> = m.solids.iter().filter(|s| s.is_profile()).collect();
+        let hull = m.id == 6;
+        for n in 0..if curved.is_empty() { 0 } else { 100 } {
+            let mut r = Pcg32::new(n, m.id as u64);
+            // Somewhere to stand within a metre and a half of one.
+            let c = curved[r.next_u32() as usize % curved.len()].bounds();
+            let k = r.next_u32();
+            let x = c.min.x - 1.5 + (c.max.x - c.min.x + 3.0) * ((k & 255) as f32 / 255.0);
+            let z = c.min.z - 1.5 + (c.max.z - c.min.z + 3.0) * ((k >> 8 & 255) as f32 / 255.0);
+            let pos = V3::new(x, m.floor(x, z, BODY_R, c.max.y), z);
+            if m.inside(x, z, BODY_R) != (x, z)
+                || blocked(&m, x, z, pos.y, BODY_R)
+                || (hull && (pos.y < 3.0 || m.ray(pos + up * EYE, up, 99.0) >= 99.0))
+            {
+                continue;
+            }
+            let mut b = Body {
+                pos,
+                grounded: true,
+                ..Body::default()
+            };
+            let mut inp = Input::default();
+            for t in 0..TICK_HZ * 12 {
+                let k = r.next_u32();
+                if t % 24 == 0 {
+                    inp = Input {
+                        yaw: k as u16,
+                        mz: if k >> 16 & 7 == 0 { 0 } else { 127 },
+                        mx: [0, 0, 127, -127][(k >> 19 & 3) as usize],
+                        buttons: [0, JUMP, CROUCH, JUMP | CROUCH][(k >> 21 & 3) as usize],
+                        ..Input::default()
+                    };
+                } else if k.is_multiple_of(TICK_HZ * 6) {
+                    let side = |k: u32| (k & 255) as f32 / 255.0 - 0.5;
+                    b.vel = b.vel + V3::new(side(k >> 8), 0.8, side(k >> 16)) * BLAST_PUSH;
+                    b.grounded = false;
+                }
+                let was = b.pos + up * (b.height() * 0.5);
+                step(&mut b, &inp, &m);
+                if b.pos.y < m.void {
+                    break;
+                }
+                // The way its middle went, on the level.
+                let way = V3::new(b.pos.x - was.x, 0.0, b.pos.z - was.z);
+                let went = way.len();
+                assert!(
+                    went < 1.0,
+                    "{}: body {n} thrown {went} m in tick {t}, from {was:?}",
+                    m.name
+                );
+                let hit = if went > 0.0 {
+                    m.ray(was, way * (1.0 / went), went)
+                } else {
+                    0.0
+                };
+                assert!(
+                    hit == 0.0 || hit >= went,
+                    "{}: body {n} went {went} m through something at tick {t}, from {was:?} to {:?}",
+                    m.name,
+                    b.pos
+                );
+                assert!(
+                    !hull || m.ray(b.eye(), up, 99.0) < 99.0,
+                    "body {n} is out of the hull at tick {t}: {:?}",
+                    b.pos
+                );
+            }
+        }
+    }
+}
+
+/// Ways through Chrysalis that a search found, each a body and the keys it
+/// held: its middle goes through nothing on them now.
+#[test]
+fn the_ways_found_through_chrysalis_are_shut() {
+    use sim::geom::V3;
+    use sim::input::CROUCH;
+    use sim::movement::{step, Body};
+    let m = by_id(6).unwrap();
+    let up = V3::new(0.0, 1.0, 0.0);
+    for (way, pos, vel, tucked, yaw, buttons) in [
+        (
+            "under red's back ramp, whose edge and the room's wall push either way",
+            V3::new(-21.0615, 1.2158, -4.209),
+            V3::new(3.2363, 0.5654, -2.8213),
+            false,
+            32383,
+            0,
+        ),
+        (
+            "thrown up where the vault meets a half dome",
+            V3::new(9.3486, 15.1963, 9.4141),
+            V3::new(8.083, 8.7607, 9.3613),
+            false,
+            5493,
+            CROUCH,
+        ),
+        (
+            "legs let down a hair under the top of a tank",
+            V3::new(-18.6064, 11.5996, 16.543),
+            V3::new(-3.3887, -3.6914, -1.6875),
+            true,
+            23539,
+            0,
+        ),
+    ] {
+        let mut b = Body {
+            pos,
+            vel,
+            grounded: false,
+            crouched: tucked,
+            duck: if tucked { CROUCH_TICKS } else { 0 },
+        };
+        let inp = Input {
+            yaw,
+            mz: 127,
+            buttons,
+            ..Input::default()
+        };
+        for t in 0..TICK_HZ / 4 {
+            let was = b.pos + up * (b.height() * 0.5);
+            step(&mut b, &inp, &m);
+            let level = V3::new(b.pos.x - was.x, 0.0, b.pos.z - was.z);
+            let went = level.len();
+            assert!(
+                went == 0.0 || m.ray(was, level * (1.0 / went), went) >= went,
+                "{way}: through something at tick {t}, from {was:?} to {:?}",
+                b.pos
+            );
+        }
+    }
+}
+
+/// Nobody lies for good on ground too steep to stand on, neither standing
+/// nor able to jump. The corners of Pithead's halls, over the rock's cut
+/// ones, the notch between Icefall's snow shed and the mountain and the one
+/// where Cloudbreak's north walk turns kept whoever fell in; and wherever two
+/// steep faces met, one the grid had left a hair under the ground hung there.
+#[test]
+fn nobody_lies_for_good_on_steep_ground() {
+    use sim::geom::V3;
+    use sim::input::JUMP;
+    use sim::movement::{step, Body};
+    let mut falls = 0;
+    for d in ALL.iter().filter(|d| d.terrain.is_some()) {
+        let m = d.build();
+        let mut spots = Vec::new();
+        // Down against every wall's faces, each tenth of a metre.
+        for w in m.boxes.iter().copied().chain(m.solids.iter().map(|s| s.bounds())) {
+            let r = BODY_R + 0.01;
+            let (x0, x1, z0, z1) = (w.min.x - r, w.max.x + r, w.min.z - r, w.max.z + r);
+            let along_x = (0..=((x1 - x0) * 10.0) as i32).flat_map(|k| [z0, z1].map(|z| (x0 + k as f32 * 0.1, z)));
+            let along_z = (0..=((z1 - z0) * 10.0) as i32).flat_map(|k| [x0, x1].map(|x| (x, z0 + k as f32 * 0.1)));
+            let beside = |&(x, z): &(f32, f32)| (w.min.y..w.max.y).contains(&(m.ground(x, z) + STEP));
+            spots.extend(along_x.chain(along_z).filter(beside));
+        }
+        // And all over an arena, each quarter (a big map's mountains have
+        // notches of their own, where only a flier gets).
+        if !d.big() {
+            let (nx, nz) = ((m.hi.0 - m.lo.0) as i32 * 4, (m.hi.1 - m.lo.1) as i32 * 4);
+            let at = |i: i32, k: i32| (m.lo.0 + i as f32 * 0.25, m.lo.1 + k as f32 * 0.25);
+            spots.extend((1..nx).flat_map(|i| (1..nz).map(move |k| at(i, k))));
+        }
+        // Whether it stands, or is lost to the void, within `ticks`.
+        let away = |b: &mut Body, inp: &Input, ticks: u32| {
+            (0..ticks).any(|_| {
+                step(b, inp, &m);
+                b.grounded || b.pos.y < m.void
+            })
+        };
+        for (x, z) in spots {
+            let y = m.ground(x, z) + 0.02;
+            if m.ground_normal(x, z).y >= WALK_NY
+                || y < m.void
+                || m.inside(x, z, BODY_R) != (x, z)
+                || blocked(&m, x, z, y, BODY_R)
+            {
+                continue;
+            }
+            falls += 1;
+            let mut b = Body {
+                pos: V3::new(x, y, z),
+                ..Body::default()
+            };
+            if away(&mut b, &Input::default(), TICK_HZ * 2) {
+                continue;
+            }
+            let out = (0..16u32).any(|k| {
+                let inp = Input {
+                    yaw: (k * 8192) as u16,
+                    mz: 127,
+                    buttons: if k < 8 { 0 } else { JUMP },
+                    ..Input::default()
+                };
+                let mut b = b;
+                away(&mut b, &inp, TICK_HZ * 2)
+            });
+            assert!(out, "{}: nobody gets out of {:?}", m.name, b.pos);
+        }
+    }
+    assert!(falls >= 2000, "only {falls} falls tried");
 }

@@ -59,7 +59,7 @@ use super::fill;
 const CELL_M: f32 = 0.4;
 /// How far over its floor the sheet lies, and how far over it a vertex
 /// looks from, metres.
-const LIFT_M: f32 = 0.008;
+pub(super) const LIFT_M: f32 = 0.008;
 const EYE_M: f32 = 0.06;
 /// A vertex looks from four places this far round it, metres, a share of
 /// its looks from each: one standing on a box's own face would see all of

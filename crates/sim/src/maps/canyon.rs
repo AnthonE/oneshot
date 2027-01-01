@@ -13,6 +13,7 @@ use crate::terrain::TerrainDef;
 pub const DEF: Def = Def {
     id: 3,
     name: "Dry Fork",
+    by: "",
     practice: false,
     modes: 72,
     lo: (-170.0, -78.0),

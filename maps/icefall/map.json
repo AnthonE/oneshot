@@ -169,6 +169,12 @@
       ]
     },
     {
+      "name": "a floor in the notch behind the shed, between its wall and the mountain: whoever fell in off the roof lay against the slope and could not get out",
+      "boxes": [
+        [-42, 2.5, -130, 42, 6.2, -128.5, "hidden"]
+      ]
+    },
+    {
       "name": "rock on the ice, its shores and the perch",
       "mirror": true,
       "boxes": [

@@ -126,6 +126,13 @@
       ]
     },
     {
+      "name": "a floor in the crevice where the north walk turns, between its two walls and the lip: it is paved over to the eye, and whoever stopped there sank to the neck and was held for good",
+      "mirror": true,
+      "boxes": [
+        [-11.2, -1.8, 18.9, -10, 0.1, 20.1, "hidden"]
+      ]
+    },
+    {
       "name": "the south walk: a walk below the lip, on corbels, from red's south spawn up to the point",
       "mirror": true,
       "boxes": [

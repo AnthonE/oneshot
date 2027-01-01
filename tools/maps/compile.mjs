@@ -16,6 +16,8 @@
 //   id        u8, what the wire and replays name it by (0..254)
 //   name      shown on the page
 //   about     a sentence
+//   by        whose map it is, as they'd have it written (a contributor's):
+//             under its name on the loading screen. None: ours
 //   bounds    [x0, x1, z0, z1]: where fighters can be (the walls stand
 //             outside it, as boxes like any other, or as the terrain)
 //   void      y: below it there is nothing to stand on (sim::map::Map::void):
@@ -178,7 +180,9 @@ export const LOOKS = ['wall', 'block', 'trim', 'red', 'blue', 'dark', 'rock', 'h
   // hull's grey or a side's paint, and ribbed sheet (cargo).
   'plating', 'panel', 'panel_red', 'panel_blue', 'ribbed',
   // A shed's inner sheet (Pithead's shaft houses): ribbed, painted, its tone the kit's.
-  'lining'];
+  'lining',
+  // Plain white paint, as `trim` is plain yellow (Tidegate's tide gauges).
+  'white'];
 /** sim::arms, by the names map.json uses. */
 export const WEAPONS = { ar: 'AR', br: 'BR', magnum: 'MAGNUM', sniper: 'SNIPER', shotgun: 'SHOTGUN', rocket: 'ROCKET', smg: 'SMG', sword: 'SWORD',
   carbine: 'CARBINE', beam_rifle: 'BEAM_RIFLE', ion_rifle: 'ION_RIFLE', ion_pistol: 'ION_PISTOL', shards: 'SHARDS',
@@ -359,6 +363,8 @@ export function compile(spec, where = 'map.json') {
   const fail = (s) => { throw new Error(`${where}: ${s}`); };
   if (!Number.isInteger(spec.id) || spec.id < 0 || spec.id > 254) fail('id: 0 to 254');
   if (typeof spec.name !== 'string' || !spec.name) fail('no name');
+  // What the loading screen's font can draw, and short enough to stand on one line of a phone's.
+  if (spec.by !== undefined && !(typeof spec.by === 'string' && /^[!-~]([ -~]{0,37}[!-~])?$/.test(spec.by))) fail('by: a name of 1 to 39 plain characters');
   const [bx0, bx1, bz0, bz1] = spec.bounds || fail('no bounds: [x0, x1, z0, z1]');
   if (!(bx0 < bx1 && bz0 < bz1)) fail('bounds: [x0, x1, z0, z1]');
   const inside = (x, z, what) => { if (!(x >= bx0 && x <= bx1 && z >= bz0 && z <= bz1)) fail(`${what} at ${x}, ${z} is out of bounds`); };
@@ -584,7 +590,7 @@ export function compile(spec, where = 'map.json') {
   // Profile solids are a table of their own, after the others in the sim.
   const profiles = solids.filter(isCurve), dressProfiles = dressSolids.filter(isCurve);
   return {
-    id: spec.id, name: spec.name, about: spec.about || '', practice: !!spec.practice, modes, light, lo: [bx0, bz0], hi: [bx1, bz1],
+    id: spec.id, name: spec.name, by: spec.by ?? '', about: spec.about || '', practice: !!spec.practice, modes, light, lo: [bx0, bz0], hi: [bx1, bz1],
     void: spec.void ?? null, boxes,
     solids: solids.filter((s) => !isCurve(s)), profiles, spawns, pads, roam, terrain, launchers, vehicles, flags, siege, dress,
     dressSolids: dressSolids.filter((s) => !isCurve(s)), dressProfiles, rocks,
@@ -1476,6 +1482,7 @@ export function rust(m, src) {
   L.push('pub const DEF: Def = Def {');
   L.push(`    id: ${m.id},`);
   L.push(`    name: ${JSON.stringify(m.name)},`);
+  L.push(`    by: ${JSON.stringify(m.by)},`);
   L.push(`    practice: ${m.practice},`);
   L.push(`    modes: ${m.modes},`);
   L.push(`    lo: (${lit(m.lo[0])}, ${lit(m.lo[1])}),`);

@@ -335,6 +335,14 @@
       ]
     },
     {
+      "name": "where the vault meets each half dome: it carries on a metre past the line, and a flat lid lies within its thickness. A body thrown up fast there was put out past the end of one into the other, and went up between them onto the roof",
+      "mirror": true,
+      "boxes": [
+        {"vault": [-11,-19.3,-9,19.3], "along": "x", "spring": 12.5, "crown": 18, "roof": 18.5, "look": "hidden"},
+        [-12,18,-19.1,-8,18.5,19.1, "hidden"]
+      ]
+    },
+    {
       "name": "the half domes over the ends",
       "mirror": true,
       "boxes": [
@@ -560,6 +568,14 @@
       "boxes": [
         {"pipe": [-20.171,13.497], "angle": 217, "length": 18.224, "r": 1.7, "y": 9.9, "look": "alien"},
         {"pipe": [-20.171,-13.497], "angle": 323, "length": 18.224, "r": 1.7, "y": 9.9, "look": "alien"}
+      ]
+    },
+    {
+      "name": "the tanks' backs: shut against the wall, nobody falls in behind one, and too steep along the front to get onto from the gallery's rail",
+      "mirror": true,
+      "boxes": [
+        {"sweep": [-20.171,13.497], "angle": 217, "length": 18.224, "profile": [[-2.4,9,11.6], [0,9,11.6], [0.95,9,11.42], [1.5,9.6,10.6]], "look": "hidden"},
+        {"sweep": [-20.171,-13.497], "angle": 323, "length": 18.224, "profile": [[-2.4,9,11.6], [0,9,11.6], [0.95,9,11.42], [1.5,9.6,10.6]], "look": "hidden"}
       ]
     },
     {
