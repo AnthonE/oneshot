@@ -7,6 +7,7 @@ pub mod canyon;
 pub mod chrysalis;
 pub mod cistern;
 pub mod cloudbreak;
+pub mod hairpin;
 pub mod icefall;
 pub mod kilnrun;
 pub mod kitewake;
@@ -21,7 +22,7 @@ pub mod tidegate;
 pub use crate::map::Def;
 
 /// Every map, in id order.
-pub const ALL: [&Def; 16] = [
+pub const ALL: [&Def; 17] = [
     &proving_grounds::DEF,
     &overpass::DEF,
     &cistern::DEF,
@@ -38,4 +39,5 @@ pub const ALL: [&Def; 16] = [
     &kilnrun::DEF,
     &kitewake::DEF,
     &spindle::DEF,
+    &hairpin::DEF,
 ];
