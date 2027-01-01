@@ -1,6 +1,7 @@
 //! The maps, from `maps/*/map.json` by `tools/maps/compile.mjs`. Generated:
 //! run the compiler, never edit by hand.
 
+pub mod bellglass;
 pub mod bulkhead;
 pub mod canyon;
 pub mod chrysalis;
@@ -16,7 +17,7 @@ pub mod tidegate;
 pub use crate::map::Def;
 
 /// Every map, in id order.
-pub const ALL: [&Def; 11] = [
+pub const ALL: [&Def; 12] = [
     &proving_grounds::DEF,
     &overpass::DEF,
     &cistern::DEF,
@@ -28,4 +29,5 @@ pub const ALL: [&Def; 11] = [
     &pithead::DEF,
     &icefall::DEF,
     &tidegate::DEF,
+    &bellglass::DEF,
 ];
