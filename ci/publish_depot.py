@@ -56,6 +56,29 @@ def ssh(host: str | None, script: str) -> str:
     return run(["ssh", "-o", "BatchMode=yes", host, script]).stdout.strip()
 
 
+def notarize(host: str | None, digest: str | None, platform: str, build: str) -> None:
+    if not digest:
+        sys.exit("publish: the manifest gave no digest to notarize")
+    label, memo = f"{SLUG}-{platform}", f"{SLUG} {build} {platform} depot"
+    print(f"== notarize · {digest} as {label}")
+    send = (
+        "set -a; . /data/apps/secrets/keys.env; set +a; "
+        'POOL="${ELO_RH_RPC_POOL:-$SCRY_RH_RPC_POOL}"; RPC=""; '
+        'for u in $(printf %s "$POOL" | tr "," " "); do '
+        '  [ "$(~/.foundry/bin/cast chain-id --rpc-url "$u" 2>/dev/null)" = 4663 ] && { RPC=$u; break; }; '
+        "done; "
+        '[ -n "$RPC" ] || { echo "no reachable 4663 endpoint in ELO_RH_RPC_POOL" >&2; exit 1; }; '
+        f"~/.foundry/bin/cast send {NOTARY} 'notarize(bytes32,string,string)' {shlex.quote(digest)} "
+        f"{shlex.quote(label)} {shlex.quote(memo)} --rpc-url \"$RPC\" --private-key \"$PRIVATE_KEY\" --json"
+    )
+    out = ssh(host, send)
+    try:
+        t = json.loads(out.splitlines()[-1])
+        print(f"   tx {t.get('transactionHash')} status {t.get('status')}")
+    except (json.JSONDecodeError, IndexError):
+        print("   " + out)
+
+
 def refuse_wire_mismatch(url: str, strand: bool) -> None:
     src = (depot.ROOT / "crates/proto/src/lib.rs").read_text()
     want = int(re.search(r"pub const PROTO_VER: u16 = (\d+)", src).group(1))
@@ -161,26 +184,14 @@ def main() -> int:
     print(f"   ok: {a.platform} → {build}, digest {digest}")
 
     if a.notarize:
-        if not digest:
-            sys.exit("publish: the manifest gave no digest to notarize")
-        label, memo = f"{SLUG}-{a.platform}", f"{SLUG} {build} {a.platform} depot"
-        print(f"== notarize · {digest} as {label}")
-        send = (
-            "set -a; . /data/apps/secrets/keys.env; set +a; "
-            'POOL="${ELO_RH_RPC_POOL:-$SCRY_RH_RPC_POOL}"; RPC=""; '
-            'for u in $(printf %s "$POOL" | tr "," " "); do '
-            '  [ "$(~/.foundry/bin/cast chain-id --rpc-url "$u" 2>/dev/null)" = 4663 ] && { RPC=$u; break; }; '
-            "done; "
-            '[ -n "$RPC" ] || { echo "no reachable 4663 endpoint in ELO_RH_RPC_POOL" >&2; exit 1; }; '
-            f"~/.foundry/bin/cast send {NOTARY} 'notarize(bytes32,string,string)' {shlex.quote(digest)} "
-            f"{shlex.quote(label)} {shlex.quote(memo)} --rpc-url \"$RPC\" --private-key \"$PRIVATE_KEY\" --json"
-        )
-        out = ssh(host, send)
+        # Nothing in an install reads the chain. A note that doesn't go must not
+        # stop a release with one platform out and the other on a build the new
+        # server refuses.
         try:
-            t = json.loads(out.splitlines()[-1])
-            print(f"   tx {t.get('transactionHash')} status {t.get('status')}")
-        except (json.JSONDecodeError, IndexError):
-            print("   " + out)
+            notarize(host, digest, a.platform, build)
+        except SystemExit as e:
+            print(f"   !! not sealed on chain: {e}\n"
+                  f"      again, any time: ci/publish_depot.py --platform {a.platform} --no-build --notarize")
     print("\nDONE")
     return 0
 
