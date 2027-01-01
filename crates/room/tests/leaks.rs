@@ -22,7 +22,8 @@ use sim::consts::{MAX_FIGHTERS, SHARE_FULL, SIEGE_NODES, TICK_HZ};
 use sim::events::Kind as Ev;
 use sim::fighter::Fighter;
 use sim::geom::V3;
-use sim::map::Map;
+use sim::map::{Def, Map};
+use sim::maps::ALL;
 use sim::world::{Phase, Rules};
 
 const SALT: (u64, u64) = (0x5a17_0123_4567_89ab, 0xfeed_beef_cafe_d00d);
@@ -645,78 +646,46 @@ fn nothing_a_client_should_not_know_reaches_it_on_any_map() {
     // A Big Team map is not gated at four seats or eight: across it they meet
     // too seldom in two minutes for the gate to mean anything. Big Team's
     // gates below play it with sixteen.
-    for d in sim::maps::ALL.iter().filter(|d| !d.big()) {
-        for rules in [Rules::doubles(), Rules::ffa()] {
-            gate(
-                d.build(),
-                Rules {
-                    score_limit: 25,
-                    time_limit_ms: 120_000,
-                    ..rules
-                },
-            );
-        }
+    for rules in [Rules::doubles(), Rules::ffa()] {
+        let rules = Rules {
+            score_limit: 25,
+            time_limit_ms: 120_000,
+            ..rules
+        };
+        gates(|d| !d.big(), rules, room::SNAP_EVERY);
     }
 }
 
 #[test]
 fn nothing_a_client_should_not_know_reaches_it_in_big_team() {
-    for d in sim::maps::ALL {
-        gate(
-            d.build(),
-            Rules {
-                score_limit: 60,
-                time_limit_ms: 120_000,
-                ..Rules::big_team()
-            },
-        );
-    }
+    gates(|_| true, big_team(), room::SNAP_EVERY);
 }
 
 #[test]
 fn nothing_a_client_should_not_know_reaches_it_at_a_slower_snapshot_rate() {
     // A mode given its own rate (the server's `--big-snapshot-hz`): fog
     // holds a pair as many snapshots, never longer than it could be seen.
-    for d in sim::maps::ALL.iter().filter(|d| d.big()) {
-        gate_at(
-            d.build(),
-            Rules {
-                score_limit: 60,
-                time_limit_ms: 120_000,
-                ..Rules::big_team()
-            },
-            4,
-        );
-    }
+    gates(|d| d.big(), big_team(), 4);
 }
 
 #[test]
 fn nothing_a_client_should_not_know_reaches_it_in_ctf() {
-    let mut drops = 0;
-    for d in sim::maps::ALL.iter().filter(|d| d.flags.len() == 2) {
-        drops += gate(
-            d.build(),
-            Rules {
-                time_limit_ms: 120_000,
-                ..Rules::ctf()
-            },
-        );
-    }
+    let rules = Rules {
+        time_limit_ms: 120_000,
+        ..Rules::ctf()
+    };
+    let drops = gates(|d| d.flags.len() == 2, rules, room::SNAP_EVERY);
     // Over them all: eight on a map as big as Icefall may see none lie.
     assert!(drops > 100, "only {drops} drops sent to check");
 }
 
 #[test]
 fn nothing_a_client_should_not_know_reaches_it_in_siege() {
-    for d in sim::maps::ALL.iter().filter(|d| d.siege.len() == SIEGE_NODES) {
-        gate(
-            d.build(),
-            Rules {
-                time_limit_ms: 120_000,
-                ..Rules::siege()
-            },
-        );
-    }
+    let rules = Rules {
+        time_limit_ms: 120_000,
+        ..Rules::siege()
+    };
+    gates(|d| d.siege.len() == SIEGE_NODES, rules, room::SNAP_EVERY);
 }
 
 #[test]
@@ -728,6 +697,27 @@ fn nothing_a_client_should_not_know_reaches_it_in_gun_game() {
             ..Rules::gun_game()
         },
     );
+}
+
+/// Two minutes of Big Team, for the gates.
+fn big_team() -> Rules {
+    Rules {
+        score_limit: 60,
+        time_limit_ms: 120_000,
+        ..Rules::big_team()
+    }
+}
+
+/// [`gate_at`] on each map that is `of` the kind, side by side: what they
+/// count, between them.
+fn gates(of: fn(&Def) -> bool, rules: Rules, every: u32) -> usize {
+    std::thread::scope(|on| {
+        let maps = ALL.into_iter().filter(|d| of(d));
+        let all: Vec<_> = maps
+            .map(|d| on.spawn(move || gate_at(d.build(), rules, every)))
+            .collect();
+        all.into_iter().map(|g| g.join().expect("its gate")).sum()
+    })
 }
 
 /// One match of `rules` on `map`, the person in the first seat, checked
