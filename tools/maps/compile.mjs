@@ -27,8 +27,12 @@
 //   modes     ["doubles", "ffa", ...]: the rotations it is played in (casual,
 //             duel, doubles, ffa, gun_game, cup, big_team, ctf, siege,
 //             team_slayer); none: by its size (Big Team on a big map, the
-//             rest on an arena). `practice` keeps it out of all of them (a
-//             new map: a private match picks it)
+//             rest on an arena)
+//   community true or false, always said: true, it is in none of the
+//             rotations, a private match picks it (the party tab, with `by`)
+//             or a server's --map; false, it is in those `modes` names
+//   practice  true: in none either, and everyone has all the grenades they
+//             can carry (the Range)
 //   mirror    "x": everything marked "mirror" is placed again at -x, red
 //             swapped for blue; "xz": also at -z, and at -x -z; "turn":
 //             again at -x -z only, a half turn about the middle (a pinwheel)
@@ -93,7 +97,8 @@
 //             lm, mirror: bool }], floor: look, sea: y, sky: name }: drawing
 //             only (sim::map::LightDef). ev100 0 is the client's noon; sun and
 //             fill scale its sun and sky fill; `sea` is the water's surface
-//             (the client draws it there; the sim never reads it); `sky` is
+//             (the client draws it there; the sim never reads it), or the
+//             cloud's under a map with a `void`; `sky` is
 //             the hour and the weather, one that is over a map of ours:
 //               noon      a clear day: The Range (and a new map naming none)
 //               desert    a dusty afternoon: Dry Fork
@@ -372,12 +377,24 @@ function images(mode) {
   throw new Error(`mirror "${mode}": "x", "xz" or "turn"`);
 }
 
+/** What a map.json may say, and its `light`. */
+const SAYS = ['id', 'name', 'by', 'community', 'practice', 'about', 'bounds', 'void', 'modes', 'mirror', 'prefabs', 'structures', 'spawns', 'pads', 'roam',
+  'terrain', 'rocks', 'launchers', 'vehicles', 'flag', 'siege', 'callouts', 'light'];
+const LIGHT_SAYS = ['ev100', 'sun', 'fill', 'lamps', 'floor', 'sea', 'sky'];
+
 export function compile(spec, where = 'map.json') {
   const fail = (s) => { throw new Error(`${where}: ${s}`); };
+  for (const [o, says, at] of [[spec, SAYS, ''], [spec.light || {}, LIGHT_SAYS, 'light.']]) {
+    for (const k of Object.keys(o)) if (!says.includes(k)) fail(`${at}${k}: no such word here (${says.join(', ')})`);
+  }
   if (!Number.isInteger(spec.id) || spec.id < 0 || spec.id > 254) fail('id: 0 to 254');
   if (typeof spec.name !== 'string' || !spec.name) fail('no name');
   // What the loading screen's font can draw, and short enough to stand on one line of a phone's.
   if (spec.by !== undefined && !(typeof spec.by === 'string' && /^[!-~]([ -~]{0,37}[!-~])?$/.test(spec.by))) fail('by: a name of 1 to 39 plain characters');
+  // Said, never left to a default: a map that is not finished would go into public matches without a word.
+  if (typeof spec.community !== 'boolean') fail('community: true (a private match picks it, no public one does) or false (public matches are played on it)');
+  if (spec.community && !spec.by) fail('community: needs "by", whose map it is');
+  for (const k of ['name', 'about']) if (/[\r\n\u2028\u2029]/.test(spec[k] ?? '')) fail(`${k}: one line`);
   const [bx0, bx1, bz0, bz1] = spec.bounds || fail('no bounds: [x0, x1, z0, z1]');
   if (!(bx0 < bx1 && bz0 < bz1)) fail('bounds: [x0, x1, z0, z1]');
   const inside = (x, z, what) => { if (!(x >= bx0 && x <= bx1 && z >= bz0 && z <= bz1)) fail(`${what} at ${x}, ${z} is out of bounds`); };
@@ -603,7 +620,7 @@ export function compile(spec, where = 'map.json') {
   // Profile solids are a table of their own, after the others in the sim.
   const profiles = solids.filter(isCurve), dressProfiles = dressSolids.filter(isCurve);
   return {
-    id: spec.id, name: spec.name, by: spec.by ?? '', about: spec.about || '', practice: !!spec.practice, modes, light, lo: [bx0, bz0], hi: [bx1, bz1],
+    id: spec.id, name: spec.name, by: spec.by ?? '', about: spec.about || '', community: spec.community, practice: !!spec.practice, modes, light, lo: [bx0, bz0], hi: [bx1, bz1],
     void: spec.void ?? null, boxes,
     solids: solids.filter((s) => !isCurve(s)), profiles, spawns, pads, roam, terrain, launchers, vehicles, flags, siege, dress,
     dressSolids: dressSolids.filter((s) => !isCurve(s)), dressProfiles, rocks,
@@ -1496,6 +1513,7 @@ export function rust(m, src) {
   L.push(`    id: ${m.id},`);
   L.push(`    name: ${JSON.stringify(m.name)},`);
   L.push(`    by: ${JSON.stringify(m.by)},`);
+  L.push(`    community: ${m.community},`);
   L.push(`    practice: ${m.practice},`);
   L.push(`    modes: ${m.modes},`);
   L.push(`    lo: (${lit(m.lo[0])}, ${lit(m.lo[1])}),`);

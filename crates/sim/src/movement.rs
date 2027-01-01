@@ -282,8 +282,30 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     }
 
     let reach = p.y + if b.grounded { STEP } else { 0.01 };
-    let floor = map.floor_with(p.x, p.z, SIDE, reach, p.y + STEP);
-    let ceil = map.ceiling(p.x, p.z, SIDE, hi);
+    let under = |x: f32, z: f32| {
+        let floor = map.floor_with(x, z, SIDE, reach, p.y + STEP);
+        (floor, map.ceiling(x, z, SIDE, hi))
+    };
+    let (mut floor, mut ceil) = under(p.x, p.z);
+    // Whether the ground there, up from here, puts the head into what is over
+    // it, by any hair: a jump from there looks for a ceiling over the head.
+    // Looked for from a little under it ([`HEAD_IN`]), as it may be in already.
+    let low = |x: f32, z: f32, floor: f32| {
+        floor > p.y && floor == map.ground(x, z) && quant_up(floor) + h > map.ceiling(x, z, SIDE, hi - HEAD_IN)
+    };
+    if map.terrain.is_some() && low(p.x, p.z, floor) {
+        // Up a bank to where the head no longer fits (under a bridge the bank
+        // climbs to): a wall, slid along like any.
+        let fits = |&(x, z): &(f32, f32)| !low(x, z, under(x, z).0);
+        let (x, z) = [(p.x, b.pos.z), (b.pos.x, p.z)]
+            .into_iter()
+            .find(fits)
+            .unwrap_or((b.pos.x, b.pos.z));
+        v.x = if x == p.x { v.x } else { 0.0 };
+        v.z = if z == p.z { v.z } else { 0.0 };
+        (p.x, p.z) = (x, z);
+        (floor, ceil) = under(x, z);
+    }
     let mut ny = p.y + v.y * DT;
     if ny + h > ceil {
         // On the grid below it: rounded to the nearest, a head stopped at a
@@ -408,6 +430,8 @@ pub(crate) fn sweep(
 /// Far more than the grid's half step (1/2048 m), far less than a tick's
 /// travel at a walk.
 const FACE_EPS: f32 = 0.01;
+/// How far into what is over it a head may be, and have it over it still.
+const HEAD_IN: f32 = 0.1;
 
 /// A body's width to what stands across its way, over its head and under its
 /// feet: a hair under [`BODY_R`], or one the grid, or a push off a slope's
@@ -525,6 +549,7 @@ mod tests {
     fn open() -> Map {
         crate::map::Def {
             id: 252,
+            community: false,
             practice: true,
             modes: 0,
             name: "open",
@@ -808,6 +833,7 @@ mod tests {
             id: 254,
             name: "cliff",
             by: "",
+            community: false,
             practice: true,
             modes: 0,
             lo: (0.5, 0.5),
@@ -881,6 +907,31 @@ mod tests {
         assert!(b.grounded);
     }
 
+    /// Under Caldera's road, where the pit's bank climbs to it: whoever walks
+    /// up there stops at the road as at a wall, never with their head in it,
+    /// nor by a jump from there.
+    #[test]
+    fn a_bank_up_under_a_bridge_ends_where_the_head_does() {
+        let map = crate::maps::caldera::DEF.build();
+        // From under the roads, the service walk and the bays, every way.
+        let from = [(0, 15), (-25, 17), (-25, -1), (-24, -23), (18, -2), (-5, -9), (16, -25)];
+        for ((x, z), turn) in from.into_iter().flat_map(|at| (0..64).map(move |k| (at, k))) {
+            let mut b = standing(&map, x as f32, z as f32);
+            for t in 0..TICK_HZ * 6 {
+                let jump = turn % 2 == 1 && t % 48 == 0;
+                let run = Input {
+                    mz: 127,
+                    yaw: turn / 2 * 2048,
+                    buttons: if jump { JUMP } else { 0 },
+                    ..Input::default()
+                };
+                step(&mut b, &run, &map);
+                let (p, top) = (b.pos, b.pos.y + b.height() - 2.0 * FACE_EPS);
+                assert!(!map.occupied(p.x, p.z, 0.1, p.y, top), "a head in the road at {p:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_slope_too_steep_stops_a_walk_up_it_and_slides_a_body_off() {
         let map = cliff();
@@ -899,6 +950,7 @@ mod tests {
     fn solids() -> Map {
         crate::map::Def {
             id: 253,
+            community: false,
             practice: false,
             modes: 0,
             name: "solids",
@@ -1112,6 +1164,7 @@ mod tests {
     fn with_profiles(profiles: &'static [crate::map::ProfileDef], solids: &'static [(u8, [f32; 8])]) -> Map {
         crate::map::Def {
             id: 251,
+            community: false,
             practice: false,
             modes: 0,
             name: "profiles",

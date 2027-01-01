@@ -59,6 +59,9 @@ struct Seat {
     /// The match session they were in as its match was decided, and are at
     /// the report of: the party's next is theirs too ([`pp::START_NEXT`]).
     stayed: Option<u64>,
+    /// Been to the match of the leader's last start: a later hello of theirs
+    /// isn't that start's.
+    went: bool,
     /// Shown to the party: an Elo Pros id, or none for a guest.
     player: PlayerId,
 }
@@ -117,8 +120,8 @@ pub struct Seating {
     pub private: bool,
     /// A private match's own map, score and clock (`pp::Custom`).
     pub custom: pp::Custom,
-    /// The start is this hello's (within [`START_FRESH`]): a new room may be
-    /// made for it. Past that only the room the party already plays in
+    /// The start is this hello's (within [`START_FRESH`], their first since):
+    /// a new room may be made for it. Past that only the room the party already plays in
     /// takes them (a page reloading back into it); a later PLAY alone is
     /// alone.
     pub fresh: bool,
@@ -466,6 +469,7 @@ impl Parties {
                 playing: PLAYING_NONE,
                 playing_by: None,
                 stayed: None,
+                went: false,
                 player: player_of(&who),
             });
         }
@@ -608,7 +612,7 @@ impl Parties {
                 let now = Instant::now();
                 let told = here.len() as u8;
                 let p = self.parties.get_mut(&code).unwrap();
-                p.seats.iter_mut().for_each(|s| s.stayed = None);
+                p.seats.iter_mut().for_each(|s| (s.stayed, s.went) = (None, false));
                 if p.started.is_some_and(|(m, pr, c, at)| {
                     (m, pr, c) == (mode, private, custom) && now.duration_since(at) < START_AGAIN
                 }) {
@@ -693,7 +697,7 @@ impl Parties {
                 };
                 s.playing_by = set;
                 if set.is_some() {
-                    s.stayed = None;
+                    (s.stayed, s.went) = (None, true);
                 }
                 if s.playing != playing {
                     s.playing = playing;
@@ -826,9 +830,7 @@ impl Parties {
     /// beside them.
     pub fn seating(&self, code: u32, id: &str, mode: u8) -> Option<Seating> {
         let p = self.parties.get(&code)?;
-        if !p.seats.iter().any(|s| s.id == id) {
-            return None;
-        }
+        let went = p.seats.iter().find(|s| s.id == id)?.went;
         if let Some((_, private, custom, at)) = p.started.filter(|s| s.0 == mode) {
             return Some(Seating {
                 code,
@@ -836,7 +838,7 @@ impl Parties {
                 size: p.told.unwrap_or(p.seats.len() as u8).max(1),
                 private,
                 custom,
-                fresh: at.elapsed() < START_FRESH,
+                fresh: !went && at.elapsed() < START_FRESH,
             });
         }
         let on = p.seats.iter().any(|s| s.id != id && s.playing == mode);
@@ -1092,6 +1094,13 @@ mod tests {
         ps.set_playing(&host.id, proto::MODE_FFA, 102);
         let (out, _) = ps.connect(5, Who::guest(), Name::new("four"), code, vec![], t);
         assert_eq!(go(&out, 5), Some((proto::MODE_FFA, true)));
+        // Been to it, the host's next PLAY isn't that start's (the switch off,
+        // they kept landing in the private match for two minutes), till there
+        // is another.
+        let fresh = |ps: &Parties, mode| ps.seating(code, &host.id, mode).unwrap().fresh;
+        assert!(!fresh(&ps, proto::MODE_FFA));
+        ps.act(1, pp::ACT_START, proto::MODE_SIEGE as u32 | pp::START_PRIVATE);
+        assert!(fresh(&ps, proto::MODE_SIEGE));
     }
 
     #[test]

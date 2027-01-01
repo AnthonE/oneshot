@@ -295,7 +295,7 @@ fn every_rotation_has_a_map() {
         (ROT_TEAM_SLAYER, "team slayer"),
     ] {
         assert!(ALL.iter().any(|d| d.plays(rot)), "no map plays {name}");
-        for d in ALL.iter().filter(|d| d.practice) {
+        for d in ALL.iter().filter(|d| !d.public()) {
             assert!(!d.plays(rot), "{} is out of the rotation", d.name);
         }
     }
@@ -378,7 +378,7 @@ fn tidegate_screens_the_starts_and_leaves_the_underpass_clear() {
 /// heap at its base.
 #[test]
 fn a_full_big_team_spreads_over_its_spawns() {
-    for id in [3, 9, 10] {
+    for id in ALL.iter().filter(|d| d.big()).map(|d| d.id) {
         let mut w = World::new(by_id(id).unwrap(), Rules::big_team(), 1, (2, 3));
         for s in 0..MAX_FIGHTERS {
             w.seat(s, (s & 1) as u8);

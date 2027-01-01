@@ -309,7 +309,7 @@ impl Card {
 
 fn pic(map: u8) -> Option<u8> {
     let mut all = sim::maps::ALL.iter();
-    all.any(|d| d.id == map && !d.practice).then_some(map)
+    all.any(|d| d.id == map && d.public()).then_some(map)
 }
 
 struct Wait {

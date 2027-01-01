@@ -2261,7 +2261,8 @@ export function openMoment(o) {
       console.warn('oneshot: the kill is not drawn', e);
       film = null;
       state = 'nogl';
-      root.style.background = `#1b1916 url(k/${Number(kill.map.id) || 0}.jpg) center / cover`;
+      // A community map has no picture of its own: the game's shows through.
+      root.style.background = `url(k/${Number(kill.map.id) || 0}.jpg) center / cover, #1b1916 url(share.jpg) center / cover`;
       tell("This browser can't draw it.");
       return;
     }

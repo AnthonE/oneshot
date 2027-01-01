@@ -14,6 +14,7 @@ pub const DEF: Def = Def {
     id: 9,
     name: "Icefall",
     by: "",
+    community: false,
     practice: false,
     modes: 64,
     lo: (-244.0, -164.0),
