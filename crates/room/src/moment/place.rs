@@ -18,8 +18,8 @@ const PATH_M: f32 = 30.0;
 /// far off that people float over it.
 const HEIGHTS: usize = 6_000;
 const COARSE_M: f32 = 3.0;
-/// Maps under snow, as they are drawn (the client's `look::mood`): Proving
-/// Grounds, Pithead, Icefall.
+/// Maps under snow, as they are drawn (the client's `look::mood`), besides
+/// those that name such a sky: Proving Grounds, Pithead, Icefall.
 const SNOWED: [u8; 3] = [0, 8, 9];
 
 /// Whole centimetres.
@@ -79,7 +79,8 @@ pub fn write(j: &mut Json, m: &Map, near: &Round) {
     j.key_text("name", m.name);
     // No sun in it: under a roof.
     j.key_bool("indoors", m.light.sun == 0.0);
-    j.key_bool("snow", SNOWED.contains(&m.id));
+    let sky = matches!(m.light.sky, "snow" | "frost");
+    j.key_bool("snow", sky || SNOWED.contains(&m.id));
     j.key("lo");
     j.row([cm(m.lo.0), cm(m.lo.1)]);
     j.key("hi");
