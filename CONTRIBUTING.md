@@ -69,25 +69,28 @@ hold the money until you have one.
 
 ## Before you send a map
 
-We are short of **Siege** maps (`docs/DESIGN.md` §18; `siege` in `map.json`
-places a side's generators and core). After those, the title's other modes:
-Big Team, Team Slayer and Free for All. We don't need another flat yard with
-the rocket in the middle.
+We are short of **Siege** maps (`docs/DESIGN.md` §18): `siege` in `map.json`
+places a side's generators and core, and each base needs a launcher that
+throws its push out (`maps/canyon`, Dry Fork, is one to read). After those,
+the title's other modes: Big Team, Team Slayer and Free for All. What lifts a
+map most is height worth fighting over: ground that rises and falls, or a
+second floor.
 
-Send one map, wait for our answer, then send the next. We don't finish maps
-for people, so send it when:
+Send one map, wait for our answer, then send the next. We can't finish a map
+for you, so send it when:
 
-- **It is a place, not boxes:** an edge you can see, light that suits it
-  (`light`), something to find your way by, things that are there only to be
-  looked at (`dress`).
+- **It is a place, not boxes:** an edge you can see, a light and a sky that
+  suit it (`light`), something to find your way by, things that are there only
+  to be looked at (`dress`).
 - **A person has played a full match on it**, in the mode it is for. Bots can
   fill the other seats. Say who played, and what you changed after, on the
   `Played by:` line.
 - **You have run `tools/maps/try.sh <name>`.** It prints what fails and where
-  to look. Fix each fail, or say in the PR why it is right for your map.
+  to look. A failed test has to be fixed; fix any other fail, or say in the PR
+  why it is right for your map.
 - **The PR has pictures from where a player stands**, not only from above:
   where a side starts, where people fight, the best gun. F12 in the game saves
-  one.
+  one. Put them in the PR's text, never in the repo.
 
 To play it against bots, open the page this prints and pick the mode (without
 `--all-modes`, Siege waits for more players):
@@ -104,7 +107,7 @@ target/release/oneshot-server --all-modes --map <id>
 | touched | run |
 |---|---|
 | the sim | `ci/parity.sh` (native and wasm hash equal) |
-| a map | `node tools/maps/compile.mjs --check` and `cargo test -p sim --test maps`, then `tools/maps/try.sh <name>` with each fail fixed or answered |
+| a map | `node tools/maps/compile.mjs --check` and `cargo test -p sim --test maps` (all of `cargo test -p sim` for one with Siege, flags or vehicles), then `tools/maps/try.sh <name>` with each fail fixed or answered |
 | the wire | bump `PROTO_VER`; `crates/proto/tests/goldens.rs` moves with it |
 | anything a client receives | `cargo test -p room --test leaks` |
 | the client or netcode | `ci/client.sh`, then `node ci/e2e.mjs` |

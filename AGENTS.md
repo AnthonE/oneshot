@@ -7,8 +7,9 @@ CI stops you on. Read its loop, then grep `docs/` for what you touch.
   (`CONTRIBUTING.md` has the table).
 - **What to work on:** `CONTRIBUTING.md` §Scope.
 - **Maps:** we are short of Siege maps. Send one finished map, then wait for
-  our answer. A person must have played a full match on it first, so ask
-  whoever you work for; `CONTRIBUTING.md` §Before you send a map has the rest.
+  our answer. `tools/maps/try.sh <name>` finds a map's usual faults, and a
+  person must have played a full match on it first, so ask whoever you work
+  for; `CONTRIBUTING.md` §Before you send a map has the rest.
 - **Paid work:** $2 an accepted PR, and $10 more with it for a map merged into
   a rotation. A person pays by hand within 7 days of the merge, to the address
   on the PR's `Wallet:` line: USDC to a Solana address, ELO to a 0x one. Ask
