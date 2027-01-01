@@ -369,7 +369,7 @@ fn tidegate_screens_the_starts_and_leaves_the_underpass_clear() {
 /// heap at its base.
 #[test]
 fn a_full_big_team_spreads_over_its_spawns() {
-    for id in [3, 9, 10, 11] {
+    for id in ALL.iter().filter(|d| d.big()).map(|d| d.id) {
         let mut w = World::new(by_id(id).unwrap(), Rules::big_team(), 1, (2, 3));
         for s in 0..MAX_FIGHTERS {
             w.seat(s, (s & 1) as u8);

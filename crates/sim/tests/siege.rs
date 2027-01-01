@@ -364,10 +364,16 @@ fn waves_come_out_walk_to_the_enemy_generator_count_in_its_ring_and_die_to_a_rif
     assert_eq!(w.fighters[0].kills, 0, "a minion is no kill");
 }
 
+/// Every map with the nodes.
+fn siege_maps() -> impl Iterator<Item = u8> {
+    let has = |d: &&sim::map::Def| d.siege.len() == SIEGE_NODES;
+    sim::maps::ALL.into_iter().filter(has).map(|d| d.id)
+}
+
 /// Nobody comes back with a machine in their face: all of a base's core.
 #[test]
 fn nobody_spawns_in_a_machine() {
-    for map in [3, 9, 13].map(|id| sim::map::by_id(id).unwrap()) {
+    for map in siege_maps().map(|id| sim::map::by_id(id).unwrap()) {
         let at = map.siege.expect("Siege's nodes");
         let mut w = World::new(map, Rules::siege(), 1, (5, 6));
         for _ in 0..20 {
@@ -388,7 +394,7 @@ fn nobody_spawns_in_a_machine() {
 #[test]
 fn a_wave_gets_to_every_ring_on_every_map() {
     std::thread::scope(|on| {
-        for (id, side) in [(3, 0), (3, 1), (9, 0), (9, 1), (13, 0), (13, 1)] {
+        for (id, side) in siege_maps().flat_map(|id| [(id, 0), (id, 1)]) {
             on.spawn(move || (0..=CORE).for_each(|k| a_wave_gets_there(id, side, k)));
         }
     });
