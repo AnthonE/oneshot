@@ -13,6 +13,7 @@
 //! the match is over, or if a medal tells more than the kill feed did.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use proto::{encode_msg, encode_snapshot, salt_commit, InputMsg, Msg, Name, Snapshot, MAX_DATAGRAM};
 use room::fog::{plainly_sees, sees};
@@ -708,14 +709,21 @@ fn big_team() -> Rules {
     }
 }
 
-/// [`gate_at`] on each map that is `of` the kind, side by side: what they
-/// count, between them.
+/// [`gate_at`] on each map that is `of` the kind, as many at a time as there
+/// are cores: what they count, between them.
 fn gates(of: fn(&Def) -> bool, rules: Rules, every: u32) -> usize {
+    let maps: Vec<_> = ALL.into_iter().filter(|d| of(d)).collect();
+    let next = AtomicUsize::new(0);
+    let some = || {
+        let mut n = 0;
+        while let Some(d) = maps.get(next.fetch_add(1, Ordering::Relaxed)) {
+            n += gate_at(d.build(), rules, every);
+        }
+        n
+    };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     std::thread::scope(|on| {
-        let maps = ALL.into_iter().filter(|d| of(d));
-        let all: Vec<_> = maps
-            .map(|d| on.spawn(move || gate_at(d.build(), rules, every)))
-            .collect();
+        let all: Vec<_> = (0..cores).map(|_| on.spawn(some)).collect();
         all.into_iter().map(|g| g.join().expect("its gate")).sum()
     })
 }
