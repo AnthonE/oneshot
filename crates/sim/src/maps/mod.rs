@@ -18,6 +18,7 @@ pub mod nightmail;
 pub mod overpass;
 pub mod pithead;
 pub mod proving_grounds;
+pub mod rainshadow;
 pub mod range;
 pub mod spindle;
 pub mod sunmill;
@@ -26,7 +27,7 @@ pub mod tidegate;
 pub use crate::map::Def;
 
 /// Every map, in id order.
-pub const ALL: [&Def; 21] = [
+pub const ALL: [&Def; 22] = [
     &proving_grounds::DEF,
     &overpass::DEF,
     &cistern::DEF,
@@ -42,6 +43,7 @@ pub const ALL: [&Def; 21] = [
     &bellglass::DEF,
     &kilnrun::DEF,
     &kitewake::DEF,
+    &rainshadow::DEF,
     &spindle::DEF,
     &hairpin::DEF,
     &nightmail::DEF,
