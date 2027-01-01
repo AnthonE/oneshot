@@ -200,7 +200,7 @@ pub fn files(def: &sim::map::Def) -> Vec<std::path::PathBuf> {
                 .map(|&l| textures::GROUND[l]),
         );
         // Nothing grows on an island under snow, nor on ground that is all
-        // under the void (decks over open water).
+        // under the void (decks over a drop).
         let dry = t.heights.iter().any(|&h| h as f32 / HEIGHT_Q > def.void);
         if dry && (!snow || land == Land::Alpine) {
             files.push(textures::GRASS_CARD.into());
@@ -1944,7 +1944,8 @@ pub fn build(
         if let Some(c) = glow {
             lights.add(&mesh, &at, shines(c));
         }
-        // After the lights: a glowing slab's top over it is counted already.
+        // After the lights: a glowing slab's top is counted already, and its
+        // underside adds none.
         if let sim::solid::Shape::Round { x, z, r } = sol.shape {
             if sol.y0 > ground_at(x, z) + 0.1 && mesh.merge(&underside(r, tile)).is_err() {
                 warn!("a round slab's underside would not merge");
@@ -2192,7 +2193,7 @@ pub fn build(
             // island under snow, neither; a valley under snow, dry tufts
             // and dark stones through it.
             let seed = id as u32 * 7919 + 1;
-            let clear = crate::look::grass::Clear::pads(&map);
+            let clear = crate::look::grass::Clear::pads(&map).floors(&map);
             let isle = land == Land::Isle;
             let snowed = crate::look::mood::of(id).snow;
             // A valley under snow: dry tufts through it in drifts (as an
