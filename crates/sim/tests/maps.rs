@@ -789,8 +789,10 @@ fn nobody_stops_on_a_walls_seam() {
             n ^= n << 5;
             (n >> 8) as f32 / (1 << 24) as f32 * of
         };
-        let mut runs = 0;
-        while runs < 400 {
+        // (A map with no walls yet has none to run by.)
+        let (mut runs, mut tries) = (0, 0);
+        while runs < 400 && tries < 60_000 {
+            tries += 1;
             let (x, z) = (m.lo.0 + next(m.hi.0 - m.lo.0), m.lo.1 + next(m.hi.1 - m.lo.1));
             let y = m.floor(x, z, BODY_R, next(8.0));
             // By a wall.
