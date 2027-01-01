@@ -3,6 +3,7 @@
 
 pub mod bellglass;
 pub mod bulkhead;
+pub mod caldera;
 pub mod canyon;
 pub mod chrysalis;
 pub mod cistern;
@@ -23,7 +24,7 @@ pub mod tidegate;
 pub use crate::map::Def;
 
 /// Every map, in id order.
-pub const ALL: [&Def; 18] = [
+pub const ALL: [&Def; 19] = [
     &proving_grounds::DEF,
     &overpass::DEF,
     &cistern::DEF,
@@ -42,4 +43,5 @@ pub const ALL: [&Def; 18] = [
     &spindle::DEF,
     &hairpin::DEF,
     &nightmail::DEF,
+    &caldera::DEF,
 ];
