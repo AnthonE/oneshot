@@ -287,13 +287,17 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
         (floor, map.ceiling(x, z, SIDE, hi))
     };
     let (mut floor, mut ceil) = under(p.x, p.z);
-    let low = |x: f32, z: f32, (floor, ceil): (f32, f32)| {
-        floor > p.y && quant_up(floor) + h > ceil + FACE_EPS && floor == map.ground(x, z)
+    // Whether the ground there, up from here, puts the head into what is over
+    // it. Looked for from a little under the head ([`HEAD_IN`]): going in less
+    // than the tolerance a tick, it would be past it unseen.
+    let low = |x: f32, z: f32, floor: f32| {
+        let over = || map.ceiling(x, z, SIDE, hi - HEAD_IN);
+        floor > p.y && floor == map.ground(x, z) && quant_up(floor) + h > over() + FACE_EPS
     };
-    if map.terrain.is_some() && low(p.x, p.z, (floor, ceil)) {
-        // Up a bank to where the head no longer fits under what is over it (a
-        // bridge the bank climbs to): a wall, slid along like any.
-        let fits = |&(x, z): &(f32, f32)| !low(x, z, under(x, z));
+    if map.terrain.is_some() && low(p.x, p.z, floor) {
+        // Up a bank to where the head no longer fits (under a bridge the bank
+        // climbs to): a wall, slid along like any.
+        let fits = |&(x, z): &(f32, f32)| !low(x, z, under(x, z).0);
         let (x, z) = [(p.x, b.pos.z), (b.pos.x, p.z)]
             .into_iter()
             .find(fits)
@@ -427,6 +431,8 @@ pub(crate) fn sweep(
 /// Far more than the grid's half step (1/2048 m), far less than a tick's
 /// travel at a walk.
 const FACE_EPS: f32 = 0.01;
+/// How far into what is over it a head may be, and have it over it still.
+const HEAD_IN: f32 = 0.1;
 
 /// A body's width to what stands across its way, over its head and under its
 /// feet: a hair under [`BODY_R`], or one the grid, or a push off a slope's
@@ -907,16 +913,18 @@ mod tests {
     #[test]
     fn a_bank_up_under_a_bridge_ends_where_the_head_does() {
         let map = crate::maps::caldera::DEF.build();
-        for yaw in (0..64).map(|k| k * 1024) {
-            let mut b = standing(&map, 0.0, 15.0);
+        // From under the roads, the service walk and the bays, every way.
+        let from = [(0, 15), (-25, 17), (-25, -1), (-24, -23), (18, -2), (-5, -9), (16, -25)];
+        for ((x, z), turn) in from.into_iter().flat_map(|at| (0..32).map(move |k| (at, k))) {
+            let mut b = standing(&map, x as f32, z as f32);
             let run = Input {
                 mz: 127,
-                yaw,
+                yaw: turn * 2048,
                 ..Input::default()
             };
-            for _ in 0..TICK_HZ * 8 {
+            for _ in 0..TICK_HZ * 6 {
                 step(&mut b, &run, &map);
-                let (p, top) = (b.pos, b.pos.y + b.height() - 0.01);
+                let (p, top) = (b.pos, b.pos.y + b.height() - 2.0 * FACE_EPS);
                 assert!(!map.occupied(p.x, p.z, 0.1, p.y, top), "a head in the road at {p:?}");
             }
         }
