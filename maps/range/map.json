@@ -1,6 +1,7 @@
 {
   "id": 4,
   "name": "The Range",
+  "community": false,
   "about": "a practice map, out of the rotation (oneshot-server --map range): every gun on a pad in a row along the south wall, back in 5 s; a 60 m lane east to west along the pads for the long guns, a wall across the middle with a gap, low walls and a step block for grenades and the launcher to skip off, a ramp to lunge down from.",
   "practice": true,
   "bounds": [-30, 30, -20, 20],
