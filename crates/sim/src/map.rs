@@ -65,8 +65,10 @@ pub struct Def {
     /// Whose map it is, as they'd have it written: under its name on the
     /// loading screen. Empty: ours.
     pub by: &'static str,
-    /// Out of the rotation (the Range; a new map not yet played): played
-    /// only when a server or a private match names it.
+    /// A contributor's, out of the rotation: played when a private match
+    /// or a server names it.
+    pub community: bool,
+    /// Out of the rotation too, to practise on (the Range).
     pub practice: bool,
     /// The rotations it is played in ([`ROT_DUEL`] and the rest, by bit);
     /// 0: by its size, as before there were any (Big Team on a big map,
@@ -113,7 +115,8 @@ pub struct Def {
 /// sky's fill (an interior under a roof wants less of both); `lamps` are
 /// point lights: position, colour (0..1 each), lumens; `floor` is how a
 /// flat map's floor is drawn (a look, or 255: the client's own); `sea` is
-/// the height of the water the client draws (`f32::NEG_INFINITY`: none).
+/// the height of the water the client draws (`f32::NEG_INFINITY`: none);
+/// `sky` names the client's sky over it (empty: the client's own pick).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LightDef {
     pub ev100: f32,
@@ -122,6 +125,7 @@ pub struct LightDef {
     pub lamps: &'static [([f32; 3], [f32; 3], f32)],
     pub floor: u8,
     pub sea: f32,
+    pub sky: &'static str,
 }
 
 impl LightDef {
@@ -133,6 +137,7 @@ impl LightDef {
         lamps: &[],
         floor: 255,
         sea: f32::NEG_INFINITY,
+        sky: "",
     };
 }
 
@@ -166,11 +171,22 @@ impl Def {
         (self.hi.0 - self.lo.0) * (self.hi.1 - self.lo.1) >= BIG_M2
     }
 
-    /// Whether it is in rotation `rot` (a `ROT_` bit): never out of the
-    /// rotation ([`Def::practice`]) or without flags for Capture the Flag;
-    /// else by its `modes`, or by its size when it names none.
+    /// Whether a public match may be on it at all: never a community map,
+    /// nor the Range.
+    pub fn public(&self) -> bool {
+        !self.community && !self.practice
+    }
+
+    /// Whether it is in rotation `rot` (a `ROT_` bit): public, and made for
+    /// it.
     pub fn plays(&self, rot: u16) -> bool {
-        if self.practice || (rot & ROT_CTF != 0 && self.flags.len() != 2) {
+        self.public() && self.suits(rot)
+    }
+
+    /// Whether it is made for `rot`: never without flags for Capture the
+    /// Flag; else by its `modes`, or by its size when it names none.
+    pub fn suits(&self, rot: u16) -> bool {
+        if rot & ROT_CTF != 0 && self.flags.len() != 2 {
             return false;
         }
         // Siege is wherever a map has its nodes.
@@ -915,6 +931,7 @@ mod tests {
     fn with_solids() -> Map {
         Def {
             id: 252,
+            community: false,
             practice: false,
             modes: 0,
             name: "with solids",

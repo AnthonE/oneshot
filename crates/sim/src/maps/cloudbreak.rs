@@ -14,6 +14,7 @@ pub const DEF: Def = Def {
     id: 7,
     name: "Cloudbreak",
     by: "",
+    community: false,
     practice: false,
     modes: 8,
     lo: (-31.0, -27.0),
@@ -361,5 +362,6 @@ pub const DEF: Def = Def {
         ],
         floor: 255,
         sea: -60.0,
+        sky: "",
     },
 };

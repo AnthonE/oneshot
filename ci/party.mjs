@@ -6,6 +6,8 @@
 // open mic) and the second plays its frames; the leader picks Free for all
 // on the title and presses PLAY, and both pages land in one match, each
 // naming the other. Screenshots of PARTY go to traces/party-*.png.
+//   node ci/party.mjs 12    the same in a private match, on the map with that
+//                           id, picked on the PARTY tab (a community map's)
 
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -19,6 +21,8 @@ const { chromium } = (() => {
   throw new Error('playwright not found: npm ci');
 })();
 
+/** The map of a private match, by id; null: a public one. */
+const on = process.argv[2] === undefined ? null : Number(process.argv[2]);
 const server = spawn('target/release/oneshot-server', [
   '--bind', '127.0.0.1:0', '--http', '127.0.0.1:0', '--web', 'crates/client/dist', '--passive-bots', '--all-modes',
 ], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -66,7 +70,8 @@ try {
   };
   const party = (p) => p.evaluate(() => window.__oneshot?.party ?? null);
   // A control on the title, where the game says it is (`__oneshot.ui`),
-  // pressed for a few frames (SwiftShader draws slowly).
+  // pressed for a few frames (SwiftShader draws slowly), and seen before the
+  // next: two presses in one frame are one, at the second's place.
   const press = async (p, tag) => {
     const r = await until(`the title shows ${tag}`, () => p.evaluate((t) => {
       const r = window.__oneshot?.ui?.[t];
@@ -79,7 +84,9 @@ try {
     await p.mouse.down();
     await p.waitForTimeout(250);
     await p.mouse.up();
-    await p.waitForTimeout(400);
+    const drawn = () => p.evaluate(() => window.__oneshot.frames);
+    const at = await drawn();
+    await until('the title draws on', async () => (await drawn()) > at + 1);
   };
   const a = await open('name=alpha&mic=open');
   // The second page once the first is in: its level loaded, its party up.
@@ -107,18 +114,28 @@ try {
   // The leader picks Free for all and presses PLAY: both go.
   await press(a, 'nav-play');
   await press(a, 'mode3');
+  if (on !== null) {
+    await press(a, 'nav-party');
+    await press(a, 'party-alone');
+    for (let i = 0; i < 40 && (await party(a)).map !== on; i++) await press(a, 'map-next');
+    await a.screenshot({ path: 'traces/party-map.png' });
+  }
   await press(a, 'go');
   const playing = async (p) => p.evaluate(() => (window.__oneshot?.connected && window.__oneshot.screen === 'playing'
     ? window.__oneshot.names : null));
   const [na, nb] = [await until('the leader is in the match', () => playing(a)),
     await until('the member is in the match', () => playing(b))];
-  checks.push(["the leader's PLAY started Free for all for both", !!na && !!nb]);
+  checks.push([`the leader's PLAY started Free for all for both (${na.length} in it)`, na.length === 8 && nb.length === 8]);
   // The leader is in first: the member's name comes a moment after.
   const seen = await until('each page names the other', async () => {
     const [x, y] = [await playing(a), await playing(b)];
     return x?.includes('bravo') && y?.includes('alpha') ? x : null;
   }, 60000).catch(() => null);
   checks.push([`one match: each page names the other (${(seen ?? na).join(', ')})`, !!seen]);
+  if (on !== null) {
+    const maps = [await a.evaluate(() => window.__oneshot.map), await b.evaluate(() => window.__oneshot.map)];
+    checks.push([`the private match is on map ${on} (${maps.join(', ')})`, maps.every((m) => m === on)]);
+  }
   const still = await party(b);
   checks.push(['the party stays up through the match', still.connected && still.n === 2]);
 } catch (e) {

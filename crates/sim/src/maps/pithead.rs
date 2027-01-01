@@ -14,6 +14,7 @@ pub const DEF: Def = Def {
     id: 8,
     name: "Pithead",
     by: "",
+    community: false,
     practice: false,
     modes: 527,
     lo: (-24.0, -17.0),
@@ -265,5 +266,6 @@ pub const DEF: Def = Def {
         ],
         floor: 255,
         sea: -60.0,
+        sky: "",
     },
 };

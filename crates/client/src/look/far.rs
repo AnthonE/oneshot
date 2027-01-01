@@ -11,7 +11,8 @@
 //! cut by valleys, down under the water toward the sea. Coloured in its
 //! vertices (rock on what is steep, scrub on what lies flat, paler with
 //! distance), lit by the sun, casting and taking no shadow: the cascades
-//! end long before it.
+//! end long before it. A map whose rim is too low to hide where it begins
+//! has none ([`hidden`]): over one it was a sheet hung in the sky.
 //!
 //! From the floor the walls hide all of it but what stands high enough:
 //! a wall's crest is 25° up from the far side of the floor, so a mesa
@@ -22,15 +23,19 @@ use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use sim::map::Def;
+use sim::terrain::TerrainDef;
 
-use super::grass::hash01;
+use super::grass::{self, hash01};
 use crate::level::LevelPart;
 
 /// Spokes round the terrain, and how far past its edge each ring stands,
-/// metres: close together where the rim is near, wide where it is far.
+/// metres: close together where the rim is near, wide where it is far. The
+/// first laps the edge, this far inside it.
 const SPOKES: usize = 288;
+const LAP_M: f32 = 6.0;
 const RINGS_M: [f32; 12] = [
-    -6.0, 20.0, 50.0, 90.0, 140.0, 210.0, 300.0, 420.0, 580.0, 800.0, 1150.0, 1700.0,
+    -LAP_M, 20.0, 50.0, 90.0, 140.0, 210.0, 300.0, 420.0, 580.0, 800.0, 1150.0, 1700.0,
 ];
 /// The height the land leaves the terrain's edge at, under the rim so the
 /// seam is behind it, and how much it climbs by [`RISE_OVER_M`] out.
@@ -76,7 +81,7 @@ const SNOW_PEAK_M: f32 = 300.0;
 /// Its rings: a range's ridges are a few hundred metres apart, and rings as
 /// far apart as the mesas' drew them as saddles and its summits as needles.
 const SNOW_RINGS_M: [f32; 18] = [
-    -6.0, 15.0, 40.0, 70.0, 105.0, 145.0, 190.0, 240.0, 300.0, 370.0, 450.0, 540.0, 640.0, 760.0, 900.0, 1100.0,
+    -LAP_M, 15.0, 40.0, 70.0, 105.0, 145.0, 190.0, 240.0, 300.0, 370.0, 450.0, 540.0, 640.0, 760.0, 900.0, 1100.0,
     1350.0, 1700.0,
 ];
 /// Snow lies on it where the valley's own walls hold it (the normal's y,
@@ -145,6 +150,41 @@ pub fn height(x: f32, z: f32, out: f32, sea_x: f32, sea: f32, seed: u32, snow: b
     h
 }
 
+/// Where spoke `s` points, and how far from the middle of a rectangle of
+/// half-size `half` it leaves it.
+fn spoke(s: usize, half: Vec2) -> (Vec2, f32) {
+    let a = s as f32 / SPOKES as f32 * core::f32::consts::TAU;
+    let dir = Vec2::new(a.cos(), a.sin());
+    let edge = (half.x / dir.x.abs().max(1e-4)).min(half.y / dir.y.abs().max(1e-4));
+    (dir, edge)
+}
+
+/// A terrain's rectangle: its own edge, past the playable bound.
+fn rect(t: &TerrainDef) -> (Vec2, Vec2) {
+    let lo = Vec2::new(t.x0, t.z0);
+    (lo, lo + Vec2::new((t.nx - 1) as f32, (t.nz - 1) as f32) * t.cell)
+}
+
+/// Whether the rim of `def`'s terrain `t` hides where the land begins: in
+/// from its first ring, every spoke meets ground as high as that ring
+/// before it meets the bounds (a hill inside them is no rim).
+pub fn hidden(def: &Def, t: &TerrainDef, snow: bool) -> bool {
+    let (lo, hi) = rect(t);
+    let (mid, half) = ((lo + hi) * 0.5, (hi - lo) * 0.5);
+    (0..SPOKES).all(|s| {
+        let (dir, edge) = spoke(s, half);
+        let first = mid + dir * (edge - LAP_M);
+        let begins = height(first.x, first.y, 0.0, def.hi.0, def.light.sea, 0, snow);
+        let high = |p: &Vec2| grass::ground(t, p.x, p.y).is_some_and(|y| y >= begins);
+        let inside = |p: &Vec2| p.x > def.lo.0 && p.x < def.hi.0 && p.y > def.lo.1 && p.y < def.hi.1;
+        (0..=(edge - LAP_M) as u32)
+            .rev()
+            .map(|r| mid + dir * r as f32)
+            .find(|p| high(p) || inside(p))
+            .is_some_and(|p| high(&p))
+    })
+}
+
 /// The mesh round a terrain whose rectangle is `lo..hi` (its own edge, past
 /// the playable bound); `snow`: under snow, in its colours.
 pub fn mesh(lo: Vec2, hi: Vec2, sea_x: f32, sea: f32, seed: u32, snow: bool) -> Mesh {
@@ -160,10 +200,7 @@ pub fn mesh(lo: Vec2, hi: Vec2, sea_x: f32, sea: f32, seed: u32, snow: bool) -> 
     let mut pos: Vec<Vec3> = Vec::with_capacity(SPOKES * rings);
     let mut outs = Vec::with_capacity(SPOKES * rings);
     for s in 0..SPOKES {
-        let a = s as f32 / SPOKES as f32 * core::f32::consts::TAU;
-        let dir = Vec2::new(a.cos(), a.sin());
-        // Where this spoke leaves the rectangle.
-        let edge = (half.x / dir.x.abs().max(1e-4)).min(half.y / dir.y.abs().max(1e-4));
+        let (dir, edge) = spoke(s, half);
         for &out in ring_at {
             let p = mid + dir * (edge + out);
             pos.push(Vec3::new(
@@ -241,22 +278,23 @@ pub fn mesh(lo: Vec2, hi: Vec2, sea_x: f32, sea: f32, seed: u32, snow: bool) -> 
         .with_inserted_indices(Indices::U32(idx))
 }
 
-/// The far land of a map with a terrain, spawned with its level.
-#[allow(clippy::too_many_arguments)]
+/// The far land of a map with a terrain `t`, spawned with its level where
+/// its rim hides where the land begins ([`hidden`]).
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     mats: &mut Assets<StandardMaterial>,
-    lo: Vec2,
-    hi: Vec2,
-    sea_x: f32,
-    sea: f32,
-    seed: u32,
+    def: &Def,
+    t: &TerrainDef,
     snow: bool,
 ) {
+    if !hidden(def, t, snow) {
+        return;
+    }
+    let (lo, hi) = rect(t);
     commands.spawn((
         LevelPart,
-        Mesh3d(meshes.add(mesh(lo, hi, sea_x, sea, seed, snow))),
+        Mesh3d(meshes.add(mesh(lo, hi, def.hi.0, def.light.sea, def.id as u32, snow))),
         MeshMaterial3d(mats.add(StandardMaterial {
             base_color: Color::WHITE,
             perceptual_roughness: 1.0,
@@ -301,6 +339,27 @@ mod tests {
         assert!(height(sea_x + 54.0, 20.0, 0.0, sea_x, sea, 3, false) < sea);
         // No sea, no sinking.
         assert!(height(900.0, 0.0, 800.0, sea_x, f32::NEG_INFINITY, 3, false) > EDGE_Y);
+    }
+
+    /// Dry Fork's walls and Icefall's hide where their land begins. Cut down
+    /// to a bank, with a peak left in the middle, they don't.
+    #[test]
+    fn it_begins_behind_the_maps_own_rim() {
+        for d in sim::maps::ALL.iter().filter(|d| [3, 9].contains(&d.id)) {
+            let (t, snow) = (d.terrain.as_ref().expect("its ground"), d.id == 9);
+            assert!(hidden(d, t, snow), "{}", d.name);
+            let (nx, nz) = (t.nx as usize, t.nz as usize);
+            let cut = |(k, &h): (usize, &i16)| {
+                let peak = (k % nx).abs_diff(nx / 2) < 9 && (k / nx).abs_diff(nz / 2) < 9;
+                if peak {
+                    i16::MAX
+                } else {
+                    h.min((20.0 * sim::terrain::HEIGHT_Q) as i16)
+                }
+            };
+            let heights = t.heights.iter().enumerate().map(cut).collect::<Vec<_>>().leak();
+            assert!(!hidden(d, &TerrainDef { heights, ..*t }, snow), "{}, cut down", d.name);
+        }
     }
 
     #[test]

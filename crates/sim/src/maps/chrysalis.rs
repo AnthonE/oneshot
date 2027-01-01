@@ -14,6 +14,7 @@ pub const DEF: Def = Def {
     id: 6,
     name: "Chrysalis",
     by: "",
+    community: false,
     practice: false,
     modes: 0,
     lo: (-29.0, -26.0),
@@ -892,5 +893,6 @@ pub const DEF: Def = Def {
         ],
         floor: 16,
         sea: f32::NEG_INFINITY,
+        sky: "",
     },
 };

@@ -1860,6 +1860,24 @@ pub fn mode_name(mode: u8) -> &'static str {
         _ => "oneshot",
     }
 }
+
+/// The rotation a mode is played in (`sim::map::ROT_*`).
+pub fn rotation(mode: u8) -> u16 {
+    use sim::map::*;
+    match mode {
+        MODE_DUEL => ROT_DUEL,
+        MODE_DOUBLES => ROT_DOUBLES,
+        MODE_FFA => ROT_FFA,
+        MODE_GUN_GAME => ROT_GUN_GAME,
+        MODE_CUP => ROT_CUP,
+        MODE_BIG_TEAM => ROT_BIG_TEAM,
+        MODE_CTF => ROT_CTF,
+        MODE_SIEGE => ROT_SIEGE,
+        MODE_TEAM_SLAYER => ROT_TEAM_SLAYER,
+        _ => ROT_CASUAL,
+    }
+}
+
 /// Bits a medal id takes (`medal::COUNT` fits).
 const MEDAL_BITS: u32 = 6;
 const _: () = assert!(medal::COUNT <= 1 << MEDAL_BITS);

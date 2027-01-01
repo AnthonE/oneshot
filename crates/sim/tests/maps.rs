@@ -286,7 +286,7 @@ fn every_rotation_has_a_map() {
         (ROT_TEAM_SLAYER, "team slayer"),
     ] {
         assert!(ALL.iter().any(|d| d.plays(rot)), "no map plays {name}");
-        for d in ALL.iter().filter(|d| d.practice) {
+        for d in ALL.iter().filter(|d| !d.public()) {
             assert!(!d.plays(rot), "{} is out of the rotation", d.name);
         }
     }
@@ -369,7 +369,7 @@ fn tidegate_screens_the_starts_and_leaves_the_underpass_clear() {
 /// heap at its base.
 #[test]
 fn a_full_big_team_spreads_over_its_spawns() {
-    for id in [3, 9, 10] {
+    for id in ALL.iter().filter(|d| d.big()).map(|d| d.id) {
         let mut w = World::new(by_id(id).unwrap(), Rules::big_team(), 1, (2, 3));
         for s in 0..MAX_FIGHTERS {
             w.seat(s, (s & 1) as u8);
@@ -850,7 +850,13 @@ fn nobody_jumping_by_a_wall_stops_on_its_seam() {
         while jumps < 200 && tries < 60_000 {
             tries += 1;
             let (x, z) = (m.lo.0 + next(m.hi.0 - m.lo.0), m.lo.1 + next(m.hi.1 - m.lo.1));
-            let y = m.floor(x, z, BODY_R, m.ground(x, z) + next(8.0));
+            // On decks over a void the ground is far under every floor.
+            let low = if m.ground(x, z) < m.void {
+                m.spawns[0].pos.y - 4.0
+            } else {
+                m.ground(x, z)
+            };
+            let y = m.floor(x, z, BODY_R, low + next(8.0));
             if blocked(&m, x, z, y, BODY_R) || !m.occupied(x, z, 1.0, y + STEP, y + BODY_H) {
                 continue;
             }

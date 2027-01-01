@@ -193,14 +193,16 @@ pub fn files(def: &sim::map::Def) -> Vec<std::path::PathBuf> {
         .filter_map(set_of)
         .collect();
     let (land, snow) = (Land::of(def), crate::look::mood::of(def.id).snow);
-    if def.terrain.is_some() {
+    if let Some(t) = &def.terrain {
         sets.extend(
             textures::layers(land == Land::Isle, snow)
                 .iter()
                 .map(|&l| textures::GROUND[l]),
         );
-        // Nothing grows on an island under snow.
-        if !snow || land == Land::Alpine {
+        // Nothing grows on an island under snow, nor on ground that is all
+        // under the void (decks over a drop).
+        let dry = t.heights.iter().any(|&h| h as f32 / HEIGHT_Q > def.void);
+        if dry && (!snow || land == Land::Alpine) {
             files.push(textures::GRASS_CARD.into());
         }
     }
@@ -415,6 +417,24 @@ impl Faces {
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
+    /// A round solid's top (`up`) or its underside, at height `y`: a fan.
+    fn disc(&mut self, r: f32, y: f32, up: bool) {
+        let (n, mid) = (round_sides(r), self.pos.len() as u32);
+        let rim = (0..=n).map(|i| {
+            let a = i as f32 / n as f32 * core::f32::consts::TAU;
+            (a.cos() * r, a.sin() * r)
+        });
+        for (x, z) in core::iter::once((0.0, 0.0)).chain(rim) {
+            self.pos.push([x, y, z]);
+            self.nor.push([0.0, if up { 1.0 } else { -1.0 }, 0.0]);
+            self.uv.push([x, z]);
+        }
+        for i in mid + 1..=mid + n as u32 {
+            let fan = if up { [mid, i + 1, i] } else { [mid, i, i + 1] };
+            self.idx.extend_from_slice(&fan);
+        }
+    }
+
     /// A quad wound to face `n` with each corner's texture coordinates
     /// given (metres, divided by `tile` here).
     pub(crate) fn quad_uv(&mut self, p: [Vec3; 4], n: Vec3, uv: [[f32; 2]; 4], tile: f32) {
@@ -474,20 +494,16 @@ pub fn round_sides(r: f32) -> usize {
 
 /// A round solid: its side smooth (a facet every 25 cm or so of its
 /// rim: [`round_sides`]), its top a disc; about its own middle, y from 0
-/// to `h`.
+/// to `h`. One off the ground has an [`underside`] too.
 fn round_mesh(r: f32, h: f32, tile: f32) -> Mesh {
     let n = round_sides(r);
     let mut f = Faces::default();
-    let ring = |i: usize| {
-        let a = i as f32 / n as f32 * core::f32::consts::TAU;
-        (a.cos(), a.sin(), a * r)
-    };
     for i in 0..=n {
-        let (c, s, u) = ring(i);
+        let a = i as f32 / n as f32 * core::f32::consts::TAU;
         for y in [0.0, h] {
-            f.pos.push([c * r, y, s * r]);
-            f.nor.push([c, 0.0, s]);
-            f.uv.push([u, -y]);
+            f.pos.push([a.cos() * r, y, a.sin() * r]);
+            f.nor.push([a.cos(), 0.0, a.sin()]);
+            f.uv.push([a * r, -y]);
         }
     }
     for i in 0..n as u32 {
@@ -495,20 +511,14 @@ fn round_mesh(r: f32, h: f32, tile: f32) -> Mesh {
         // Outward: bottom, top, next top; bottom, next top, next bottom.
         f.idx.extend_from_slice(&[a, a + 1, b + 1, a, b + 1, b]);
     }
-    // The top, a fan.
-    let mid = f.pos.len() as u32;
-    f.pos.push([0.0, h, 0.0]);
-    f.nor.push([0.0, 1.0, 0.0]);
-    f.uv.push([0.0, 0.0]);
-    for i in 0..=n {
-        let (c, s, _) = ring(i);
-        f.pos.push([c * r, h, s * r]);
-        f.nor.push([0.0, 1.0, 0.0]);
-        f.uv.push([c * r, s * r]);
-    }
-    for i in 0..n as u32 {
-        f.idx.extend_from_slice(&[mid, mid + 2 + i, mid + 1 + i]);
-    }
+    f.disc(r, h, true);
+    f.mesh(tile)
+}
+
+/// What shows of a round solid from under it (a kiln's roof, from inside).
+fn underside(r: f32, tile: f32) -> Mesh {
+    let mut f = Faces::default();
+    f.disc(r, 0.0, false);
     f.mesh(tile)
 }
 
@@ -1636,21 +1646,11 @@ pub fn build(
     crate::look::boulders::spawn_scenery(commands, id, land == Land::Isle);
     crate::look::built::spawn(commands, id);
     // And trees along the rim over the walls, out of reach too, and the
-    // land beyond it (`look/far.rs`).
+    // land beyond it, where the rim is high enough for it (`look/far.rs`).
     // An island has none: the cloud is its distance. A valley under snow
     // has the land (more mountains, white) and no trees up on its rim.
     if let Some(t) = def.terrain.as_ref().filter(|_| land != Land::Isle) {
-        crate::look::far::spawn(
-            commands,
-            meshes,
-            mats,
-            Vec2::new(t.x0, t.z0),
-            Vec2::new(t.x0 + (t.nx - 1) as f32 * t.cell, t.z0 + (t.nz - 1) as f32 * t.cell),
-            hi.0,
-            def.light.sea,
-            id as u32,
-            land == Land::Alpine,
-        );
+        crate::look::far::spawn(commands, meshes, mats, def, t, land == Land::Alpine);
         let ground = |x: f32, z: f32| crate::look::grass::ground(t, x, z);
         let rim = if land == Land::Canyon {
             crate::look::trees::rim(ground, lo, hi, id as u32)
@@ -1915,7 +1915,7 @@ pub fn build(
                 }
             }
         };
-        let (mesh, at) = match sol.shape {
+        let (mut mesh, at) = match sol.shape {
             sim::solid::Shape::Round { x, z, r } => {
                 (round_mesh(r, sol.y1 - sol.y0, tile), Transform::from_xyz(x, sol.y0, z))
             }
@@ -1943,6 +1943,13 @@ pub fn build(
         };
         if let Some(c) = glow {
             lights.add(&mesh, &at, shines(c));
+        }
+        // After the lights: a glowing slab's top is counted already, and its
+        // underside adds none.
+        if let sim::solid::Shape::Round { x, z, r } = sol.shape {
+            if sol.y0 > ground_at(x, z) + 0.1 && mesh.merge(&underside(r, tile)).is_err() {
+                warn!("a round slab's underside would not merge");
+            }
         }
         let mut e = commands.spawn((LevelPart, Mesh3d(meshes.add(mesh)), MeshMaterial3d(mat), at));
         if glow.is_some() {
@@ -2186,7 +2193,7 @@ pub fn build(
             // island under snow, neither; a valley under snow, dry tufts
             // and dark stones through it.
             let seed = id as u32 * 7919 + 1;
-            let clear = crate::look::grass::Clear::pads(&map);
+            let clear = crate::look::grass::Clear::pads(&map).floors(&map);
             let isle = land == Land::Isle;
             let snowed = crate::look::mood::of(id).snow;
             // A valley under snow: dry tufts through it in drifts (as an
@@ -2479,12 +2486,14 @@ mod tests {
     use super::*;
 
     /// A ramp with its low end on its own base has sides of three corners:
-    /// they face out like the rest, whichever way it climbs.
+    /// they face out like the rest, whichever way it climbs. A round slab's
+    /// underside faces down.
     #[test]
-    fn a_ramps_faces_all_face_out() {
-        for dir in 0..4 {
-            let s = sim::solid::Solid::from_def(2, [-3.0, -5.0, 3.0, 5.0, dir as f32, 0.0, 0.0, 6.0]);
-            let m = ramp_mesh(&s, 1.0).expect("a ramp");
+    fn a_solids_faces_all_face_out() {
+        let ramp = |dir| sim::solid::Solid::from_def(2, [-3.0, -5.0, 3.0, 5.0, dir as f32, 0.0, 0.0, 6.0]);
+        let ramps = (0..4).map(|dir| ramp_mesh(&ramp(dir), 1.0).expect("a ramp"));
+        let round = [round_mesh(3.0, 1.0, 1.0), underside(3.0, 1.0)];
+        for (n, m) in ramps.chain(round).enumerate() {
             let read = |a| match m.attribute(a) {
                 Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.clone(),
                 _ => panic!("no such attribute"),
@@ -2494,7 +2503,7 @@ mod tests {
             for t in idx.chunks(3) {
                 let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(pos[t[k]]));
                 let faces = (b - a).cross(c - a).dot(Vec3::from(nor[t[0]]));
-                assert!(faces > -1e-6, "climbing way {dir}: {a} {b} {c}");
+                assert!(faces > -1e-6, "solid {n}: {a} {b} {c}");
             }
         }
     }

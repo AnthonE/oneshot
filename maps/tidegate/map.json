@@ -2,6 +2,7 @@
   "id": 10,
   "name": "Tidegate",
   "by": "vintek0",
+  "community": false,
   "about": "A drained tidal lock at slack water. Trucks cross the apron between the sluices or cut under the service bridge. Take the ramps for the rocket, slip through the southern pump court for camo or follow the yellow gantry to the overshield. Both crews have a flag room with two side doors and a lookout over the yard.",
   "modes": ["big_team"],
   "bounds": [-80, 80, -48, 48],

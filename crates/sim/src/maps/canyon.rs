@@ -14,6 +14,7 @@ pub const DEF: Def = Def {
     id: 3,
     name: "Dry Fork",
     by: "",
+    community: false,
     practice: false,
     modes: 72,
     lo: (-170.0, -78.0),
@@ -490,5 +491,6 @@ pub const DEF: Def = Def {
         ],
         floor: 255,
         sea: -6.0,
+        sky: "",
     },
 };
