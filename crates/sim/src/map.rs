@@ -177,8 +177,8 @@ impl Def {
         !self.community && !self.practice
     }
 
-    /// Whether it is in rotation `rot` (a `ROT_` bit): a [`Def::public`]
-    /// one it suits.
+    /// Whether it is in rotation `rot` (a `ROT_` bit): public, and made for
+    /// it.
     pub fn plays(&self, rot: u16) -> bool {
         self.public() && self.suits(rot)
     }

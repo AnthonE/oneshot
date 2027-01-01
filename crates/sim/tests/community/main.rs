@@ -1,5 +1,5 @@
-//! Each community map's own checks, by its maker: one program, so ten maps
-//! don't cost ten.
+//! Each community map's own checks, by its maker, in one program: one to
+//! build, not ten.
 
 mod bellglass;
 mod caldera;

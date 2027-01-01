@@ -97,7 +97,8 @@
 //             lm, mirror: bool }], floor: look, sea: y, sky: name }: drawing
 //             only (sim::map::LightDef). ev100 0 is the client's noon; sun and
 //             fill scale its sun and sky fill; `sea` is the water's surface
-//             (the client draws it there; the sim never reads it); `sky` is
+//             (the client draws it there; the sim never reads it), or the
+//             cloud's under a map with a `void`; `sky` is
 //             the hour and the weather, one that is over a map of ours:
 //               noon      a clear day: The Range (and a new map naming none)
 //               desert    a dusty afternoon: Dry Fork
