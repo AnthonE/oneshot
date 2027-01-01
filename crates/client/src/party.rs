@@ -151,6 +151,12 @@ impl PartyView {
         p.members().iter().find(|m| m.tag == p.leader)
     }
 
+    /// The party but us.
+    pub fn others(&self) -> impl Iterator<Item = &Member> {
+        let me = self.party.as_ref().map(|p| p.me);
+        self.members().iter().filter(move |m| Some(m.tag) != me)
+    }
+
     /// Of the others, one whose match we could walk into now
     /// ([`pp::shared`]), the leader before another: PLAY is JOIN then.
     pub fn going_on(&self) -> Option<&Member> {

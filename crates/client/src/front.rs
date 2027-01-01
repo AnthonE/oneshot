@@ -848,7 +848,9 @@ fn panel(
             // or not.
             let night = party.night_mode(0);
             let extra = night.filter(|m| !LISTED.contains(m));
-            let listed = || extra.iter().chain(&LISTED).map(|&id| mode(id));
+            // A private match may be for the flag too: some maps are made for it.
+            let flag = (party.alone && extra != Some(proto::MODE_CTF)).then_some(proto::MODE_CTF);
+            let listed = || extra.iter().chain(&LISTED).chain(&flag).map(|&id| mode(id));
             // The two groups are named only while there are two.
             let ranked = listed().any(|m| m.ranked);
             p.spawn(ui::group(if ranked { "CASUAL" } else { "PLAY" }));
@@ -963,7 +965,10 @@ fn play_foot(p: &mut ChildSpawnerCommands, front: &Front, party: &PartyView, kno
             .map_or("THE LEADER".into(), |l| l.name.as_str().to_uppercase());
         ("WAITING".to_string(), format!("{who} PICKS THE GAME"))
     } else if size > 1 || party.alone {
-        let on = private_map(party, m.id).map_or(String::new(), |d| format!(" · {}", d.name.to_uppercase()));
+        // While a friend is in a match of it still, PLAY is back into theirs.
+        let back = party.others().any(|o| o.playing == m.id);
+        let on = private_map(party, m.id).filter(|_| !back);
+        let on = on.map_or(String::new(), |d| format!(" · {}", d.name.to_uppercase()));
         ("PLAY".to_string(), format!("PARTY OF {size} · {}{on}", m.name))
     } else {
         ("PLAY".to_string(), format!("{} · {}", m.name, m.short))
@@ -1959,18 +1964,20 @@ fn private_maps(mode: u8) -> Vec<&'static sim::map::Def> {
     maps
 }
 
-/// The map our private match of `mode` will be on; None: the server's pick.
+/// The map our private match of `mode` will be on; None: the server's pick,
+/// or no private match (a rated mode, watching, the party's line down).
 fn private_map(party: &PartyView, mode: u8) -> Option<&'static sim::map::Def> {
-    let id = party.custom.map.filter(|_| party.alone)?;
+    let room = party.alone && party.connected && (pp::shared(mode) || mode == proto::MODE_CASUAL);
+    let id = party.custom.map.filter(|_| room)?;
     private_maps(mode).into_iter().find(|d| d.id == id)
 }
 
-/// Whose map `d` is, and which of the title's modes it is made for.
+/// Whose map `d` is, and which of a private match's modes it is made for.
 fn map_words(d: &sim::map::Def) -> String {
     if d.practice {
         return "every gun on a pad, to try them".into();
     }
-    let suits = LISTED.into_iter().filter(|&m| made_for(d, m));
+    let suits = LISTED.into_iter().chain([proto::MODE_CTF]).filter(|&m| made_for(d, m));
     let modes = suits.map(proto::mode_name).collect::<Vec<_>>().join(", ");
     let by = (!d.by.is_empty()).then(|| format!("by {}", d.by));
     let made = (!modes.is_empty()).then(|| format!("made for {modes}"));
