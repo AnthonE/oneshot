@@ -17,6 +17,8 @@
 //!   is in the uniform): chipped concrete and rock, paint worn bright.
 //! - **Dust** settled on what faces up: the map's sand outdoors, grey
 //!   under a roof.
+//! - **The tide's mark**, on a map it stood in and has gone out of ([`Tide`]):
+//!   weed up to one height on what stood in it, pools on the floor.
 //!
 //! `StandardMaterial` plus a fragment stage (`weathering.wgsl`); its prepass
 //! and shadows are the base material's, since nothing moves. One uniform
@@ -59,6 +61,19 @@ pub struct WeatherParams {
     /// `hall_hi.w` 0: none.
     pub hall_lo: Vec4,
     pub hall_hi: Vec4,
+    /// What the tide left on it ([`Tide`]); all zero: it never came here.
+    pub tide: Vec4,
+}
+
+/// What a tide that has gone out leaves on a map it stood in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tide {
+    /// How high it stood, m: weed and wet up to there.
+    pub high: f32,
+    /// How much of its weed the block holds, `0..=1`: none on fresh paint.
+    pub weed: f32,
+    /// A floor it drained off: pools of it lie there still.
+    pub pools: bool,
 }
 
 /// A block's shaft lanes, to compare with `shafts::WebShafts`.
@@ -364,11 +379,15 @@ pub fn material(
     dusty: bool,
     roofed: bool,
     snowy: bool,
+    tide: Tide,
 ) -> LevelMaterial {
     ExtendedMaterial {
         base,
         extension: Weathering {
-            params: params(surface, b, dusty, roofed, snowy),
+            params: WeatherParams {
+                tide: Vec4::new(tide.high, tide.weed, f32::from(u8::from(tide.pools)), 0.0),
+                ..params(surface, b, dusty, roofed, snowy)
+            },
         },
     }
 }

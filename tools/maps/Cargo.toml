@@ -1,0 +1,13 @@
+[package]
+name = "faults"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A map's usual faults: floor nobody walks out of, tops one only climbs to, starts that face a wall, an arena whose floor stops at nothing"
+
+[[bin]]
+name = "oneshot-faults"
+path = "src/main.rs"
+
+[dependencies]
+sim = { path = "../../crates/sim" }

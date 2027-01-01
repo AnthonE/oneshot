@@ -106,6 +106,9 @@ pub struct Clear {
 /// across its radius), and from a launcher's edge, metres.
 const PAD_CLEAR_M: f32 = 1.4;
 const LAUNCHER_CLEAR_M: f32 = 0.5;
+/// A floor's top no higher than this over the ground is one tufts reach
+/// through, metres.
+const FLUSH_M: f32 = 0.3;
 
 impl Clear {
     /// Off the weapon pads and the launchers: what the grass keeps off.
@@ -122,6 +125,20 @@ impl Clear {
             );
         }
         c
+    }
+
+    /// And off the floors laid flush with the ground (a runway): tufts came
+    /// up through them.
+    pub fn floors(mut self, map: &sim::map::Map) -> Clear {
+        for b in &map.boxes {
+            let (lo, hi) = (Vec2::new(b.min.x, b.min.z), Vec2::new(b.max.x, b.max.z));
+            let flush = |p: Vec2| (0.0..FLUSH_M).contains(&(b.max.y - map.ground(p.x, p.y)));
+            let at = [lo, hi, Vec2::new(lo.x, hi.y), Vec2::new(hi.x, lo.y), (lo + hi) * 0.5];
+            if at.into_iter().all(flush) {
+                self.rect(lo, hi);
+            }
+        }
+        self
     }
 
     pub fn disc(&mut self, at: Vec2, r: f32) {

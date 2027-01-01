@@ -13,6 +13,8 @@ use crate::terrain::TerrainDef;
 pub const DEF: Def = Def {
     id: 0,
     name: "Proving Grounds",
+    by: "",
+    community: false,
     practice: false,
     modes: 63,
     lo: (-24.0, -24.0),
@@ -103,5 +105,6 @@ pub const DEF: Def = Def {
         ],
         floor: 41,
         sea: f32::NEG_INFINITY,
+        sky: "",
     },
 };

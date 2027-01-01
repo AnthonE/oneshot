@@ -1,6 +1,7 @@
 {
   "id": 9,
   "name": "Icefall",
+  "community": false,
   "about": "a glacial valley under snow, 420 by 280 m, the same for red (-x) and blue (+x): each side's base built into the mountain at its end, a hangar behind a concrete facade with three doors and a terrace on its roof where its flier stands, a forecourt between two spurs. Three ways across: the frozen lake to the north, open and fast, with a skerry in its middle and islets for cover; the moraine to the south, drumlins and snags and a snow shed along the wall; and between them a massif a side with a perch on its crest, the col between the two with the rocket on its station. A launcher at each door throws you a third of the way: to the perch, to the shore, to the first drumlin.",
   "modes": ["big_team"],
   "bounds": [-244, 244, -164, 164],
@@ -166,6 +167,12 @@
         [19.3, 2.5, -116.4, 20.7, 7.6, -115, "blast"],
         [29.3, 2.5, -116.4, 30.7, 7.6, -115, "blast"],
         [39.3, 2.5, -116.4, 40.7, 7.6, -115, "blast"]
+      ]
+    },
+    {
+      "name": "a floor in the notch behind the shed, between its wall and the mountain: whoever fell in off the roof lay against the slope and could not get out",
+      "boxes": [
+        [-42, 2.5, -130, 42, 6.2, -128.5, "hidden"]
       ]
     },
     {

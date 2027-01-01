@@ -1,0 +1,146 @@
+{
+  "id": 12,
+  "name": "Bellglass",
+  "by": "vintek0",
+  "community": true,
+  "about": "An empty concert hall. Cross the footlights for a beam rifle or take the back stairs to the gallery. The fastest way between the two runs under the bell.",
+  "modes": ["duel", "doubles", "casual", "ffa", "gun_game", "team_slayer"],
+  "bounds": [-29, 29, -23, 23],
+  "mirror": "x",
+  "light": {"floor": "deck", "sun": 0.42, "fill": 1.15, "lamps": [{"at": [0, -13, 10], "color": [1, 0.67, 0.26], "lm": 220000}, {"at": [-14, 12, 7], "color": [0.24, 0.69, 1], "lm": 115000, "mirror": true}, {"at": [0, 1, 6], "color": [0.99, 0.9, 0.65], "lm": 65000}]},
+  "structures": [
+    {"name": "end walls and coves", "boxes": [
+      [-31, 0, -25, 31, 14, -23, "alien_dark"],
+      [-31, 0, 23, 31, 12, 25, "dark"],
+      [-29, 7, 22.5, 29, 7.3, 23, "cyan_glow"],
+      [-29, 9, -23, 29, 9.4, -22.6, "gold"]
+    ]},
+    {"name": "house doors", "mirror": true, "boxes": [
+      [-31, 0, -23, -29, 12, 23, "dark"],
+      [-29, 0, -5, -28, 8, 5, "alien_red"],
+      [-28, 7, -5, -27.6, 7.5, 5, "red_glow"],
+      [-29, 0, -23, -24, 12, -20, "block"],
+      [-29, 0, 20, -24, 12, 23, "block"],
+      [-29, 10, -20, -23, 11, 20, "alien_red"]
+    ]},
+    {"name": "paired flutes and side boxes", "mirror": true, "boxes": [
+      {"round": [-28, -17], "r": 1.1, "y": [0, 11], "look": "steel_red"},
+      {"round": [-28, -9], "r": 1.1, "y": [0, 11], "look": "steel_red"},
+      {"round": [-28, 0], "r": 1.1, "y": [0, 11], "look": "steel_red"},
+      {"round": [-28, 9], "r": 1.1, "y": [0, 11], "look": "steel_red"},
+      {"round": [-28, 17], "r": 1.1, "y": [0, 11], "look": "steel_red"},
+      [-21, 0, -7, -19, 5, 7, "panel_red"],
+      [-21.2, 4.2, -7, -18.8, 4.6, 7, "red_glow"],
+      [-23, 0, -17, -21, 5, -9, "ribbed"],
+      [-24, 0, 9, -22, 6, 17, "lining"],
+      [-24, 5, 9, -21.7, 5.4, 17, "gold"],
+      [-22, 0, -23, -20, 4, -20, "steel_red"]
+    ]},
+    {"name": "stage and fly loft", "boxes": [
+      [-10, 2.5, -21, 10, 3, -9, "plating"],
+      [-10, 0, -10, 10, 2.5, -9, "ribbed"],
+      [-10, 2.6, -9.3, 10, 3, -8.95, "glow"],
+      [-10, 0, -21, 10, 3, -19, "dark"],
+      [-10, 0, -19, -9, 2.5, -14, "dark"],
+      [9, 0, -19, 10, 2.5, -14, "dark"],
+      [-11, 9, -12, 11, 10, -9, "gold"],
+      [-10, 10, -12, 10, 14, -10, "panel"],
+      [-9, 0, -19, 9, 2.5, -10, "dark"]
+    ]},
+    {"name": "stage wings and footlights", "mirror": true, "boxes": [
+      {"ramp": [-18, -14, -10, -10], "up": "+x", "from": 0, "to": 3, "look": "plating"},
+      [-10, 3, -20, -7, 8, -16, "lining"],
+      {"round": [-8, -10.8], "r": 1, "y": [3, 10], "look": "gold"},
+      {"round": [-8, -10.8], "r": 1.15, "y": [4, 4.3], "look": "glow"},
+      [-5, 3, -10, -3, 4, -9, "steel"],
+      [-10, 0, -14, -9, 2.5, -10, "dark"]
+    ]},
+    {"name": "choir stalls", "mirror": true, "boxes": [
+      {"arc": [0, 0], "r": 10, "from": 144, "to": 169, "y": [0, 2.7], "thick": 1.2, "look": "panel_red"},
+      {"arc": [0, 0], "r": 10, "from": 144, "to": 169, "y": [2.7, 3], "thick": 1.25, "look": "gold"},
+      {"arc": [0, 0], "r": 14, "from": 183, "to": 211, "y": [0, 2], "thick": 1.4, "look": "steel"},
+      {"arc": [0, 0], "r": 14, "from": 183, "to": 211, "y": [2, 2.2], "thick": 1.46, "look": "gold"},
+      [-17, 0, 5, -15, 3, 9, "blast_dark"],
+      [-17, 3, -1, -15, 3.6, 9, "steel"],
+      [-17, 0, -2, -15, 3, 0, "steel_red"]
+    ]},
+    {"name": "bell and clapper", "boxes": [
+      {"lathe": [0, 0], "y": 5.5, "profile": [[0, 0, 7], [1.6, 0, 6.5], [2.5, 0, 5.8], [3.1, 0, 1.9], [4.8, 0, 0.5]], "look": "gold"},
+      {"round": [0, 0], "r": 0.7, "y": [4, 5.5], "look": "glow"},
+      {"round": [0, 0], "r": 0.45, "y": [12.5, 17], "look": "steel"},
+      {"ring": [0, 0], "r": 4.2, "tube": 0.18, "y": 5.5, "look": "glow"},
+      [-11, 14, -1, 11, 15, 1, "dark"]
+    ]},
+    {"name": "hanging gallery and screen", "boxes": [
+      [-9, 4.5, 12, 9, 5, 18, "deck"],
+      [-9, 4.5, 11.7, 9, 4.9, 12, "cyan_glow"],
+      [-5, 5, 12, -2, 6.1, 12.5, "panel"],
+      [2, 5, 12, 5, 6.1, 12.5, "panel"],
+      [-3, 0, 9, 3, 3, 10, "alien_dark"],
+      [-3, 3, 9, 3, 3.2, 10, "cyan_glow"]
+    ]},
+    {"name": "balcony stairs and boxes", "mirror": true, "boxes": [
+      {"ramp": [-21, 13, -9, 18], "up": "+x", "from": 0, "to": 5, "look": "plating"},
+      [-9, 0, 12, -7, 4.5, 14, "panel"],
+      [-9, 0, 16, -7, 4.5, 18, "panel"],
+      [-13, 0, 20, -9, 4, 23, "lining"],
+      [-5, 0, 17, -3, 4.5, 18, "ribbed"],
+      {"round": [-6.5, 6.2], "r": 1.15, "y": [0, 6], "look": "steel"},
+      {"round": [-6.5, 6.2], "r": 1.3, "y": [4, 4.5], "look": "gold"}
+    ]},
+    {"name": "roof over the aisle", "mirror": true, "boxes": [
+      [-12, 0, 6, -10, 15, 8, "panel"],
+      [-12, 13, -2, -10, 15, 6, "panel"],
+      [-11, 12, -0.3, -10, 13, 7, "gold"]
+    ]}
+  ],
+  "spawns": [
+    {"at": [-25, -6], "team": "red", "yaw": 25, "mirror": true},
+    {"at": [-25, 5], "team": "red", "yaw": -25, "mirror": true},
+    {"at": [-26, -16], "team": "red", "yaw": 20, "mirror": true},
+    {"at": [-26, 15], "team": "red", "yaw": -25, "mirror": true}
+  ],
+  "pads": [
+    {"weapon": "smg", "at": [-23, 0], "respawn": 25, "mirror": true},
+    {"weapon": "br", "at": [-18, -17], "respawn": 35, "mirror": true},
+    {"weapon": "frags", "at": [-17, 11], "respawn": 30, "mirror": true},
+    {"weapon": "stickies", "at": [-12, 0], "respawn": 30, "mirror": true},
+    {"weapon": "carbine", "at": [-7, 20.5], "respawn": 35, "mirror": true},
+    {"weapon": "beam_rifle", "at": [0, -14, 3], "respawn": 90},
+    {"weapon": "overshield", "at": [0, 15, 5], "respawn": 110},
+    {"weapon": "sword", "at": [0, 0], "respawn": 75},
+    {"weapon": "shotgun", "at": [0, 15], "respawn": 50}
+  ],
+  "roam": [
+    [0, 0],
+    [0, -6],
+    [0, -13, 3],
+    [0, 15],
+    [0, 15, 5],
+    [0, 21],
+    [-6, -5],
+    [6, -5],
+    [-7, 2],
+    [7, 2],
+    [-12, 11],
+    [12, 11],
+    [-18, 3],
+    [18, 3],
+    [-20, -12],
+    [20, -12],
+    [-14, -18],
+    [14, -18],
+    [-19, 19],
+    [19, 19],
+    [-24, 7],
+    [24, 7]
+  ],
+  "callouts": [
+    {"name": "Bell", "at": [0, 0, 0]},
+    {"name": "Footlights", "at": [0, -12, 3]},
+    {"name": "Gallery", "at": [0, 15, 5]},
+    {"name": "Stalls", "at": [0, 15, 0]},
+    {"name": "House left", "at": [-24, 0, 0]},
+    {"name": "House right", "at": [24, 0, 0]}
+  ]
+}

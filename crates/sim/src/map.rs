@@ -62,8 +62,13 @@ pub struct Launcher {
 pub struct Def {
     pub id: u8,
     pub name: &'static str,
-    /// Out of the rotation (the Range; a new map not yet played): played
-    /// only when a server or a private match names it.
+    /// Whose map it is, as they'd have it written: under its name on the
+    /// loading screen. Empty: ours.
+    pub by: &'static str,
+    /// A contributor's, out of the rotation: played when a private match
+    /// or a server names it.
+    pub community: bool,
+    /// Out of the rotation too, to practise on (the Range).
     pub practice: bool,
     /// The rotations it is played in ([`ROT_DUEL`] and the rest, by bit);
     /// 0: by its size, as before there were any (Big Team on a big map,
@@ -110,7 +115,8 @@ pub struct Def {
 /// sky's fill (an interior under a roof wants less of both); `lamps` are
 /// point lights: position, colour (0..1 each), lumens; `floor` is how a
 /// flat map's floor is drawn (a look, or 255: the client's own); `sea` is
-/// the height of the water the client draws (`f32::NEG_INFINITY`: none).
+/// the height of the water the client draws (`f32::NEG_INFINITY`: none);
+/// `sky` names the client's sky over it (empty: the client's own pick).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LightDef {
     pub ev100: f32,
@@ -119,6 +125,7 @@ pub struct LightDef {
     pub lamps: &'static [([f32; 3], [f32; 3], f32)],
     pub floor: u8,
     pub sea: f32,
+    pub sky: &'static str,
 }
 
 impl LightDef {
@@ -130,6 +137,7 @@ impl LightDef {
         lamps: &[],
         floor: 255,
         sea: f32::NEG_INFINITY,
+        sky: "",
     };
 }
 
@@ -163,11 +171,22 @@ impl Def {
         (self.hi.0 - self.lo.0) * (self.hi.1 - self.lo.1) >= BIG_M2
     }
 
-    /// Whether it is in rotation `rot` (a `ROT_` bit): never out of the
-    /// rotation ([`Def::practice`]) or without flags for Capture the Flag;
-    /// else by its `modes`, or by its size when it names none.
+    /// Whether a public match may be on it at all: never a community map,
+    /// nor the Range.
+    pub fn public(&self) -> bool {
+        !self.community && !self.practice
+    }
+
+    /// Whether it is in rotation `rot` (a `ROT_` bit): public, and made for
+    /// it.
     pub fn plays(&self, rot: u16) -> bool {
-        if self.practice || (rot & ROT_CTF != 0 && self.flags.len() != 2) {
+        self.public() && self.suits(rot)
+    }
+
+    /// Whether it is made for `rot`: never without flags for Capture the
+    /// Flag; else by its `modes`, or by its size when it names none.
+    pub fn suits(&self, rot: u16) -> bool {
+        if rot & ROT_CTF != 0 && self.flags.len() != 2 {
             return false;
         }
         // Siege is wherever a map has its nodes.
@@ -314,6 +333,17 @@ impl Map {
     /// Whether this is a Big Team map ([`Def::big`]).
     pub fn big(&self) -> bool {
         (self.hi.0 - self.lo.0) * (self.hi.1 - self.lo.1) >= BIG_M2
+    }
+
+    /// `(x, z)` held where a body of radius `r` is wholly within the bounds:
+    /// over none of the walls standing round them, so however low an outer
+    /// wall is, its top is nowhere to stand (Overpass's and Tidegate's were
+    /// walked all the way round, over the whole map).
+    pub fn inside(&self, x: f32, z: f32, r: f32) -> (f32, f32) {
+        (
+            x.clamp(self.lo.0 + r, self.hi.0 - r),
+            z.clamp(self.lo.1 + r, self.hi.1 - r),
+        )
     }
 
     /// Builds the grid (the boxes, then the solids); every constructor
@@ -631,16 +661,44 @@ impl Map {
         hit
     }
 
+    /// How deep a body of radius `r` at (x, z) is in the box or solid it is
+    /// deepest in, by the shortest way out: 0 in none. What blocks it is
+    /// what blocks one moving ([`Self::push_off`]'s `feet`, `lo`, `hi` and
+    /// `climb`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn depth(&self, x: f32, z: f32, r: f32, feet: f32, lo: f32, hi: f32, climb: f32) -> f32 {
+        let mut deep = 0f32;
+        self.each_box_in((x - r, z - r), (x + r, z + r), |b| {
+            if b.over_xz(x, z, r) && b.min.y < hi && b.max.y > lo {
+                let dx = (x + r - b.min.x).min(b.max.x - x + r);
+                let dz = (z + r - b.min.z).min(b.max.z - z + r);
+                deep = deep.max(dx.min(dz));
+            }
+        });
+        self.each_solid_in((x - r, z - r), (x + r, z + r), |s| {
+            let out = if s.is_profile() {
+                s.push_band(x, z, r, crate::profile::Band { feet, lo, hi, climb }, (x, z))
+            } else if s.in_band(x, z, lo, hi, climb) {
+                s.push(x, z, r)
+            } else {
+                None
+            };
+            if let Some((nx, nz, ..)) = out {
+                deep = deep.max(V3::new(nx - x, 0.0, nz - z).len());
+            }
+        });
+        deep
+    }
+
     /// Pushes a body of radius `r` at (x, z) back out of every solid in its
     /// band, its speed into each face taken off (it slides along). `lo` and
     /// `hi`: the band a box blocks in (movement's); a ramp blocks only where
     /// its slope stands more than `climb` over the feet, at `feet`; a
-    /// profile solid by its own rules ([`crate::profile`]). Three rounds,
-    /// for a body in a corner where two solids meet. A push that would put
-    /// the body in a box is undone: it stays where it started the tick,
-    /// `back`.
+    /// profile solid by its own rules ([`crate::profile`]), told where the
+    /// body started the tick, `back`. Three rounds, for a body in a corner
+    /// where two solids meet. How many pushes it took.
     #[allow(clippy::too_many_arguments)]
-    pub fn push_out(
+    pub fn push_off(
         &self,
         x: &mut f32,
         z: &mut f32,
@@ -651,11 +709,11 @@ impl Map {
         hi: f32,
         climb: f32,
         back: (f32, f32),
-    ) {
+    ) -> u32 {
+        let mut pushes = 0;
         if self.solids.is_empty() {
-            return;
+            return pushes;
         }
-        let mut pushed = false;
         for _ in 0..3 {
             let mut moved = false;
             let (qx, qz) = (*x, *z);
@@ -663,11 +721,7 @@ impl Map {
                 let pushed = if s.is_profile() {
                     s.push_band(*x, *z, r, crate::profile::Band { feet, lo, hi, climb }, back)
                 } else {
-                    let blocks = match s.shape {
-                        crate::solid::Shape::Ramp { .. } => s.y0 < hi && s.top_at(*x, *z) > climb,
-                        _ => s.y0 < hi && s.y1 > lo,
-                    };
-                    if !blocks {
+                    if !s.in_band(*x, *z, lo, hi, climb) {
                         return;
                     }
                     s.push(*x, *z, r)
@@ -681,21 +735,51 @@ impl Map {
                         v.z -= uz * into;
                     }
                     moved = true;
+                    pushes += 1;
                 }
             });
-            pushed |= moved;
             if !moved {
                 break;
             }
         }
-        if !pushed {
+        pushes
+    }
+
+    /// [`Self::push_off`] for one on foot: a push that would put them in a
+    /// box, or take their middle into anything or through it, is undone, and
+    /// they stay where they started the tick, `back`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_out(
+        &self,
+        x: &mut f32,
+        z: &mut f32,
+        v: &mut V3,
+        r: f32,
+        feet: f32,
+        lo: f32,
+        hi: f32,
+        climb: f32,
+        back: (f32, f32),
+    ) {
+        let pushes = self.push_off(x, z, v, r, feet, lo, hi, climb, back);
+        if pushes == 0 {
             return;
         }
-        let mut in_box = false;
+        let mut undone = false;
         self.each_box_in((*x - r, *z - r), (*x + r, *z + r), |b| {
-            in_box |= b.over_xz(*x, *z, r) && b.min.y < hi && b.max.y > lo;
+            undone |= b.over_xz(*x, *z, r) && b.min.y < hi && b.max.y > lo;
         });
-        if in_box {
+        let (dx, dz) = (*x - back.0, *z - back.1);
+        let d = (dx * dx + dz * dz).sqrt();
+        if !undone && d > if pushes > 1 { 0.0 } else { r } {
+            // Two that push it either way (a wall and a tank against it, a
+            // ramp's end) shook it out of the wall's far side. One alone,
+            // no farther than its radius, never does.
+            let mid = V3::new(back.0, (lo + hi) * 0.5, back.1);
+            let t = self.ray(mid, V3::new(dx / d, 0.0, dz / d), d);
+            undone = t > 0.0 && t < d;
+        }
+        if undone {
             *x = back.0;
             *z = back.1;
             v.x = 0.0;
@@ -847,9 +931,11 @@ mod tests {
     fn with_solids() -> Map {
         Def {
             id: 252,
+            community: false,
             practice: false,
             modes: 0,
             name: "with solids",
+            by: "",
             lo: (-20.0, -20.0),
             hi: (20.0, 20.0),
             void: f32::NEG_INFINITY,

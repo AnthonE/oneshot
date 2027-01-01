@@ -8,10 +8,10 @@ use sim::consts::*;
 use sim::contact::TOP_EPS;
 use sim::events::{Cause, Kind as Ev};
 use sim::fmath;
-use sim::geom::{rad_to_yaw, V3};
+use sim::geom::{rad_to_yaw, Aabb, V3};
 use sim::input::*;
 use sim::map::Map;
-use sim::vehicle::{DRIVER, PASSENGER};
+use sim::vehicle::{stick, Vehicle, DRIVER, FLIER, NO_TURRET, PASSENGER, SKIMMER, TRUCK};
 use sim::world::{Phase, Rules, World};
 
 const NO_LAG: [u32; MAX_FIGHTERS] = [0; MAX_FIGHTERS];
@@ -1020,6 +1020,43 @@ fn a_body_against_a_wall_is_left_where_the_wall_holds_it() {
     assert!(f1.alive && f1.health == HEALTH_MAX, "hurt: {f1:?}");
 }
 
+/// One stood up against a wall is pushed along it by a truck creeping by, as
+/// one in the open is. The grid leaves them a hair inside it, and that hair
+/// kept them where they were, the truck driving through them.
+#[test]
+fn a_creeping_truck_pushes_somebody_along_a_wall() {
+    let mut w = floor_with(&[], TRUCK, 0.0);
+    // Along the wall at z 50, its side just off it.
+    let v = &mut w.vehicles[0];
+    v.pos = V3::new(0.0, 0.0, 48.8);
+    v.seats = [2, 0];
+    let body = v.seat_body(DRIVER);
+    w.fighters[1].ride = sim::fighter::Fighter::ride_of(0, DRIVER);
+    w.fighters[1].body = body;
+    w.fighters[0].body.pos = V3::new(6.0, 0.0, 49.0);
+    let mut inputs = [Input::default(); MAX_FIGHTERS];
+    for t in 0..TICK_HZ * 6 {
+        // Into the wall, then stood there.
+        inputs[0].yaw = 16384;
+        inputs[0].mz = if t < TICK_HZ / 2 { 127 } else { 0 };
+        inputs[1].mz = if t > TICK_HZ && w.vehicles[0].vel.x < 2.0 {
+            30
+        } else {
+            0
+        };
+        w.step(&inputs, &NO_LAG);
+        assert!(
+            t < TICK_HZ || !in_hull(&w.vehicles[0], w.fighters[0].body.pos),
+            "driven through at tick {t}: {:?} by {:?}",
+            w.fighters[0].body.pos,
+            w.vehicles[0].pos
+        );
+    }
+    let gone = w.vehicles[0].pos.x;
+    assert!(gone > 5.0, "only {gone} m along");
+    assert!(w.fighters[0].alive && w.fighters[0].body.pos.x > gone + VEH_HALF_L);
+}
+
 /// Getting out lands clear of the hull, from either seat; getting in works
 /// from every side, the solid hull notwithstanding.
 #[test]
@@ -1080,6 +1117,620 @@ fn out_clear(w: &mut World, s: usize, what: &str) {
         !in_hull(&w.vehicles[0], w.fighters[s].body.pos),
         "{what}: into the hull"
     );
+}
+
+/// Hull 0 parked at `at` facing `yaw`, seat 0 in `seat` of it, who presses
+/// USE: whether they got out.
+fn park_and_leave(w: &mut World, at: V3, yaw: u16, seat: usize) -> bool {
+    let v = &mut w.vehicles[0];
+    (v.pos, v.yaw, v.vel, v.grounded) = (at, yaw, V3::ZERO, true);
+    v.seats = [0; 2];
+    v.seats[seat] = 1;
+    let body = v.seat_body(seat);
+    w.fighters[0].ride = sim::fighter::Fighter::ride_of(0, seat);
+    w.fighters[0].body = body;
+    tap_use(w, 0);
+    w.fighters[0].riding().is_none()
+}
+
+/// Nobody gets out of a vehicle into a wall, or through one: parked
+/// anywhere it can stand with something solid beside it, on every map that
+/// has any, they are out where a body fits with nothing between them and the
+/// hull, and hardly ever kept in for want of room. They were put on their
+/// own side whatever was there, and from inside a wall nothing could hit
+/// them while their grenades flew out.
+#[test]
+fn nobody_gets_out_into_a_wall() {
+    for def in sim::maps::ALL.iter().filter(|d| !d.vehicles.is_empty()) {
+        let mut w = World::new(def.build(), Rules::big_team(), 7, (1, 2));
+        w.seat(0, 0);
+        while w.phase == Phase::Countdown {
+            w.step(&[Input::default(); MAX_FIGHTERS], &NO_LAG);
+        }
+        let map = def.build();
+        let (mut kept, mut tried, mut n) = (0, 0, 0x9E37_79B9u32);
+        let mut next = |of: f32| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            (n >> 8) as f32 / (1 << 24) as f32 * of
+        };
+        while tried < 300 {
+            let (x, z) = (
+                map.lo.0 + next(map.hi.0 - map.lo.0),
+                map.lo.1 + next(map.hi.1 - map.lo.1),
+            );
+            let (reach, yaw) = (map.ground(x, z) + next(8.0), next(65536.0) as u16);
+            let at = V3::new(x, map.floor(x, z, VEH_HALF_W, reach), z);
+            let mut v = w.vehicles[0];
+            (v.pos, v.yaw) = (at, yaw);
+            let (lo, hi) = (at.y + VEH_STEP, at.y + VEH_H);
+            let free = |c: V3| !map.occupied(c.x, c.z, VEH_HULL_R, lo, hi);
+            if !v.circles().into_iter().all(free) || !map.occupied(x, z, VEH_HALF_L + 1.5, lo, hi) {
+                continue;
+            }
+            tried += 1;
+            if !park_and_leave(&mut w, at, yaw, tried % 2) {
+                kept += 1;
+                w.vehicles[0].seats = [0; 2];
+                w.fighters[0].ride = 0;
+                continue;
+            }
+            let b = w.fighters[0].body.pos;
+            assert!(
+                !map.occupied(b.x, b.z, BODY_R - 0.01, b.y + 0.01, b.y + BODY_H - 0.01),
+                "{}: out into something at {b:?}, off a hull at {at:?} facing {yaw}",
+                def.name
+            );
+            let eye = V3::new(0.0, EYE, 0.0);
+            assert!(
+                map.clear(at + eye, b + eye),
+                "{}: out through a wall at {b:?}, off a hull at {at:?} facing {yaw}",
+                def.name
+            );
+        }
+        assert!(kept * 50 <= tried, "{}: {kept} of {tried} kept in", def.name);
+    }
+}
+
+/// The open floor with `boxes` on it (x, y, z, low then high), hull 0 a
+/// `kind` at `y` over its middle, its nose to +x and so its driver's side to
+/// -z; seat 0 on foot.
+fn floor_with(boxes: &[[f32; 6]], kind: u8, y: f32) -> World {
+    let mut map = Map::open();
+    let corner = |a: &[f32]| V3::new(a[0], a[1], a[2]);
+    map.boxes
+        .extend(boxes.iter().map(|b| Aabb::new(corner(&b[..3]), corner(&b[3..]))));
+    map.looks.resize(map.boxes.len(), 0);
+    let mut w = World::new(map.indexed(), Rules::doubles(), 1, (5, 6));
+    w.seat(0, 0);
+    w.seat(1, 1);
+    while w.phase == Phase::Countdown {
+        w.step(&[Input::default(); MAX_FIGHTERS], &NO_LAG);
+    }
+    w.vehicles[0] = Vehicle::new_kind(V3::new(0.0, y, 0.0), 0, 0, NO_TURRET, kind);
+    w
+}
+
+/// Beside a thin wall they get out on another side, not through it; beside
+/// another hull, not into it; walled in all round, on top; and with a roof
+/// on that, not at all: they keep their seat.
+#[test]
+fn they_get_out_only_where_there_is_room() {
+    let wall = |z: f32| [-9.0, 0.0, z - 0.1, 9.0, 4.0, z + 0.1];
+    let end = |x: f32| [x - 0.1, 0.0, -9.0, x + 0.1, 4.0, 9.0];
+    let shut = [wall(-1.4), wall(1.4), end(-3.2), end(3.2)];
+    let roof = [-9.0, 3.5, -9.0, 9.0, 4.0, 9.0];
+    for seat in [DRIVER, PASSENGER] {
+        // A wall down the left, then a truck close down the right as well.
+        let mut w = floor_with(&shut[..1], TRUCK, 0.0);
+        for beside in [false, true] {
+            if beside {
+                w.vehicles[1] = Vehicle::new(V3::new(0.0, 0.0, 2.6), 0, 0, NO_TURRET);
+            }
+            assert!(park_and_leave(&mut w, V3::ZERO, 0, seat), "kept in seat {seat}");
+            let b = w.fighters[0].body.pos;
+            assert!(b.z > -1.3 + BODY_R, "seat {seat}: through the wall, at {b:?}");
+            assert!(
+                !w.vehicles.iter().any(|v| v.active && in_hull(v, b)),
+                "seat {seat}: into a hull, at {b:?}"
+            );
+        }
+        let mut w = floor_with(&shut, TRUCK, 0.0);
+        assert!(park_and_leave(&mut w, V3::ZERO, 0, seat), "no way up");
+        let b = w.fighters[0].body;
+        assert!(b.grounded && b.pos.y >= VEH_H, "seat {seat}: not on top: {b:?}");
+        let mut w = floor_with(&[&shut[..], &[roof]].concat(), TRUCK, 0.0);
+        assert!(!park_and_leave(&mut w, V3::ZERO, 0, seat), "out, but where?");
+        assert_eq!(w.fighters[0].riding(), Some((0, seat)));
+        assert_eq!(w.vehicles[0].seats[seat], 1, "kept in, but not in the seat");
+    }
+}
+
+/// A wall between keeps them out of a hull as it keeps them in: getting in
+/// through it and out on the hull's side was a way through any wall.
+#[test]
+fn nobody_gets_in_through_a_wall() {
+    for (wall, gets_in) in [(-1.4, false), (-9.0, true)] {
+        let mut w = floor_with(&[[-9.0, 0.0, wall - 0.1, 9.0, 4.0, wall + 0.1]], TRUCK, 0.0);
+        w.fighters[0].body.pos = V3::new(0.0, 0.0, -2.0);
+        tap_use(&mut w, 0);
+        assert_eq!(w.fighters[0].riding().is_some(), gets_in, "a wall at z {wall}");
+    }
+}
+
+/// Out of a flier in the air, onto something a little higher than its belly:
+/// they stand on it, whatever its height is on the sim's grid. A hair under
+/// its top, their legs came down inside it, and they stood there, where
+/// nothing could hit them. Close under a roof, they drop from under it.
+#[test]
+fn out_of_a_flier_they_land_on_a_roof_never_in_it() {
+    for k in 0..40 {
+        let top = 5.2 + k as f32 * 0.031_7;
+        let mut w = floor_with(&[[-3.0, 0.0, -6.0, 3.0, top, -3.0]], FLIER, 5.0);
+        let v = &mut w.vehicles[0];
+        (v.grounded, v.seats) = (false, [1, 0]);
+        let body = v.seat_body(DRIVER);
+        w.fighters[0].ride = sim::fighter::Fighter::ride_of(0, DRIVER);
+        w.fighters[0].body = body;
+        tap_use(&mut w, 0);
+        assert!(w.fighters[0].riding().is_none(), "kept in, a roof at {top}");
+        for _ in 0..TICK_HZ {
+            press(&mut w, 0, Input::default());
+        }
+        let b = w.fighters[0].body;
+        assert!(b.grounded && b.pos.y >= top, "in a roof at {top}: {b:?}");
+    }
+    let mut w = floor_with(&[[-9.0, 4.6, -9.0, 9.0, 5.0, 9.0]], FLIER, 3.0);
+    let v = &mut w.vehicles[0];
+    (v.grounded, v.seats) = (false, [1, 0]);
+    let body = v.seat_body(DRIVER);
+    w.fighters[0].ride = sim::fighter::Fighter::ride_of(0, DRIVER);
+    w.fighters[0].body = body;
+    tap_use(&mut w, 0);
+    let b = w.fighters[0].body;
+    assert!(w.fighters[0].riding().is_none() && b.pos.y < 2.8, "under a roof: {b:?}");
+}
+
+/// Its nose on a wall, a skimmer turns away from it wherever along it it
+/// stands: the grid could leave its end a hair deeper in than a turn may
+/// swing it, and then no turn was let through again, for good.
+#[test]
+fn a_skimmer_turns_away_from_a_wall() {
+    let map = Map::open();
+    for k in 0..300u32 {
+        // At the wall at z 50, 45 to 135 degrees round to it.
+        let yaw = (8192 + k * 7919 % 16384) as u16;
+        let x = -30.0 + k as f32 * 0.200_7;
+        let mut v = Vehicle::new_kind(V3::new(fmath::round(x * QUANT) / QUANT, 0.0, 47.0), yaw, 0, 0, SKIMMER);
+        let to = yaw.wrapping_add(if k & 1 == 0 { 28_000 } else { 37_000 });
+        for look in [yaw, to] {
+            let inp = Input {
+                mz: 127,
+                yaw: look,
+                ..Input::default()
+            };
+            for _ in 0..TICK_HZ * 2 {
+                v.step_local(&stick(SKIMMER, &inp), &map);
+            }
+        }
+        let left = (to.wrapping_sub(v.yaw) as i16).unsigned_abs();
+        assert!(left < 2000, "from x {x}, facing {yaw}: {left} short of {to}: {v:?}");
+    }
+}
+
+/// With one end fallen deep in a wall, the rest of a hull is still held out
+/// of it, whatever pushes it: a round post behind it shoved the middle in,
+/// where nothing held it any more, and it drove along inside the wall with a
+/// driver nobody could hit.
+#[test]
+fn a_hull_with_an_end_in_a_wall_goes_no_deeper() {
+    use sim::solid::{Shape, Solid};
+    let mut map = Map::open();
+    for z in -3..=3 {
+        map.solids.push(Solid {
+            shape: Shape::Round {
+                x: 45.8,
+                z: z as f32 * 6.0,
+                r: 0.5,
+            },
+            y0: 0.0,
+            y1: 3.0,
+        });
+    }
+    map.solid_looks.resize(map.solids.len(), 0);
+    let map = map.indexed();
+    let mut n = 0x9E37_79B9u32;
+    let mut next = |of: f32| {
+        n ^= n << 13;
+        n ^= n >> 17;
+        n ^= n << 5;
+        (n >> 8) as f32 / (1 << 24) as f32 * of
+    };
+    for _ in 0..200 {
+        // The nose 0.2 to 1.2 m in the wall at x 50, the middle clear of it.
+        let deep = 0.2 + next(1.0);
+        let yaw = (next(1.0) - 0.5) * 1.6;
+        let x = 50.0 + deep - VEH_HULL_R - VEH_HULL_OFF * fmath::cos(yaw);
+        if x + VEH_HULL_R > 50.0 {
+            continue;
+        }
+        let mut v = Vehicle::new(V3::new(x, 0.0, next(20.0) - 10.0), rad_to_yaw(yaw), 0, NO_TURRET);
+        for _ in 0..12 {
+            let inp = Input {
+                mz: if next(1.0) < 0.5 { 127 } else { -127 },
+                mx: [-127, 0, 127][next(3.0) as usize % 3],
+                ..Input::default()
+            };
+            for t in 0..TICK_HZ / 2 {
+                v.step_local(&inp, &map);
+                let (lo, hi) = (VEH_STEP, VEH_H);
+                let deep = map.depth(v.pos.x, v.pos.z, VEH_HULL_R, 0.0, lo, hi, lo);
+                assert!(deep <= HULL_HELD, "its middle {deep} m in at tick {t}: {v:?}");
+            }
+        }
+    }
+}
+
+/// Thrown up under a roof, a hull stops at it: two rockets together carried
+/// one through, riders and all, to stand on top.
+#[test]
+fn a_hull_thrown_up_stops_at_a_roof() {
+    for kind in [TRUCK, SKIMMER] {
+        let roof = 4.0;
+        let mut w = floor_with(&[[-9.0, roof, -9.0, 9.0, 4.5, 9.0]], kind, 0.0);
+        w.vehicles[0].vel = V3::new(3.0, 14.0, 0.0);
+        w.vehicles[0].grounded = false;
+        let mut top = 0f32;
+        for _ in 0..TICK_HZ {
+            press(&mut w, 0, Input::default());
+            let v = &w.vehicles[0];
+            top = top.max(v.pos.y + v.spec().h);
+        }
+        let v = &w.vehicles[0];
+        assert!(top <= roof && top > roof - 0.2, "kind {kind}: up to {top}");
+        assert!(v.grounded && v.pos.y == 0.0, "kind {kind}: not down again: {v:?}");
+    }
+}
+
+/// Another hull shoves a hull no way it couldn't drive: never into a wall,
+/// and never under a hillside, where the next tick stood it on the cliff's
+/// top.
+#[test]
+fn a_shove_puts_no_hull_in_a_wall_or_under_a_hillside() {
+    let mut v = Vehicle::new(V3::new(46.0, 0.0, 0.0), 0, 0, NO_TURRET);
+    assert!(
+        v.nudge(V3::new(1.0, 0.0, 0.0), &Map::open()),
+        "no room, 1 m off the wall"
+    );
+    assert!(!v.nudge(V3::new(1.0, 0.0, 0.0), &Map::open()), "into the wall: {v:?}");
+    for def in sim::maps::ALL
+        .iter()
+        .filter(|d| d.terrain.is_some() && !d.vehicles.is_empty())
+    {
+        let map = def.build();
+        let (mut n, mut went) = (0x9E37_79B9u32, 0);
+        let mut next = |of: f32| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            (n >> 8) as f32 / (1 << 24) as f32 * of
+        };
+        for k in 0..4000u32 {
+            let (x, z) = (
+                map.lo.0 + next(map.hi.0 - map.lo.0),
+                map.lo.1 + next(map.hi.1 - map.lo.1),
+            );
+            let kind = [TRUCK, SKIMMER][k as usize % 2];
+            let mut v = Vehicle::new_kind(
+                V3::new(x, map.ground(x, z), z),
+                next(65536.0) as u16,
+                0,
+                NO_TURRET,
+                kind,
+            );
+            let d = V3::new(next(2.0) - 1.0, 0.0, next(2.0) - 1.0);
+            went += v.nudge(d, &map) as u32;
+            let under = map.ground(v.pos.x, v.pos.z) - v.pos.y;
+            assert!(under <= 2.0, "{}: {under} m under the ground: {v:?}", def.name);
+        }
+        assert!(went > 1000, "{}: only {went} shoves went", def.name);
+    }
+}
+
+/// Tidegate, its countdown over, with seat 0 at the wheel of its first truck
+/// at `at` facing `yaw`.
+fn driving(at: V3, yaw: u16) -> World {
+    let map = sim::maps::ALL.iter().find(|d| d.id == 10).expect("Tidegate").build();
+    let mut w = World::new(map, Rules::big_team(), 7, (1, 2));
+    w.seat(0, 0);
+    while w.phase == Phase::Countdown {
+        w.step(&[Input::default(); MAX_FIGHTERS], &NO_LAG);
+    }
+    let v = &mut w.vehicles[0];
+    (v.pos, v.yaw) = (at, yaw);
+    v.seats[DRIVER] = 1;
+    let body = v.seat_body(DRIVER);
+    w.fighters[0].ride = sim::fighter::Fighter::ride_of(0, DRIVER);
+    w.fighters[0].body = body;
+    w
+}
+
+/// Steered hard into the wall it drives along, forward or back, a truck
+/// comes off it: no part of it is ever deeper in the wall than a turn may
+/// swing it, and it drives away again. Its nose used to go in, where nothing
+/// held it any more, and the cab followed.
+#[test]
+fn a_truck_turned_into_a_wall_stays_out_of_it() {
+    // Tidegate's long north and south walls (z -48 and 48), along each.
+    for (z, into) in [(-46.6, -127i8), (46.6, 127)] {
+        for ahead in [127i8, -127] {
+            let mut w = driving(V3::new(-60.0, 0.0, z), 0);
+            for t in 0..TICK_HZ * 4 {
+                let mx = if t < TICK_HZ / 4 { 0 } else { into };
+                press(
+                    &mut w,
+                    0,
+                    Input {
+                        mz: ahead,
+                        mx,
+                        ..Input::default()
+                    },
+                );
+                let v = w.vehicles[0];
+                for c in v.circles() {
+                    let (lo, hi) = (v.pos.y + VEH_STEP, v.pos.y + VEH_H);
+                    let deep = w.map.depth(c.x, c.z, VEH_HULL_R, v.pos.y, lo, hi, lo);
+                    assert!(deep <= HULL_HELD, "{deep} m in the wall at {c:?}, tick {t}: {v:?}");
+                }
+            }
+            let from = w.vehicles[0].pos;
+            for _ in 0..TICK_HZ * 4 {
+                press(
+                    &mut w,
+                    0,
+                    Input {
+                        mz: -ahead,
+                        mx: 0,
+                        ..Input::default()
+                    },
+                );
+            }
+            let far = (w.vehicles[0].pos - from).len();
+            assert!(far > 5.0, "only {far} m back from the wall");
+        }
+    }
+}
+
+/// Nose on a wall with the throttle held, a truck can still be steered off
+/// it: a turn bites with speed, and against a wall it has none.
+#[test]
+fn a_truck_nose_on_to_a_wall_turns_along_it() {
+    let map = Map::open();
+    for steer in [127i8, -127] {
+        // Facing the wall at x 50.
+        let mut v = Vehicle::new(V3::new(46.0, 0.0, 0.0), 0, 0, NO_TURRET);
+        let inp = Input {
+            mz: 127,
+            mx: steer,
+            ..Input::default()
+        };
+        for _ in 0..TICK_HZ {
+            v.step_local(&Input { mx: 0, ..inp }, &map);
+        }
+        for _ in 0..TICK_HZ * 4 {
+            v.step_local(&inp, &map);
+        }
+        let turned = (v.yaw as i16).unsigned_abs();
+        assert!(turned > 6000, "turned {turned} in 4 s, steered {steer}: {v:?}");
+    }
+}
+
+/// Scraped along a wall made of several boxes, flush, a truck runs on past
+/// their seams: its nose rides a little way in, and met the next one's end.
+#[test]
+fn a_truck_scrapes_past_a_walls_seams() {
+    let mut map = Map::open();
+    for k in -10..10 {
+        let x = k as f32 * 4.0;
+        map.boxes
+            .push(Aabb::new(V3::new(x, 0.0, 4.0), V3::new(x + 4.0, 4.0, 5.0)));
+    }
+    map.looks.resize(map.boxes.len(), 0);
+    let map = map.indexed();
+    for k in 0..200u32 {
+        // Along it from 1.1 to 1.6 m off, steered into it harder or less.
+        let z = 4.0 - VEH_HULL_R - (k % 9) as f32 * 0.061;
+        let mut v = Vehicle::new(V3::new(-34.0, 0.0, z), 0, 0, NO_TURRET);
+        v.vel = V3::new((k % 7) as f32 * 3.0, 0.0, 0.0);
+        let mut last = v;
+        for t in 0..TICK_HZ * 3 {
+            let inp = Input {
+                mz: 127,
+                // On and off it, as whoever hugs a wall steers.
+                mx: if t % 96 < 48 { 10 + (k % 50) as i8 } else { -8 },
+                ..Input::default()
+            };
+            v.step_local(&inp, &map);
+            let (was, now) = (last.vel.flat().len(), v.vel.flat().len());
+            assert!(
+                was - now < 3.0,
+                "run {k}, tick {t}: from {was} m/s to {now} at {:?}",
+                v.pos
+            );
+            last = v;
+        }
+    }
+}
+
+/// Steered off the side of the bridge's ramp at speed, a truck goes over it:
+/// the ramp its nose had just been over was a wall to it the tick its wheels
+/// left, and it stopped dead there, hooked on it as long as it was steered.
+#[test]
+fn a_truck_steered_off_a_ramps_side_is_not_hooked_on_it() {
+    let map = sim::map::by_id(10).expect("Tidegate");
+    for (x, z, yaw, from, mx) in [
+        (48.0, -0.5, 32768, 222, -80),
+        (48.0, -0.5, 32768, 228, 80),
+        (48.0, -1.5, 32768, 240, 80),
+        (48.0, 3.0, 32768, 210, -127),
+        (-48.0, 3.5, 0, 156, -40),
+    ] {
+        let mut v = Vehicle::new(V3::new(x, 0.0, z), yaw, 0, NO_TURRET);
+        let mut stood = (v.pos, 0);
+        for t in 0..600 {
+            let inp = Input {
+                mz: 127,
+                mx: if t < from { 0 } else { mx },
+                ..Input::default()
+            };
+            v.step_local(&inp, &map);
+            stood = if (v.pos - stood.0).len() > 0.5 {
+                (v.pos, 0)
+            } else {
+                (stood.0, stood.1 + 1)
+            };
+            assert!(
+                stood.1 < TICK_HZ || v.pos.y < 0.5,
+                "steered {mx} from tick {from}: hooked at {:?}",
+                v.pos
+            );
+        }
+    }
+}
+
+/// Off a round wall and a turned one together, a hull is never put as far
+/// aside as it is wide: that is through one of them.
+#[test]
+fn a_hull_is_not_pushed_through_a_wall() {
+    let map = dry_fork();
+    // By red's tower, its nose between the ring and a buttress.
+    let mut v = Vehicle::new(V3::new(-117.310_55, -0.001_953_125, 2.800_781_3), 51618, 0, NO_TURRET);
+    v.vel = V3::new(0.529_296_9, 0.0, -0.105_468_75);
+    let was = v.pos;
+    let inp = Input {
+        mz: 127,
+        mx: -127,
+        ..Input::default()
+    };
+    v.step_local(&inp, &map);
+    let far = (v.pos - was).flat().len();
+    assert!(far < VEH_HULL_R, "{far} m aside in a tick, to {:?}", v.pos);
+}
+
+/// Jammed with an end in a wall as far as it goes and the other against
+/// something too, or nose and tail each up a bank, a truck still drives out
+/// before long, its keys held at random. Every way it could move was once
+/// one it might not, and at a standstill it hardly turned.
+#[test]
+fn a_jammed_truck_drives_out() {
+    for (id, at, yaw) in [
+        // Tidegate: thrice between a round pump and a block (out of the one
+        // is into the other); by a round gauge and the end wall; twice across
+        // the slot under the bridge, shorter than it is.
+        (10, [-3.566_406_3, 0.0, 22.852_54], 46336),
+        (10, [4.0, 0.0, 16.605_469], 63178),
+        (10, [-4.099_609_4, 0.0, 16.563_477], 2713),
+        (10, [-77.664_06, 0.0, 30.031_25], 40754),
+        (10, [-15.142_578, 0.0, -4.351_562_5], 9064),
+        (10, [-15.017_578, 0.0, 3.833_984_4], 55581),
+        // Set down with an end over a metre in a wall: thrice under the
+        // bridge and in a slot by a ramp.
+        (10, [-14.64, 0.0, -0.12], 29750),
+        (10, [-14.28, 0.0, -2.8], 63719),
+        (10, [78.57, 0.75, 23.94], 35775),
+        // Icefall: up on red's deck, across it; two dips in the ground.
+        (9, [-208.753_9, 5.0, 10.656_25], 17247),
+        (9, [-95.991_21, 0.120_117_19, -23.997_07], 64463),
+        (9, [26.065_43, -0.322_265_63, 132.041_02], 588),
+        // Dry Fork: one more.
+        (3, [-158.000_98, 12.016_602, -23.036_133], 17516),
+    ] {
+        let map = sim::map::by_id(id).expect("a map");
+        let at = V3::new(at[0], at[1], at[2]);
+        let mut n = 0x9E37_79B9u32;
+        let mut next = |of: u32| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            (n >> 8) % of
+        };
+        let out = (0..12).any(|_| {
+            let mut v = Vehicle::new(at, yaw, 0, NO_TURRET);
+            let mut inp = Input::default();
+            (0..20u32).any(|_| {
+                inp.mz = [127, -127][next(2) as usize];
+                inp.mx = [-127, 0, 127][next(3) as usize];
+                (0..64 + next(400)).any(|_| {
+                    v.step_local(&inp, &map);
+                    (v.pos - at).len() > 8.0
+                })
+            })
+        });
+        assert!(out, "map {id}: no way out of {at:?} facing {yaw}");
+    }
+}
+
+/// Off Tidegate's roofs with the throttle held, whichever way it faces, a
+/// truck ends neither in a wall nor in the slot behind a roof ramp, where
+/// whoever comes back there stands: it used to drop in over the low wall
+/// along the ramp, and drive out through the end wall.
+#[test]
+fn a_truck_off_tidegates_roof_lands_in_the_open() {
+    let map = sim::map::by_id(10).expect("Tidegate");
+    let mut left = 0;
+    for k in 0..240u32 {
+        let (x, z) = (61.5 + (k % 5) as f32 * 3.0, (k % 7) as f32 * 3.0 - 9.0);
+        let mut v = Vehicle::new(V3::new(x, 6.0, z), (k * 2731) as u16, 0, NO_TURRET);
+        let clear = |c: V3| !map.occupied(c.x, c.z, VEH_HULL_R, 6.0 + VEH_STEP, 6.0 + VEH_H);
+        if !v.circles().into_iter().all(clear) {
+            continue;
+        }
+        let inp = Input {
+            mz: 127,
+            mx: [0, 0, 40, -40][k as usize / 60],
+            ..Input::default()
+        };
+        for t in 0..TICK_HZ * 7 {
+            v.step_local(&inp, &map);
+            let p = v.pos;
+            let (lo, hi) = (p.y + VEH_STEP, p.y + VEH_H);
+            let deep = map.depth(p.x, p.z, VEH_HULL_R, p.y, lo, hi, lo);
+            assert!(deep <= HULL_HELD, "{deep} m in a wall at tick {t} of {k}: {v:?}");
+            let slot = p.x > 76.5 && p.y < 5.0 && (13.0..27.0).contains(&fmath::fabs(p.z));
+            assert!(!slot, "in the slot at tick {t} of {k}: {v:?}");
+        }
+        left += (v.pos.y < 1.0) as u32;
+    }
+    assert!(left > 30, "only {left} drove off it");
+}
+
+/// Up on Tidegate's bridge at its edge, the wheel's side over a drop: out on
+/// the deck, the other side. Out over the drop with nowhere level to stand,
+/// they fall from the hull's height: never put straight down on the road
+/// under it.
+#[test]
+fn out_beside_a_drop_they_keep_to_the_deck_or_fall() {
+    let map = sim::maps::ALL.iter().find(|d| d.id == 10).expect("Tidegate").build();
+    let mut w = World::new(map, Rules::big_team(), 7, (1, 2));
+    w.seat(0, 0);
+    while w.phase == Phase::Countdown {
+        w.step(&[Input::default(); MAX_FIGHTERS], &NO_LAG);
+    }
+    let deck = 6.0;
+    // Facing along the bridge (+x), its left is north, off the edge.
+    assert!(park_and_leave(&mut w, V3::new(-2.0, deck, -3.8), 0, DRIVER));
+    let b = w.fighters[0].body;
+    assert!(b.grounded && fmath::fabs(b.pos.y - deck) < 0.01, "off the deck: {b:?}");
+    // Nothing level left: the deck's as wide as the hull.
+    for b in w.map.boxes.iter_mut().filter(|b| b.max.y == deck) {
+        (b.min.z, b.max.z) = (-1.2, 1.2);
+        (b.min.x, b.max.x) = (b.min.x.max(-3.0), b.max.x.min(3.0));
+    }
+    w.map = w.map.clone().indexed();
+    assert!(park_and_leave(&mut w, V3::new(0.0, deck, 0.0), 0, DRIVER));
+    let b = w.fighters[0].body;
+    assert!(!b.grounded && b.pos.y > deck - 1.0, "put down under the bridge: {b:?}");
 }
 
 /// Dropped onto a parked truck: on its top, never through it and pushed

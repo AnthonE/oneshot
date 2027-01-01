@@ -151,9 +151,13 @@ fn off_by(viewer: &Fighter, spot: V3) -> f32 {
 }
 
 /// Whether `viewer` has no line to a body like `like` at `spot`, nor would
-/// soon.
+/// soon: from as far off as a decoy keeps, and from as near as fog looks (a
+/// slit between two walls may show it to the smaller lean alone).
 fn hidden(w: &World, viewer: &Fighter, like: &Fighter, spot: V3) -> bool {
-    !fog::sees(&w.map, viewer, &standing(like, spot), LEAD_S, PEEK_M)
+    let ghost = standing(like, spot);
+    [(LEAD_S, PEEK_M), (fog::MAX_LEAD_S, fog::PEEK_M)]
+        .iter()
+        .all(|&(lead, peek)| !fog::sees(&w.map, viewer, &ghost, lead, peek))
 }
 
 impl Decoy {

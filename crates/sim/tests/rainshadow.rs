@@ -70,3 +70,23 @@ fn both_launchers_reach_the_reservoir_slope() {
         );
     }
 }
+
+// The beacon marks a passage, not a solid light panel. Both halves of the
+// opening must fit a standing fighter all the way from the core to the gate.
+#[test]
+fn siege_cores_have_a_walkable_front_exit() {
+    use sim::consts::{BODY_H, BODY_R, SIEGE_GENS};
+    let m = by_id(15).unwrap();
+    let nodes = m.siege.expect("both spring houses need Siege objectives");
+    for side in nodes.chunks_exact(SIEGE_GENS + 1) {
+        let core = side[SIEGE_GENS];
+        for lane in [-2.0, 0.0, 2.0] {
+            for i in 0..=64 {
+                let x = core.x * (1.0 - i as f32 / 256.0);
+                let z = core.z + lane;
+                let y = m.ground(x, z);
+                assert!(!m.occupied(x, z, BODY_R, y, y + BODY_H), "blocked at {x}, {z}");
+            }
+        }
+    }
+}
