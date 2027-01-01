@@ -1636,21 +1636,11 @@ pub fn build(
     crate::look::boulders::spawn_scenery(commands, id, land == Land::Isle);
     crate::look::built::spawn(commands, id);
     // And trees along the rim over the walls, out of reach too, and the
-    // land beyond it (`look/far.rs`).
+    // land beyond it, where the rim is high enough for it (`look/far.rs`).
     // An island has none: the cloud is its distance. A valley under snow
     // has the land (more mountains, white) and no trees up on its rim.
     if let Some(t) = def.terrain.as_ref().filter(|_| land != Land::Isle) {
-        crate::look::far::spawn(
-            commands,
-            meshes,
-            mats,
-            Vec2::new(t.x0, t.z0),
-            Vec2::new(t.x0 + (t.nx - 1) as f32 * t.cell, t.z0 + (t.nz - 1) as f32 * t.cell),
-            hi.0,
-            def.light.sea,
-            id as u32,
-            land == Land::Alpine,
-        );
+        crate::look::far::spawn(commands, meshes, mats, def, t, land == Land::Alpine);
         let ground = |x: f32, z: f32| crate::look::grass::ground(t, x, z);
         let rim = if land == Land::Canyon {
             crate::look::trees::rim(ground, lo, hi, id as u32)
