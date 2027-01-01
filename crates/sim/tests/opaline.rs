@@ -7,8 +7,10 @@ use sim::map::by_id;
 #[test]
 fn the_lockers_screen_the_first_wave() {
     let m = by_id(20).unwrap();
+    // Each side's are its own: shared ones on the rim put a red start on
+    // blue's half in one ranked 2v2 in four, and nearer the sword.
     assert_eq!(m.spawns.len(), 12);
-    assert_eq!(m.spawns.iter().filter(|s| s.team == sim::map::ANY_TEAM).count(), 4);
+    assert!(m.spawns.iter().all(|s| s.team == (s.pos.x > 0.0) as u8));
     let eye = |p: V3| p + V3::new(0.0, EYE, 0.0);
     for a in m.spawns.iter().filter(|s| s.team == 0) {
         for b in m.spawns.iter().filter(|s| s.team == 1) {

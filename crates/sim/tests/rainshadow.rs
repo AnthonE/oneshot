@@ -30,7 +30,9 @@ fn two_clear_takeoffs_below_the_rim() {
 #[test]
 fn spring_houses_hide_the_starts() {
     let m = by_id(15).unwrap();
-    assert_eq!(m.spawns.len(), 16);
+    // Four of the twelve a side stand out from the base: in Siege everybody
+    // killed came back beside their own core, and none ever fell.
+    assert_eq!(m.spawns.len(), 24);
     let eye = |p: V3| p + V3::new(0.0, EYE, 0.0);
     for a in m.spawns.iter().filter(|s| s.team == 0) {
         for b in m.spawns.iter().filter(|s| s.team == 1) {
