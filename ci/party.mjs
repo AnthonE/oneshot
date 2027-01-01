@@ -70,7 +70,8 @@ try {
   };
   const party = (p) => p.evaluate(() => window.__oneshot?.party ?? null);
   // A control on the title, where the game says it is (`__oneshot.ui`),
-  // pressed for a few frames (SwiftShader draws slowly).
+  // pressed for a few frames (SwiftShader draws slowly), and seen before the
+  // next: two presses in one frame are one, at the second's place.
   const press = async (p, tag) => {
     const r = await until(`the title shows ${tag}`, () => p.evaluate((t) => {
       const r = window.__oneshot?.ui?.[t];
@@ -83,7 +84,9 @@ try {
     await p.mouse.down();
     await p.waitForTimeout(250);
     await p.mouse.up();
-    await p.waitForTimeout(400);
+    const drawn = () => p.evaluate(() => window.__oneshot.frames);
+    const at = await drawn();
+    await until('the title draws on', async () => (await drawn()) > at + 1);
   };
   const a = await open('name=alpha&mic=open');
   // The second page once the first is in: its level loaded, its party up.
@@ -122,7 +125,7 @@ try {
     ? window.__oneshot.names : null));
   const [na, nb] = [await until('the leader is in the match', () => playing(a)),
     await until('the member is in the match', () => playing(b))];
-  checks.push(["the leader's PLAY started Free for all for both", !!na && !!nb]);
+  checks.push([`the leader's PLAY started Free for all for both (${na.length} in it)`, na.length === 8 && nb.length === 8]);
   // The leader is in first: the member's name comes a moment after.
   const seen = await until('each page names the other', async () => {
     const [x, y] = [await playing(a), await playing(b)];
