@@ -107,8 +107,9 @@ renamed or removed; dropping it archives it on their profile.
 ## Day to day
 
 - **Who waits on us:** `python3 ops/desk.py`: pull requests from outside, what the
-  merged ones are owed and by when, and how far live is behind `main`. It only
-  reads, with no login. `--map 150` checks that pull request's map on its own.
+  merged ones are owed and by when, what our games' store pages hold for your
+  signature, and how far live is behind `main`. It only reads, with no login.
+  `--map 150` checks that pull request's map on its own.
 - **Release everything:** `ci/release.sh` (a dry run), then `--go`, on this
   box. It builds the server, the page and both launcher depots first, then
   deploys the server, publishes the page, publishes and notarizes the Linux
