@@ -27,8 +27,12 @@
 //   modes     ["doubles", "ffa", ...]: the rotations it is played in (casual,
 //             duel, doubles, ffa, gun_game, cup, big_team, ctf, siege,
 //             team_slayer); none: by its size (Big Team on a big map, the
-//             rest on an arena). `practice` keeps it out of all of them (a
-//             new map: a private match picks it)
+//             rest on an arena)
+//   community true: a contributor's map, in none of the rotations: a private
+//             match picks it (the party tab lists it after ours, with `by`),
+//             or a server's --map
+//   practice  true: in none either, and everyone has all the grenades they
+//             can carry (the Range)
 //   mirror    "x": everything marked "mirror" is placed again at -x, red
 //             swapped for blue; "xz": also at -z, and at -x -z; "turn":
 //             again at -x -z only, a half turn about the middle (a pinwheel)
@@ -378,6 +382,7 @@ export function compile(spec, where = 'map.json') {
   if (typeof spec.name !== 'string' || !spec.name) fail('no name');
   // What the loading screen's font can draw, and short enough to stand on one line of a phone's.
   if (spec.by !== undefined && !(typeof spec.by === 'string' && /^[!-~]([ -~]{0,37}[!-~])?$/.test(spec.by))) fail('by: a name of 1 to 39 plain characters');
+  if (spec.community && !spec.by) fail('community: needs "by", whose map it is');
   const [bx0, bx1, bz0, bz1] = spec.bounds || fail('no bounds: [x0, x1, z0, z1]');
   if (!(bx0 < bx1 && bz0 < bz1)) fail('bounds: [x0, x1, z0, z1]');
   const inside = (x, z, what) => { if (!(x >= bx0 && x <= bx1 && z >= bz0 && z <= bz1)) fail(`${what} at ${x}, ${z} is out of bounds`); };
@@ -603,7 +608,7 @@ export function compile(spec, where = 'map.json') {
   // Profile solids are a table of their own, after the others in the sim.
   const profiles = solids.filter(isCurve), dressProfiles = dressSolids.filter(isCurve);
   return {
-    id: spec.id, name: spec.name, by: spec.by ?? '', about: spec.about || '', practice: !!spec.practice, modes, light, lo: [bx0, bz0], hi: [bx1, bz1],
+    id: spec.id, name: spec.name, by: spec.by ?? '', about: spec.about || '', community: !!spec.community, practice: !!spec.practice, modes, light, lo: [bx0, bz0], hi: [bx1, bz1],
     void: spec.void ?? null, boxes,
     solids: solids.filter((s) => !isCurve(s)), profiles, spawns, pads, roam, terrain, launchers, vehicles, flags, siege, dress,
     dressSolids: dressSolids.filter((s) => !isCurve(s)), dressProfiles, rocks,
@@ -1496,6 +1501,7 @@ export function rust(m, src) {
   L.push(`    id: ${m.id},`);
   L.push(`    name: ${JSON.stringify(m.name)},`);
   L.push(`    by: ${JSON.stringify(m.by)},`);
+  L.push(`    community: ${m.community},`);
   L.push(`    practice: ${m.practice},`);
   L.push(`    modes: ${m.modes},`);
   L.push(`    lo: (${lit(m.lo[0])}, ${lit(m.lo[1])}),`);

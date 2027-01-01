@@ -525,6 +525,7 @@ mod tests {
     fn open() -> Map {
         crate::map::Def {
             id: 252,
+            community: false,
             practice: true,
             modes: 0,
             name: "open",
@@ -808,6 +809,7 @@ mod tests {
             id: 254,
             name: "cliff",
             by: "",
+            community: false,
             practice: true,
             modes: 0,
             lo: (0.5, 0.5),
@@ -899,6 +901,7 @@ mod tests {
     fn solids() -> Map {
         crate::map::Def {
             id: 253,
+            community: false,
             practice: false,
             modes: 0,
             name: "solids",
@@ -1112,6 +1115,7 @@ mod tests {
     fn with_profiles(profiles: &'static [crate::map::ProfileDef], solids: &'static [(u8, [f32; 8])]) -> Map {
         crate::map::Def {
             id: 251,
+            community: false,
             practice: false,
             modes: 0,
             name: "profiles",

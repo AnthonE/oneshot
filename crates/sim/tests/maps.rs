@@ -286,7 +286,7 @@ fn every_rotation_has_a_map() {
         (ROT_TEAM_SLAYER, "team slayer"),
     ] {
         assert!(ALL.iter().any(|d| d.plays(rot)), "no map plays {name}");
-        for d in ALL.iter().filter(|d| d.practice) {
+        for d in ALL.iter().filter(|d| !d.public()) {
             assert!(!d.plays(rot), "{} is out of the rotation", d.name);
         }
     }

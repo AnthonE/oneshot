@@ -4412,6 +4412,7 @@ mod tests {
     fn dome() -> Map {
         crate::map::Def {
             id: 250,
+            community: false,
             practice: true,
             modes: 0,
             name: "dome",

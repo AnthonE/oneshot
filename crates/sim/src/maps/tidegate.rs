@@ -14,6 +14,7 @@ pub const DEF: Def = Def {
     id: 10,
     name: "Tidegate",
     by: "vintek0",
+    community: false,
     practice: false,
     modes: 64,
     lo: (-80.0, -48.0),
