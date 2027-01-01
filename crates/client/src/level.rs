@@ -417,6 +417,24 @@ impl Faces {
             .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
+    /// A round solid's top (`up`) or its underside, at height `y`: a fan.
+    fn disc(&mut self, r: f32, y: f32, up: bool) {
+        let (n, mid) = (round_sides(r), self.pos.len() as u32);
+        let rim = (0..=n).map(|i| {
+            let a = i as f32 / n as f32 * core::f32::consts::TAU;
+            (a.cos() * r, a.sin() * r)
+        });
+        for (x, z) in core::iter::once((0.0, 0.0)).chain(rim) {
+            self.pos.push([x, y, z]);
+            self.nor.push([0.0, if up { 1.0 } else { -1.0 }, 0.0]);
+            self.uv.push([x, z]);
+        }
+        for i in mid + 1..=mid + n as u32 {
+            let fan = if up { [mid, i + 1, i] } else { [mid, i, i + 1] };
+            self.idx.extend_from_slice(&fan);
+        }
+    }
+
     /// A quad wound to face `n` with each corner's texture coordinates
     /// given (metres, divided by `tile` here).
     pub(crate) fn quad_uv(&mut self, p: [Vec3; 4], n: Vec3, uv: [[f32; 2]; 4], tile: f32) {
@@ -475,22 +493,17 @@ pub fn round_sides(r: f32) -> usize {
 }
 
 /// A round solid: its side smooth (a facet every 25 cm or so of its
-/// rim: [`round_sides`]), its top a disc, and its underside too if it is
-/// `up` off the ground (a kiln's roof, seen from inside); about its own
-/// middle, y from 0 to `h`.
-fn round_mesh(r: f32, h: f32, tile: f32, up: bool) -> Mesh {
+/// rim: [`round_sides`]), its top a disc; about its own middle, y from 0
+/// to `h`. One off the ground has an [`underside`] too.
+fn round_mesh(r: f32, h: f32, tile: f32) -> Mesh {
     let n = round_sides(r);
     let mut f = Faces::default();
-    let ring = |i: usize| {
-        let a = i as f32 / n as f32 * core::f32::consts::TAU;
-        (a.cos(), a.sin(), a * r)
-    };
     for i in 0..=n {
-        let (c, s, u) = ring(i);
+        let a = i as f32 / n as f32 * core::f32::consts::TAU;
         for y in [0.0, h] {
-            f.pos.push([c * r, y, s * r]);
-            f.nor.push([c, 0.0, s]);
-            f.uv.push([u, -y]);
+            f.pos.push([a.cos() * r, y, a.sin() * r]);
+            f.nor.push([a.cos(), 0.0, a.sin()]);
+            f.uv.push([a * r, -y]);
         }
     }
     for i in 0..n as u32 {
@@ -498,24 +511,14 @@ fn round_mesh(r: f32, h: f32, tile: f32, up: bool) -> Mesh {
         // Outward: bottom, top, next top; bottom, next top, next bottom.
         f.idx.extend_from_slice(&[a, a + 1, b + 1, a, b + 1, b]);
     }
-    // The top, a fan, and the underside, wound the other way.
-    let under = up.then_some((0.0, -1.0));
-    for (y, ny) in core::iter::once((h, 1.0)).chain(under) {
-        let mid = f.pos.len() as u32;
-        f.pos.push([0.0, y, 0.0]);
-        f.nor.push([0.0, ny, 0.0]);
-        f.uv.push([0.0, 0.0]);
-        for i in 0..=n {
-            let (c, s, _) = ring(i);
-            f.pos.push([c * r, y, s * r]);
-            f.nor.push([0.0, ny, 0.0]);
-            f.uv.push([c * r, s * r]);
-        }
-        for i in mid + 1..=mid + n as u32 {
-            f.idx
-                .extend_from_slice(&if ny > 0.0 { [mid, i + 1, i] } else { [mid, i, i + 1] });
-        }
-    }
+    f.disc(r, h, true);
+    f.mesh(tile)
+}
+
+/// What shows of a round solid from under it (a kiln's roof, from inside).
+fn underside(r: f32, tile: f32) -> Mesh {
+    let mut f = Faces::default();
+    f.disc(r, 0.0, false);
     f.mesh(tile)
 }
 
@@ -1912,13 +1915,9 @@ pub fn build(
                 }
             }
         };
-        let (mesh, at) = match sol.shape {
+        let (mut mesh, at) = match sol.shape {
             sim::solid::Shape::Round { x, z, r } => {
-                let up = sol.y0 > ground_at(x, z) + 0.1;
-                (
-                    round_mesh(r, sol.y1 - sol.y0, tile, up),
-                    Transform::from_xyz(x, sol.y0, z),
-                )
+                (round_mesh(r, sol.y1 - sol.y0, tile), Transform::from_xyz(x, sol.y0, z))
             }
             sim::solid::Shape::Turned { x, z, hx, hz, c, s } => {
                 let h = sol.y1 - sol.y0;
@@ -1944,6 +1943,12 @@ pub fn build(
         };
         if let Some(c) = glow {
             lights.add(&mesh, &at, shines(c));
+        }
+        // After the lights: a glowing slab's top over it is counted already.
+        if let sim::solid::Shape::Round { x, z, r } = sol.shape {
+            if sol.y0 > ground_at(x, z) + 0.1 && mesh.merge(&underside(r, tile)).is_err() {
+                warn!("a round slab's underside would not merge");
+            }
         }
         let mut e = commands.spawn((LevelPart, Mesh3d(meshes.add(mesh)), MeshMaterial3d(mat), at));
         if glow.is_some() {
@@ -2486,7 +2491,8 @@ mod tests {
     fn a_solids_faces_all_face_out() {
         let ramp = |dir| sim::solid::Solid::from_def(2, [-3.0, -5.0, 3.0, 5.0, dir as f32, 0.0, 0.0, 6.0]);
         let ramps = (0..4).map(|dir| ramp_mesh(&ramp(dir), 1.0).expect("a ramp"));
-        for (n, m) in ramps.chain([round_mesh(3.0, 1.0, 1.0, true)]).enumerate() {
+        let round = [round_mesh(3.0, 1.0, 1.0), underside(3.0, 1.0)];
+        for (n, m) in ramps.chain(round).enumerate() {
             let read = |a| match m.attribute(a) {
                 Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.clone(),
                 _ => panic!("no such attribute"),
