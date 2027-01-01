@@ -1613,7 +1613,13 @@ export function compileAll() {
   const list = [];
   for (const d of dirs) {
     const src = `maps/${d}/map.json`;
-    const m = compile(JSON.parse(readFileSync(join(MAPS, d, 'map.json'), 'utf8')), src);
+    let spec;
+    try {
+      spec = JSON.parse(readFileSync(join(MAPS, d, 'map.json'), 'utf8'));
+    } catch (e) {
+      throw new Error(`${src}: ${e.message}`);
+    }
+    const m = compile(spec, src);
     if (!/^[a-z][a-z0-9_]*$/.test(d)) throw new Error(`${src}: the directory names a Rust module: lower case, digits, _`);
     list.push({ ...m, module: d, src });
   }
@@ -1648,4 +1654,12 @@ function main() {
   if (stale) process.exit(1);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  try {
+    main();
+  } catch (e) {
+    // A map's own mistake says where it is; anything else is ours, trace and all.
+    console.error(e.message?.startsWith('maps/') ? e.message : e);
+    process.exit(1);
+  }
+}
