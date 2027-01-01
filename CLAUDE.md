@@ -77,13 +77,6 @@ nothing: the loop above is the gate. The desktop builds
 commit, push. Don't build or test; the release's CI run does. A minute,
 not twenty.
 
-**Merging an outsider's PR:** read its code before you run any of it, and
-never try it on the game box. If its `Wallet:` line is empty, ask first. Merge
-theirs, never a copy, or GitHub won't mark it merged. The operator pays by
-hand as it merges (`CONTRIBUTING.md` has the terms), links the payment on the
-PR (unless the line says `linked`: whose wallet it is stays private) and
-labels it `paid`. Merged and not labelled is still owed.
-
 ## Don't
 
 - Update `docs/` unless asked. `DESIGN.md` changes when the operator changes
