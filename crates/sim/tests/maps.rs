@@ -850,7 +850,13 @@ fn nobody_jumping_by_a_wall_stops_on_its_seam() {
         while jumps < 200 && tries < 60_000 {
             tries += 1;
             let (x, z) = (m.lo.0 + next(m.hi.0 - m.lo.0), m.lo.1 + next(m.hi.1 - m.lo.1));
-            let y = m.floor(x, z, BODY_R, m.ground(x, z) + next(8.0));
+            // On decks over a void the ground is far under every floor.
+            let low = if m.ground(x, z) < m.void {
+                m.spawns[0].pos.y - 4.0
+            } else {
+                m.ground(x, z)
+            };
+            let y = m.floor(x, z, BODY_R, low + next(8.0));
             if blocked(&m, x, z, y, BODY_R) || !m.occupied(x, z, 1.0, y + STEP, y + BODY_H) {
                 continue;
             }
