@@ -21,7 +21,13 @@
       "name": "perimeter rail",
       "boxes": [
         [-72, 0, -56, 72, 10, -54, "brick"],
-        [-72, 0, 54, 72, 8, 56, "rust"],
+        [-72, 0, 54, 72, 8, 56, "rust"]
+      ]
+    },
+    {
+      "name": "the rail's two bands, drawn only: nobody stands along the walls",
+      "dress": true,
+      "boxes": [
         [-70, 7, 53.7, 70, 7.3, 54, "glow"],
         [-70, 9, -54, 70, 9.5, -53.6, "dark"]
       ]
