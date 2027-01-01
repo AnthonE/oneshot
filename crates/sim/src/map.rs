@@ -113,7 +113,8 @@ pub struct Def {
 /// sky's fill (an interior under a roof wants less of both); `lamps` are
 /// point lights: position, colour (0..1 each), lumens; `floor` is how a
 /// flat map's floor is drawn (a look, or 255: the client's own); `sea` is
-/// the height of the water the client draws (`f32::NEG_INFINITY`: none).
+/// the height of the water the client draws (`f32::NEG_INFINITY`: none);
+/// `sky` names the client's sky over it (empty: the client's own pick).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LightDef {
     pub ev100: f32,
@@ -122,6 +123,7 @@ pub struct LightDef {
     pub lamps: &'static [([f32; 3], [f32; 3], f32)],
     pub floor: u8,
     pub sea: f32,
+    pub sky: &'static str,
 }
 
 impl LightDef {
@@ -133,6 +135,7 @@ impl LightDef {
         lamps: &[],
         floor: 255,
         sea: f32::NEG_INFINITY,
+        sky: "",
     };
 }
 
