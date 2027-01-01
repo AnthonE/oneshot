@@ -95,7 +95,7 @@ That is a community map. One for the playlists is finished too, which we can't
 do for you: **a place, not boxes**, with an edge you can see, a light and a sky
 that suit it (`light`), something to find your way by, and things that are
 there only to be looked at (`dress`). A community map can move up any time:
-finish it and send that as a PR that takes its `community` line out.
+finish it and send that as a PR that sets its `community` to `false`.
 
 To play it against bots, open the page this prints and pick the mode (without
 `--all-modes`, Siege waits for more players):
