@@ -2612,7 +2612,12 @@ impl World {
                 }
                 let at = V3::new(quant(x), y, quant(z));
                 if room(at) {
-                    return Some((at, if aloft { v.vel } else { V3::ZERO }, !falls));
+                    // Out of the air they keep the hull's way, and of its
+                    // climb what ends under its ceiling: a boost up a cliff
+                    // threw its pilot over the top, out of everybody's reach.
+                    let climb = (2.0 * GRAVITY * (v.ceiling(&self.map) - at.y).max(0.0)).sqrt();
+                    let way = V3::new(v.vel.x, v.vel.y.min(quant_down(climb)), v.vel.z);
+                    return Some((at, if aloft { way } else { V3::ZERO }, !falls));
                 }
             }
         }

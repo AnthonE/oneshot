@@ -385,12 +385,13 @@ pub(crate) fn too_steep(map: &Map, a: (f32, f32), b: (f32, f32), feet: f32) -> b
     g1 - map.ground(a.0, a.1) > run * MAX_CLIMB
 }
 
-/// [`too_steep`] for one on foot, who may always go down a face, level, or
-/// along it at a rise as gentle as [`ALONG_FACE`], whatever their feet say:
-/// the grid leaves those a hair under the ground as often as over it, and in
-/// a notch between two faces, or a face and a wall, every step out then
-/// looked like one up. They hung there till somebody killed them.
-fn slope_stops(map: &Map, a: (f32, f32), b: (f32, f32), feet: f32) -> bool {
+/// [`too_steep`] for one on foot or a hull on its wheels, who may always go
+/// down a face, level, or along it at a rise as gentle as [`ALONG_FACE`],
+/// whatever their feet say: the grid leaves those a hair under the ground as
+/// often as over it, and in a notch between two faces, or a face and a wall,
+/// every step out then looked like one up. They hung there till somebody
+/// killed them, a truck till it was blown up.
+pub(crate) fn slope_stops(map: &Map, a: (f32, f32), b: (f32, f32), feet: f32) -> bool {
     let run = crate::fmath::fabs(b.0 - a.0) + crate::fmath::fabs(b.1 - a.1);
     too_steep(map, a, b, feet) && too_steep(map, a, b, map.ground(a.0, a.1) + run * ALONG_FACE)
 }

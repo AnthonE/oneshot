@@ -110,10 +110,12 @@ public half goes on Elo Pros' dev desk for `oneshot` (`ops/README.md`).
 - **Maps** are data: `maps/<name>/map.json`, compiled to the sim's tables.
   Proving Grounds, Overpass, Cistern, Bulkhead, Chrysalis (inside an alien
   hull: pods ringing bottom mid, top mid over it, curved bases with windows,
-  rotations that wrap: the old arena flow, our own layout), and Pithead and
-  Cloudbreak, each over a drop, are the arenas; Dry Fork, Icefall and
-  Tidegate (vintek0's, the first map from outside) are Big Team's, with
-  vehicles; the Range is out of the rotation (`--map range`). Ten more by
+  rotations that wrap: the old arena flow, our own layout), Pithead and
+  Cloudbreak, each over a drop, and Opaline (vintek0's: a stone dome over a
+  pool) are the arenas; Dry Fork, Icefall, Tidegate (vintek0's, the first map
+  from outside) and Rainshadow (vintek0's: a dry reservoir in a canyon) are
+  Big Team's, with vehicles; the Range is out of the rotation (`--map
+  range`). Ten more by
   vintek0 are community maps, picked for a private match (PARTY, PRIVATE
   MATCH, MAP) and never in a public one: Sunmill, Bellglass, Kilnrun,
   Kitewake, Spindle, Hairpin, Nightmail, Caldera, Mooring and Footlights. A

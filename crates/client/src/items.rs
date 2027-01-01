@@ -30,6 +30,9 @@ const LIE_Y: f32 = 0.05;
 /// and lies as much higher.
 const LYING_SCALE: f32 = 1.4;
 const GUN_LIE_Y: f32 = LIE_Y * LYING_SCALE;
+/// A floor only drawn (`Def::dress`: a bath house's paving) up to this far
+/// over the one stood on is what lies there lies on: a gun sank in it.
+const PAVED_M: f32 = 0.12;
 /// A drop thrown by a blast: how fast the drawn one follows where the
 /// snapshot says it is (1/s), how fast it tumbles for its speed (radians a
 /// metre), and how fast it settles flat on landing (1/s). Further than
@@ -67,6 +70,31 @@ pub struct Items {
     /// shows one rather than load its scene anew (the oldest go past
     /// [`SPARE`]).
     spare: Vec<(u8, Entity)>,
+    /// The floors only drawn: x and z from, x and z to, and the top.
+    paving: Vec<[f32; 5]>,
+}
+
+/// The floors of map `map` that are only drawn, just over the one stood on.
+fn paving(map: &sim::map::Map) -> Vec<[f32; 5]> {
+    let def = sim::maps::ALL.iter().find(|d| d.id == map.id);
+    def.map_or(&[][..], |d| d.dress)
+        .iter()
+        .map(|&([x0, _, z0, x1, top, z1], _)| [x0, z0, x1, z1, top])
+        .filter(|&[x0, z0, x1, z1, top]| {
+            let over = top - map.floor((x0 + x1) * 0.5, (z0 + z1) * 0.5, 0.0, top);
+            (x1 - x0).min(z1 - z0) > 0.3 && (0.0..PAVED_M).contains(&over)
+        })
+        .collect()
+}
+
+/// How far over the floor at `at` the highest of `paving` there is.
+fn paved(paving: &[[f32; 5]], at: Vec3) -> f32 {
+    paving
+        .iter()
+        .filter(|&&[x0, z0, x1, z1, _]| (x0..=x1).contains(&at.x) && (z0..=z1).contains(&at.z))
+        .map(|p| p[4] - at.y)
+        .filter(|over| (0.0..PAVED_M).contains(over))
+        .fold(0.0, f32::max)
 }
 
 /// Drops kept hidden for the next of their arm.
@@ -124,6 +152,7 @@ pub fn draw(
         let titled = in_match.is_some_and(|m| !m.0);
         items.drops = [None; MAX_DROPS];
         items.spare.clear();
+        items.paving = paving(&core.map);
         for (i, p) in core.map.pads.iter().enumerate() {
             // On the floor under where it spawns, each pad turned its own
             // way; an orb hovering clear of it, its halo and all.
@@ -135,6 +164,7 @@ pub fn draw(
                 _ => GUN_LIE_Y,
             };
             let y = core.map.floor(p.pos.x, p.pos.z, 0.0, p.pos.y + 0.5);
+            let y = y + paved(&items.paving, Vec3::new(p.pos.x, y, p.pos.z));
             let root = commands
                 .spawn((
                     crate::level::LevelPart,
@@ -197,7 +227,9 @@ pub fn draw(
         if let Some(w) = want.get_mut(d.slot as usize) {
             // Grenades (no arm) as they are, a gun as big as it is drawn.
             let lie = if d.arm == NONE { LIE_Y } else { GUN_LIE_Y };
-            *w = Some((d.arm, Vec3::new(d.pos.x, d.pos.y + lie, d.pos.z)));
+            let at = Vec3::new(d.pos.x, d.pos.y, d.pos.z);
+            let lie = lie + paved(&items.paving, at);
+            *w = Some((d.arm, at + Vec3::Y * lie));
         }
     }
     let Items { drops, spare, .. } = &mut *items;

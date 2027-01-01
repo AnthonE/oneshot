@@ -531,7 +531,10 @@ struct Sheets {
 impl Sheets {
     /// A floor of `nu` by `nv` cells, `at(u, v)` its place for `u`, `v` in
     /// `0..=1`, its cells kept where `keep` says so of their middle and
-    /// where there is any shade or light to lay.
+    /// where there is any shade or light to lay. A cell whose middle is
+    /// under what stands on the floor is kept too while a corner of it is
+    /// in the open: dropped, it left a tooth of bare floor round anything
+    /// that isn't square to the cells (the stone in Opaline's pool).
     fn patch(
         &mut self,
         light: &Light,
@@ -541,11 +544,24 @@ impl Sheets {
     ) {
         let (nu, nv) = (nu.max(1), nv.max(1));
         let place = |i: usize, j: usize| at(i as f32 / nu as f32, j as f32 / nv as f32);
+        let under = |p: Vec3| covered(light.map, p + Vec3::Y * EYE_M);
+        // The cells under something but for a corner.
+        let mut cut: Vec<usize> = Vec::new();
         let kept: Vec<bool> = (0..nu * nv)
             .map(|c| {
                 let (i, j) = (c % nu, c / nu);
                 let mid = at((i as f32 + 0.5) / nu as f32, (j as f32 + 0.5) / nv as f32);
-                keep(mid) && !covered(light.map, mid + Vec3::Y * EYE_M) && !roof(light.map, mid)
+                if !keep(mid) || roof(light.map, mid) {
+                    return false;
+                }
+                if !under(mid) {
+                    return true;
+                }
+                let corners = [(0, 0), (1, 0), (0, 1), (1, 1)];
+                if corners.iter().any(|&(di, dj)| !under(place(i + di, j + dj))) {
+                    cut.push(c);
+                }
+                false
             })
             .collect();
         // A vertex's shade and the light spilt on it, worked out for the
@@ -585,6 +601,30 @@ impl Sheets {
             // Wound to face up for a patch whose u runs along x and v along z.
             self.tris
                 .extend_from_slice(&[ids[0], ids[2], ids[1], ids[0], ids[3], ids[2]]);
+        }
+        // The cut cells, on corners of their own: the open ones as they are,
+        // and those inside the thing as the open ones are on the average (in
+        // there it is black, and would be a dark hem round its foot).
+        for c in cut {
+            let (i, j) = (c % nu, c / nu);
+            let p = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(di, dj)| place(i + di, j + dj));
+            let lit = p.map(|p| {
+                (!under(p)).then(|| {
+                    let s = (light.spill(p) - Vec3::splat(SPILL_FAINT)).max(Vec3::ZERO);
+                    s.extend(light.shade(p))
+                })
+            });
+            let open = lit.iter().flatten().count().max(1) as f32;
+            let mean = lit.iter().flatten().sum::<Vec4>() / open;
+            if mean == Vec4::ZERO {
+                continue;
+            }
+            let id = self.at.len() as u32;
+            for (p, l) in p.iter().zip(lit) {
+                self.at.push((*p + Vec3::Y * self.lift).to_array());
+                self.colour.push(l.unwrap_or(mean).to_array());
+            }
+            self.tris.extend_from_slice(&[id, id + 2, id + 1, id, id + 3, id + 2]);
         }
     }
 

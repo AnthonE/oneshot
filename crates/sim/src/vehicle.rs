@@ -24,7 +24,7 @@ use crate::geom::{aim_dir, ray_aabb, yaw_sincos, Aabb, V3};
 use crate::hash::Fnv;
 use crate::input::{Input, CROUCH, JUMP};
 use crate::map::Map;
-use crate::movement::{quant, sweep, too_steep};
+use crate::movement::{quant, slope_stops, sweep};
 use crate::rewind::Posed;
 use crate::thing::Thing;
 
@@ -158,10 +158,11 @@ static SPECS: [Spec; KINDS as usize] = [
 
 /// Whether nothing stands between a hull of `kind` at `hull` and someone on
 /// foot with their feet at `at` as high as their eyes: nobody gets in or out
-/// through a wall.
+/// through a wall. Looked for from a hand under the hull's top: the top of a
+/// flier pressed up against a roof is in the roof, and its pilot was shut in.
 pub fn open_to(map: &Map, kind: u8, hull: V3, at: V3) -> bool {
     let up = |y: f32| V3::new(0.0, y, 0.0);
-    map.clear(hull + up(EYE.min(spec(kind).h)), at + up(EYE))
+    map.clear(hull + up(EYE.min(spec(kind).h - 0.05)), at + up(EYE))
 }
 
 /// Whether someone on foot with their feet at `at` is near enough a hull of
@@ -533,14 +534,24 @@ impl Vehicle {
         true
     }
 
+    /// The highest a flier climbs: [`FLY_CEIL`] over the pad it came from.
+    pub(crate) fn ceiling(&self, map: &Map) -> f32 {
+        map.vehicles
+            .get(self.home as usize)
+            .map_or(f32::MAX, |d| d.pos.y + FLY_CEIL)
+    }
+
     /// Whether the ground from `a` to `b` (x, z) is a wall to it, its wheels
-    /// (a flier's belly) at `y`.
+    /// (a flier's belly) at `y`. A flier rides up a face a hair a tick,
+    /// which at its speed is any cliff there is: over its ceiling no ground
+    /// lets it on, or it went over the rim that holds it in.
     fn uphill(&self, a: (f32, f32), b: (f32, f32), y: f32, map: &Map) -> bool {
         map.terrain.is_some()
             && if self.kind == FLIER {
-                map.ground(b.0, b.1) > y + self.spec().step
+                let g = map.ground(b.0, b.1);
+                g > y + self.spec().step || (g > y && g > self.ceiling(map))
             } else {
-                too_steep(map, a, b, y)
+                slope_stops(map, a, b, y)
             }
     }
 
@@ -790,11 +801,7 @@ impl Vehicle {
         }
         vu -= vu * (FLY_DAMP * DT).min(1.0);
         let mut v = nose * vn + r * vr + up * vu;
-        let ceiling = map
-            .vehicles
-            .get(self.home as usize)
-            .map_or(f32::MAX, |d| d.pos.y + FLY_CEIL);
-        if self.pos.y > ceiling {
+        if self.pos.y > self.ceiling(map) {
             v.y = v.y.min(-FLY_CEIL_PUSH);
         }
         v

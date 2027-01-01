@@ -127,12 +127,15 @@ impl Clear {
         c
     }
 
-    /// And off the floors laid flush with the ground (a runway): tufts came
-    /// up through them.
-    pub fn floors(mut self, map: &sim::map::Map) -> Clear {
-        for b in &map.boxes {
-            let (lo, hi) = (Vec2::new(b.min.x, b.min.z), Vec2::new(b.max.x, b.max.z));
-            let flush = |p: Vec2| (0.0..FLUSH_M).contains(&(b.max.y - map.ground(p.x, p.y)));
+    /// And off the floors laid flush with the ground, built (a runway) or
+    /// only drawn (`dress`: a bath house's paving): tufts came up through
+    /// them.
+    pub fn floors(mut self, map: &sim::map::Map, dress: &[([f32; 6], u8)]) -> Clear {
+        let built = map.boxes.iter().map(|b| [b.min.x, b.min.z, b.max.x, b.max.z, b.max.y]);
+        let drawn = dress.iter().map(|&([x0, _, z0, x1, y1, z1], _)| [x0, z0, x1, z1, y1]);
+        for [x0, z0, x1, z1, top] in built.chain(drawn) {
+            let (lo, hi) = (Vec2::new(x0, z0), Vec2::new(x1, z1));
+            let flush = |p: Vec2| (0.0..FLUSH_M).contains(&(top - map.ground(p.x, p.y)));
             let at = [lo, hi, Vec2::new(lo.x, hi.y), Vec2::new(hi.x, lo.y), (lo + hi) * 0.5];
             if at.into_iter().all(flush) {
                 self.rect(lo, hi);
