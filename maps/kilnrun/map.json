@@ -1,0 +1,252 @@
+{
+  "id": 13,
+  "name": "Kilnrun",
+  "by": "vintek0",
+  "community": true,
+  "about": "A brickworks built around a firing chamber. Race through the kiln at ground level or climb the slag belts to its roof. Three generator yards guard each end.",
+  "modes": ["big_team"],
+  "bounds": [-70, 70, -54, 54],
+  "mirror": "x",
+  "light": {
+    "floor": "road",
+    "sun": 0.8,
+    "fill": 1.04,
+    "lamps": [
+      {"at": [0, 0, 5], "color": [1, 0.35, 0.09], "lm": 240000},
+      {"at": [-14, -30, 8], "color": [1, 0.53, 0.21], "lm": 135000, "mirror": true}
+    ]
+  },
+  "structures": [
+    {
+      "name": "perimeter rail",
+      "boxes": [
+        [-72, 0, -56, 72, 10, -54, "brick"],
+        [-72, 0, 54, 72, 8, 56, "rust"],
+        [-70, 7, 53.7, 70, 7.3, 54, "glow"],
+        [-70, 9, -54, 70, 9.5, -53.6, "dark"]
+      ]
+    },
+    {
+      "name": "loading wall",
+      "mirror": true,
+      "boxes": [
+        [-72, 0, -54, -70, 10, 54, "brick"],
+        [-70, 1, -6, -69, 8, 6, "steel_red"],
+        [-69, 6, -6, -68.6, 7, 6, "red_glow"],
+        [-69, 0, -53, -62, 9, -46, "rust"],
+        [-69, 0, 46, -62, 9, 53, "rust"],
+        [-63, 9, -53, -62, 18, -51, "steel_red"],
+        [-63, 9, 51, -62, 18, 53, "steel_red"]
+      ]
+    },
+    {
+      "name": "two open drying sheds",
+      "mirror": true,
+      "boxes": [
+        [-49, 0, -25, -47, 5, -5, "brick"],
+        [-49, 4, -25, -46.8, 4.6, -5, "steel_red"],
+        [-65, 0, -18, -64, 7, -12, "ribbed"],
+        [-65, 6, -25, -47, 6.5, -5, "steel_red"],
+        [-48, 5, -25, -47, 6, -5, "red_glow"],
+        [-56, 0, -17, -54, 3, -13, "rust"],
+        [-64, 0, -25, -62, 6, -24, "steel"],
+        [-64, 0, -6, -62, 6, -5, "steel"],
+        [-49, 0, 5, -47, 5, 25, "brick"],
+        [-49, 4, 5, -46.8, 4.6, 25, "steel_red"],
+        [-65, 0, 12, -64, 7, 18, "ribbed"],
+        [-65, 6, 5, -47, 6.5, 25, "steel_red"],
+        [-48, 5, 5, -47, 6, 25, "red_glow"],
+        [-56, 0, 13, -54, 3, 17, "rust"],
+        [-64, 0, 5, -62, 6, 6, "steel"],
+        [-64, 0, 24, -62, 6, 25, "steel"]
+      ]
+    },
+    {
+      "name": "core marker",
+      "mirror": true,
+      "boxes": [
+        [-59, 0, 4, -57, 9, 5, "steel_red"],
+        [-59, 0, -5, -57, 9, -4, "steel_red"],
+        [-59, 8, -4, -57, 9, 4, "red_glow"],
+        [-59, 9, -1, -57, 17, 1, "steel_red"],
+        [-59, 16, -4, -57, 17, 4, "red"]
+      ]
+    },
+    {
+      "name": "brick stacks at the generator approaches",
+      "mirror": true,
+      "boxes": [
+        {"turned": [-29, -16], "size": [12, 4], "angle": -17, "y": [0, 4], "look": "brick"},
+        {"turned": [-29, 16], "size": [12, 4], "angle": 17, "y": [0, 4], "look": "brick"},
+        [-40, 0, -23, -37, 3, -19, "ribbed"],
+        [-40, 0, 19, -37, 3, 23, "ribbed"],
+        [-23, 0, -9, -20, 3, -6, "rust"],
+        [-23, 0, 6, -20, 3, 9, "rust"],
+        [-46, 0, 36, -40, 4, 39, "brick"],
+        [-46, 0, -39, -40, 4, -36, "brick"],
+        {"turned": [-24, -43], "size": [12, 3], "angle": 23, "y": [0, 3], "look": "blast"},
+        {"turned": [-24, 43], "size": [12, 3], "angle": -23, "y": [0, 3], "look": "blast"}
+      ]
+    },
+    {
+      "name": "four kiln mouths",
+      "boxes": [
+        {"arc": [0, 0], "r": 10, "from": 26, "to": 64, "thick": 2.5, "y": [0, 6], "look": "brick"},
+        {"arc": [0, 0], "r": 10, "from": 26, "to": 64, "thick": 2.7, "y": [4.6, 5], "look": "glow"},
+        {"arc": [0, 0], "r": 10, "from": 116, "to": 154, "thick": 2.5, "y": [0, 6], "look": "brick"},
+        {"arc": [0, 0], "r": 10, "from": 116, "to": 154, "thick": 2.7, "y": [4.6, 5], "look": "glow"},
+        {"arc": [0, 0], "r": 10, "from": 206, "to": 244, "thick": 2.5, "y": [0, 6], "look": "brick"},
+        {"arc": [0, 0], "r": 10, "from": 206, "to": 244, "thick": 2.7, "y": [4.6, 5], "look": "glow"},
+        {"arc": [0, 0], "r": 10, "from": 296, "to": 334, "thick": 2.5, "y": [0, 6], "look": "brick"},
+        {"arc": [0, 0], "r": 10, "from": 296, "to": 334, "thick": 2.7, "y": [4.6, 5], "look": "glow"},
+        {"round": [0, 0], "r": 11, "y": [5.5, 6], "look": "steel"},
+        {"round": [0, 0], "r": 10, "y": [5.3, 5.5], "look": "rust"},
+        {"round": [0, 0], "r": 4, "y": [5.1, 5.3], "look": "glow"},
+        {"ramp": [-3, -27, 3, -11.5], "up": "+z", "from": 0, "to": 6, "look": "tread"},
+        {"ramp": [-3, 11.5, 3, 27], "up": "-z", "from": 0, "to": 6, "look": "tread"},
+        [-3, 5.5, -11.5, 3, 6, -10, "tread"],
+        [-3, 5.5, 10, 3, 6, 11.5, "tread"]
+      ]
+    },
+    {
+      "name": "roof vents",
+      "mirror": true,
+      "boxes": [
+        {"round": [-6, -4], "r": 1.7, "y": [6, 9], "look": "brick"},
+        {"round": [-6, 4], "r": 1.7, "y": [6, 9], "look": "brick"},
+        {"round": [-6, -4], "r": 1.8, "y": [8, 8.4], "look": "glow"},
+        {"round": [-6, 4], "r": 1.8, "y": [8, 8.4], "look": "glow"},
+        [-9, 6, -2, -8.5, 7, 2, "rust"]
+      ]
+    },
+    {
+      "name": "chimneys and condensing pipes",
+      "mirror": true,
+      "boxes": [
+        {"round": [-15, -31], "r": 4.2, "y": [0, 4], "look": "brick"},
+        {"round": [-15, -31], "r": 2.9, "y": [4, 17], "look": "rust"},
+        {"round": [-15, -31], "r": 3.1, "y": [14, 15], "look": "glow"},
+        {"round": [-15, -31], "r": 2.2, "y": [17, 26], "look": "brick"},
+        {"round": [-15, -31], "r": 2.5, "y": [25, 26], "look": "steel"},
+        [-15, 12, -32, -9, 13, -30, "rust"],
+        [-10, 0, -32, -9, 12, -30, "steel"],
+        {"round": [-15, 31], "r": 4.2, "y": [0, 4], "look": "brick"},
+        {"round": [-15, 31], "r": 2.9, "y": [4, 17], "look": "rust"},
+        {"round": [-15, 31], "r": 3.1, "y": [14, 15], "look": "glow"},
+        {"round": [-15, 31], "r": 2.2, "y": [17, 20], "look": "brick"},
+        {"round": [-15, 31], "r": 2.5, "y": [19, 20], "look": "steel"},
+        [-15, 12, 30, -9, 13, 32, "rust"],
+        [-10, 0, 30, -9, 12, 32, "steel"]
+      ]
+    },
+    {
+      "name": "fly ash silos",
+      "mirror": true,
+      "boxes": [
+        {"round": [-5, 47], "r": 3, "y": [0, 7], "look": "blast"},
+        {"round": [-5, 47], "r": 3.1, "y": [5.9, 6.4], "look": "rust"},
+        [-12, 0, -50, -4, 4, -47, "brick"],
+        [-8, 4, -50, -4, 7, -47, "brick"],
+        {"turned": [-36, 49], "size": [8, 3], "angle": 28, "y": [0, 3], "look": "rust"},
+        {"turned": [-36, -49], "size": [8, 3], "angle": -28, "y": [0, 3], "look": "rust"}
+      ]
+    }
+  ],
+  "spawns": [
+    {"at": [-60, -22], "team": "red", "yaw": 35, "mirror": true},
+    {"at": [-52, -22], "team": "red", "yaw": 35, "mirror": true},
+    {"at": [-60, -9], "team": "red", "yaw": 35, "mirror": true},
+    {"at": [-52, -9], "team": "red", "yaw": 35, "mirror": true},
+    {"at": [-60, 9], "team": "red", "yaw": -35, "mirror": true},
+    {"at": [-52, 9], "team": "red", "yaw": -35, "mirror": true},
+    {"at": [-60, 22], "team": "red", "yaw": -35, "mirror": true},
+    {"at": [-52, 22], "team": "red", "yaw": -35, "mirror": true}
+  ],
+  "pads": [
+    {"weapon": "br", "at": [-51, 0], "respawn": 25, "mirror": true},
+    {"weapon": "carbine", "at": [-43, 11], "respawn": 30, "mirror": true},
+    {"weapon": "shotgun", "at": [-43, -11], "respawn": 35, "mirror": true},
+    {"weapon": "ion_pistol", "at": [-29, 9], "respawn": 25, "mirror": true},
+    {"weapon": "frags", "at": [-29, -9], "respawn": 25, "mirror": true},
+    {"weapon": "sniper", "at": [-16, -38], "respawn": 80, "mirror": true},
+    {"weapon": "launcher", "at": [-16, 38], "respawn": 60, "mirror": true},
+    {"weapon": "stickies", "at": [-13, 14], "respawn": 30, "mirror": true},
+    {"weapon": "shards", "at": [-13, -14], "respawn": 35, "mirror": true},
+    {"weapon": "rocket", "at": [0, 0, 6], "respawn": 105},
+    {"weapon": "sword", "at": [0, 0], "respawn": 75},
+    {"weapon": "overshield", "at": [0, -38], "respawn": 110},
+    {"weapon": "camo", "at": [0, 38], "respawn": 110}
+  ],
+  "launchers": [
+    {"at": [-40, 0], "to": [-14, 0], "time": 1.25, "size": [2.5, 2.5], "mirror": true}
+  ],
+  "vehicles": [
+    {"at": [-53, -31], "yaw": 0, "respawn": 45, "turret": "minigun", "mirror": true},
+    {"at": [-53, 31], "yaw": 0, "respawn": 45, "turret": "minigun", "mirror": true},
+    {"at": [-42, -7], "yaw": 0, "respawn": 35, "kind": "skimmer", "mirror": true},
+    {"at": [-42, 7], "yaw": 0, "respawn": 35, "kind": "skimmer", "mirror": true}
+  ],
+  "roam": [
+    [0, 0],
+    [0, 0, 6],
+    [0, -27],
+    [0, 27],
+    [0, -41],
+    [0, 41],
+    [-56, 0],
+    [-43, 0],
+    [-33, 0],
+    [-15, 0],
+    [-43, 28],
+    [-32, 32],
+    [-23, 26],
+    [-22, 37],
+    [-15, 17],
+    [-7, 27],
+    [-44, 43],
+    [-43, -28],
+    [-32, -32],
+    [-23, -26],
+    [-22, -37],
+    [-15, -17],
+    [-7, -27],
+    [-44, -43],
+    [56, 0],
+    [43, 0],
+    [33, 0],
+    [15, 0],
+    [43, 28],
+    [32, 32],
+    [23, 26],
+    [22, 37],
+    [15, 17],
+    [7, 27],
+    [44, 43],
+    [43, -28],
+    [32, -32],
+    [23, -26],
+    [22, -37],
+    [15, -17],
+    [7, -27],
+    [44, -43]
+  ],
+  "callouts": [
+    {"name": "Kiln floor", "at": [0, 0, 0]},
+    {"name": "Kiln roof", "at": [0, 0, 6]},
+    {"name": "Tall stacks", "at": [0, -31, 0]},
+    {"name": "Short stacks", "at": [0, 31, 0]},
+    {"name": "Red yard", "at": [-33, 0, 0]},
+    {"name": "Blue yard", "at": [33, 0, 0]}
+  ],
+  "flag": {
+    "at": [-56, 0]
+  },
+  "siege": {
+    "gens": [
+      [-33, 0],
+      [-32, -32],
+      [-32, 32]
+    ],
+    "core": [-56, 0]
+  }
+}
