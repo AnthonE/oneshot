@@ -68,7 +68,8 @@ fn board(w: &mut World, kind: u8) -> usize {
     let v = w.vehicles[i];
     let (_, r) = v.axes();
     let at = v.pos + r * (v.spec().half_w + 0.5);
-    w.fighters[0].body.pos = V3::new(at.x, w.map.ground(at.x, at.z), at.z);
+    // On its own floor: a hangar's stands over the ground.
+    w.fighters[0].body.pos = V3::new(at.x, w.map.floor(at.x, at.z, BODY_R, v.pos.y + STEP), at.z);
     w.fighters[0].body.vel = V3::ZERO;
     let tap = Input {
         buttons: USE,
@@ -295,6 +296,96 @@ fn a_flier_lifts_off_hangs_where_it_is_let_go_and_keeps_under_its_ceiling() {
         top > ceiling - 1.0 && top < ceiling + 1.0,
         "topped out at {top}, its ceiling {ceiling}"
     );
+}
+
+/// Two fighters on `map`, a side each, its countdown over.
+fn on(map: sim::map::Map) -> World {
+    let rules = Rules {
+        teams: true,
+        score_limit: 100,
+        time_limit_ms: 0,
+        ..Rules::doubles()
+    };
+    let mut w = World::new(map, rules, 1, (5, 6));
+    w.seat(0, 0);
+    w.seat(1, 1);
+    let idle = [Input::default(); MAX_FIGHTERS];
+    while w.phase == Phase::Countdown {
+        w.step(&idle, &NO_LAG);
+    }
+    w
+}
+
+/// Pressed up under a roof (Rainshadow's aqueduct, over the rocket) a pilot
+/// gets out as anywhere.
+#[test]
+fn a_pilot_pressed_up_under_a_roof_gets_out() {
+    let mut w = on(sim::map::by_id(15).expect("Rainshadow"));
+    let i = board(&mut w, FLIER);
+    let roof = w.map.ceiling(0.0, 4.0, BODY_R, 0.0);
+    w.vehicles[i].pos = V3::new(0.0, roof - FLY_H, 4.0);
+    w.vehicles[i].vel = V3::ZERO;
+    w.vehicles[i].grounded = false;
+    press(&mut w, 0, Input::default());
+    press(
+        &mut w,
+        0,
+        Input {
+            buttons: USE,
+            ..Input::default()
+        },
+    );
+    assert_eq!(w.fighters[0].riding(), None, "out from under a roof at {roof}");
+}
+
+/// A flier rides up a face a hair a tick, which at its speed was any cliff:
+/// held at one, it went over the rim that is there to hold it in, and a
+/// pilot who got out at the top of a boosted climb stood up there, over the
+/// whole map. Every map that has fliers, all round, from red's pad.
+#[test]
+fn no_cliff_takes_a_flier_or_its_pilot_over_the_rim() {
+    let mut maps = 0;
+    for def in sim::maps::ALL {
+        let map = def.build();
+        if !map.vehicles.iter().any(|v| v.kind == FLIER) {
+            continue;
+        }
+        maps += 1;
+        let mut w = on(map);
+        let i = board(&mut w, FLIER);
+        let ceiling = w.map.vehicles[w.vehicles[i].home as usize].pos.y + FLY_CEIL;
+        for heading in 0..12u32 {
+            for pitch in [0, PITCH_MAX / 3] {
+                let mut w = w.clone();
+                let (mut hull, mut pilot) = (0.0f32, 0.0f32);
+                for t in 0..TICK_HZ * 14 {
+                    let riding = w.fighters[0].riding().is_some();
+                    // Out at the top, once it has hung there a second.
+                    let out = riding && t > TICK_HZ * 9 && hull > ceiling - 6.0;
+                    press(
+                        &mut w,
+                        0,
+                        Input {
+                            yaw: (heading * 65536 / 12) as u16,
+                            pitch,
+                            mz: 127,
+                            buttons: if out { CROUCH | USE } else { CROUCH },
+                            ..Input::default()
+                        },
+                    );
+                    hull = hull.max(w.vehicles[i].pos.y);
+                    pilot = pilot.max(w.fighters[0].body.pos.y);
+                }
+                let at = (def.name, heading, pitch);
+                assert!(hull < ceiling + 1.0, "{at:?}: up to {hull}, its ceiling {ceiling}");
+                assert!(
+                    pilot < ceiling + 2.0,
+                    "{at:?}: its pilot up to {pilot}, its ceiling {ceiling}"
+                );
+            }
+        }
+    }
+    assert!(maps > 0, "some map has fliers");
 }
 
 /// Seat 0 in red's flier, `up` metres over its pad and still.
