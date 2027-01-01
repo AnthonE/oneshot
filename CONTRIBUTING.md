@@ -15,8 +15,12 @@ which in the PR (below).
 | work | what counts | pay |
 |---|---|---|
 | **An accepted pull request** | anything in scope below, merged | **$2** |
-| **A new map** | merged into a rotation (Siege, Big Team, Team Slayer, FFA, Duel, Doubles or CTF) | **$10** more, once, together with the $2; and your name under the map's on its loading screen (`by` in its `map.json`) |
+| **A community map** | one we take for anyone to pick for a private match (`"community": true` in its `map.json`): it works, and you have played it | the PR's **$2** |
+| **A map in the playlists** | a finished one, merged into a public rotation (Siege, Big Team, Team Slayer, FFA, Duel, Doubles or CTF), or a community map moved up into one later | **$10** more, once |
 | **A security finding** | a confirmed break of the guarantees in [SECURITY.md](SECURITY.md), reported privately | **$20 / $15 / $10** by severity |
+
+Either way your name is under the map's on its loading screen (`by` in its
+`map.json`), and beside it where a private match picks it.
 
 **How you get paid.** Put the address of your own wallet (not an exchange's
 deposit address) on the PR's `Wallet:` line:
@@ -44,8 +48,7 @@ hold the money until you have one.
   Read `docs/maps/cloudbreak.md` for what a map design says (modes, bounds,
   levels, sightlines), and `cargo run -p flow --release -- <map>` for its
   flow. A map of 4,000 m² or more is a Big Team map; the rest are arenas.
-  One at a time, and finished:
-  [before you send a map](#before-you-send-a-map).
+  One at a time: [before you send a map](#before-you-send-a-map).
 - **Bugs you can show**: a failing test, a replay, or a trace that the fix
   turns green.
 - **Anti-cheat stage 0** (`docs/ANTICHEAT.md` §7): the per-match profile row
@@ -76,12 +79,8 @@ the title's other modes: Big Team, Team Slayer and Free for All. What lifts a
 map most is height worth fighting over: ground that rises and falls, or a
 second floor.
 
-Send one map, wait for our answer, then send the next. We can't finish a map
-for you, so send it when:
+Send one map, wait for our answer, then send the next. Send it when:
 
-- **It is a place, not boxes:** an edge you can see, a light and a sky that
-  suit it (`light`), something to find your way by, things that are there only
-  to be looked at (`dress`).
 - **A person has played a full match on it**, in the mode it is for. Bots can
   fill the other seats. Say who played, and what you changed after, on the
   `Played by:` line.
@@ -91,6 +90,12 @@ for you, so send it when:
 - **The PR has pictures from where a player stands**, not only from above:
   where a side starts, where people fight, the best gun. F12 in the game saves
   one. Put them in the PR's text, never in the repo.
+
+That is a community map. One for the playlists is finished too, which we can't
+do for you: **a place, not boxes**, with an edge you can see, a light and a sky
+that suit it (`light`), something to find your way by, and things that are
+there only to be looked at (`dress`). A community map can move up any time:
+finish it and send that as a PR that takes its `community` line out.
 
 To play it against bots, open the page this prints and pick the mode (without
 `--all-modes`, Siege waits for more players):
@@ -121,7 +126,8 @@ target/release/oneshot-server --all-modes --map <id>
 - A new field to clients without a line in the leak gate.
 - More than one change in one PR, or one job split into several: small fixes
   of a kind go together.
-- A bare map: one that isn't a place yet, or that nobody has played.
+- A map that nobody has played, or that fails `tools/maps/try.sh` with no word
+  on why that is right.
 - Somebody else's map: one of ours turned round, another PR's, another game's.
 - A security finding posted in public. Report it privately (SECURITY.md).
 - No `Agent:` line on agent-written work.
