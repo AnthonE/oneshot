@@ -1952,17 +1952,13 @@ fn private_map(party: &PartyView, mode: u8) -> Option<&'static sim::map::Def> {
 /// Whose map `d` is, and which of the title's modes it is made for.
 fn map_words(d: &sim::map::Def) -> String {
     if d.practice {
-        return "Every gun on a pad, to try them".into();
+        return "every gun on a pad, to try them".into();
     }
     let suits = LISTED.into_iter().filter(|&m| d.suits(proto::rotation(m)));
-    let made = format!(
-        "made for {}",
-        suits.map(proto::mode_name).collect::<Vec<_>>().join(", ")
-    );
-    match d.by {
-        "" => made,
-        by => format!("by {by} · {made}"),
-    }
+    let modes = suits.map(proto::mode_name).collect::<Vec<_>>().join(", ");
+    let by = (!d.by.is_empty()).then(|| format!("by {}", d.by));
+    let made = (!modes.is_empty()).then(|| format!("made for {modes}"));
+    by.into_iter().chain(made).collect::<Vec<_>>().join(" · ")
 }
 
 /// PARTY: who is in it, who leads, who may join, the link, and voice.
