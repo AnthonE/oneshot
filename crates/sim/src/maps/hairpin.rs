@@ -258,6 +258,6 @@ pub const DEF: Def = Def {
         ],
         floor: 38,
         sea: f32::NEG_INFINITY,
-        sky: "",
+        sky: "rain",
     },
 };

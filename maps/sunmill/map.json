@@ -7,7 +7,7 @@
   "modes": ["big_team"],
   "bounds": [-68, 68, -52, 52],
   "mirror": "turn",
-  "light": {"floor": "road", "sun": 1.1, "fill": 1.1},
+  "light": {"sky": "desert", "floor": "road", "sun": 1.1, "fill": 1.1},
   "structures": [
     {"name": "salt walls and team stripe", "mirror": true, "boxes": [
       [-70, 0, -54, -68, 8, 54, "blast_dark"],

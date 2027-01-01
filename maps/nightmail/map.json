@@ -8,6 +8,7 @@
   "bounds": [-34, 34, -27, 27],
   "mirror": "turn",
   "light": {
+    "sky": "snow",
     "floor": "snow",
     "sun": 0.23,
     "fill": 1.22,
