@@ -779,14 +779,22 @@ mod tests {
     #[test]
     fn the_committed_set_is_this_one() {
         // `oneshot-server --print-stats > ops/elo-stats.json` after a change,
-        // then save it on the dev desk.
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../ops/elo-stats.json");
-        let text = std::fs::read_to_string(path).expect("ops/elo-stats.json");
-        let committed: Value = serde_json::from_str(&text).unwrap();
+        // and the same as elo.json's `stats`: Elo Pros reads that off main, and
+        // refuses a whole report that has a stat it doesn't know.
+        let read = |file: &str| -> Value {
+            let text = std::fs::read_to_string(format!("{}/../../{file}", env!("CARGO_MANIFEST_DIR")));
+            serde_json::from_str(&text.expect(file)).expect(file)
+        };
+        let set = declaration();
         assert_eq!(
-            committed,
-            declaration(),
+            read("ops/elo-stats.json"),
+            set,
             "ops/elo-stats.json is stale: oneshot-server --print-stats"
+        );
+        assert_eq!(
+            read("elo.json")["stats"],
+            set,
+            "elo.json's `stats` is stale: it is ops/elo-stats.json"
         );
     }
 

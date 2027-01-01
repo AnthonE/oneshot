@@ -98,9 +98,10 @@ which exits at once, before starting the new build there).
 | Skins | checked against the wallet's items at sign-in (`elo.rs`) |
 | Bans | the game's list on Elo Pros, read at ranked sign-in |
 
-A change to `stats.rs` is two steps: `oneshot-server --print-stats > ops/elo-stats.json`
-(a test fails until it matches), then save the new set on the desk before
-the server that reports it is deployed. An achievement someone holds is never
+After a change to `stats.rs`: `oneshot-server --print-stats > ops/elo-stats.json`,
+and the same as `elo.json`'s `stats` (a test fails until both match). Elo Pros
+reads `elo.json` off `main` within the hour, so merge it that long before the
+server that reports it is deployed. An achievement someone holds is never
 renamed or removed; dropping it archives it on their profile.
 
 ## Day to day
