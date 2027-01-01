@@ -15,6 +15,7 @@ pub mod kilnrun;
 pub mod kitewake;
 pub mod mooring;
 pub mod nightmail;
+pub mod opaline;
 pub mod overpass;
 pub mod pithead;
 pub mod proving_grounds;
@@ -48,6 +49,7 @@ pub const ALL: [&Def; 22] = [
     &hairpin::DEF,
     &nightmail::DEF,
     &caldera::DEF,
+    &opaline::DEF,
     &mooring::DEF,
     &footlights::DEF,
 ];
