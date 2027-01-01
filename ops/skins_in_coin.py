@@ -4,11 +4,12 @@
     python3 ops/skins_in_coin.py <the coin's mint>            # prints the new economy block
     python3 ops/skins_in_coin.py <the coin's mint> --write    # writes it into elo.json
 
-Elo Pros reads elo.json from this repo, so committing it to main is the switch:
-the shop prices in the coin, a sale lands in the same payer wallet (the prize
-wallet, which also pays the daily pot), and the site's "Get" link follows the
-ticker. Run it only once the coin is on record (Elo Pros'
-docs/launch/ONESHOT-COIN.md §5); before then the shop stays in PROS.
+Elo Pros reads elo.json from this repo and holds a change to the shop until the
+keeper signs for it, so commit it to main and then sign: that is the switch. The
+shop prices in the coin, a sale lands in the same payer wallet (the prize wallet,
+which also pays the daily pot), and the site's "Get" link follows the ticker. Run
+it only once the coin is on record (Elo Pros' docs/launch/ONESHOT-COIN.md §5);
+before then the shop stays in PROS.
 
 The prices (operator, 2026-11-08: skins are paid for in ONESHOT): gear at
 10,000 and the skins at 25,000 / 50,000 / 75,000 / 100,000, so a player who
@@ -44,7 +45,8 @@ def main(argv):
         print("\nThat's the shop in the coin. To write it: the same command with --write")
         return 0
     ELO.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
-    print(f"elo.json: the shop is in {TICKER} ({mint}). Commit it to main to switch it.")
+    print(f"elo.json: the shop is in {TICKER} ({mint}). To switch it, commit it to main, then sign for it on the "
+          "store's machine: deploy/publish_game_manifest.py --game oneshot")
     return 0
 
 
