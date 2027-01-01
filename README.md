@@ -113,8 +113,11 @@ public half goes on Elo Pros' dev desk for `oneshot` (`ops/README.md`).
   rotations that wrap: the old arena flow, our own layout), and Pithead and
   Cloudbreak, each over a drop, are the arenas; Dry Fork, Icefall and
   Tidegate (vintek0's, the first map from outside) are Big Team's, with
-  vehicles; the Range is out of the rotation (`--map range`). A room draws
-  from its mode's rotation by its seed. Maps have round, turned and sloped
+  vehicles; the Range is out of the rotation (`--map range`). Ten more by
+  vintek0 are community maps, picked for a private match (PARTY, PRIVATE
+  MATCH, MAP) and never in a public one: Sunmill, Bellglass, Kilnrun,
+  Kitewake, Spindle, Hairpin, Nightmail, Caldera, Mooring and Footlights. A
+  room draws from its mode's rotation by its seed. Maps have round, turned and sloped
   solids beside their boxes, waypoints for bots, and their own light.
 - **Skins:** worn only if your wallet owns them (Elo Pros' items), drawn as
   trim over the side's colour.
