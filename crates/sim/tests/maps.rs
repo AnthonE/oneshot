@@ -10,9 +10,18 @@ use sim::consts::*;
 use sim::events::{Cause, Kind as Ev};
 use sim::fmath::{fabs, round};
 use sim::input::Input;
-use sim::map::{by_id, Map, ANY_TEAM};
+use sim::map::{by_id, Def, Map, ANY_TEAM};
 use sim::maps::ALL;
 use sim::world::{Rules, World};
+
+/// The maps a test of every map is of: all, or the one `MAP` names by its id
+/// (`tools/maps/try.sh`), so no other's fault stops a test before it.
+fn maps() -> Vec<&'static Def> {
+    match std::env::var("MAP") {
+        Ok(id) => vec![ALL.iter().find(|d| d.id.to_string() == id).expect("MAP is a map's id")],
+        Err(_) => ALL.to_vec(),
+    }
+}
 
 /// Whether a body of radius `r` standing at height `y` at (x, z) is in a
 /// box (beyond touching its top).
@@ -35,7 +44,7 @@ fn ids_are_the_maps_and_one_each() {
 
 #[test]
 fn spawns_stand_clear_and_pads_can_be_taken() {
-    for d in ALL {
+    for d in maps() {
         let m = d.build();
         for (i, s) in m.spawns.iter().enumerate() {
             let p = s.pos;
@@ -134,7 +143,7 @@ fn walk(m: &Map, from: (f32, f32, f32)) -> BTreeSet<(i32, i32, i32)> {
 
 #[test]
 fn everything_can_be_walked_to() {
-    for d in ALL {
+    for d in maps() {
         let m = d.build();
         let s0 = m.spawns[0].pos;
         let reach = walk(&m, (s0.x, s0.y, s0.z));
@@ -294,7 +303,7 @@ fn every_rotation_has_a_map() {
 
 #[test]
 fn bots_fight_on_every_map() {
-    for d in ALL {
+    for d in maps() {
         // A map kept to Big Team (Icefall: too far across for four to meet
         // in the time) is fought on by Big Team's sixteen.
         let played = if d.modes == sim::map::ROT_BIG_TEAM {
@@ -704,7 +713,7 @@ fn no_outer_walls_top_is_stood_on() {
     use sim::geom::V3;
     use sim::movement::{step, Body};
     let mut tried = 0;
-    for m in ALL.iter().map(|d| d.build()) {
+    for m in maps().iter().map(|d| d.build()) {
         for b in &m.boxes {
             // Outside the bounds on x (true) or on z, its face at them.
             let side = |lo: f32, hi: f32, min: f32, max: f32| {
@@ -759,7 +768,7 @@ fn no_outer_walls_top_is_stood_on() {
             }
         }
     }
-    assert!(tried >= 200, "only {tried} places tried");
+    assert!(tried >= 200 || maps().len() == 1, "only {tried} places tried");
 }
 
 /// Nobody running along a wall stops on a seam of it. Where two flush boxes
@@ -771,7 +780,7 @@ fn nobody_stops_on_a_walls_seam() {
     use sim::geom::V3;
     use sim::movement::{step, Body};
     use sim::solid::Shape;
-    for d in ALL.iter().filter(|d| d.terrain.is_none()) {
+    for d in maps().into_iter().filter(|d| d.terrain.is_none()) {
         let m = d.build();
         let mut n = 0xD1B5_4A32u32 ^ d.id as u32;
         let mut next = |of: f32| {
@@ -780,8 +789,10 @@ fn nobody_stops_on_a_walls_seam() {
             n ^= n << 5;
             (n >> 8) as f32 / (1 << 24) as f32 * of
         };
-        let mut runs = 0;
-        while runs < 400 {
+        // (A map with no walls yet has none to run by.)
+        let (mut runs, mut tries) = (0, 0);
+        while runs < 400 && tries < 60_000 {
+            tries += 1;
             let (x, z) = (m.lo.0 + next(m.hi.0 - m.lo.0), m.lo.1 + next(m.hi.1 - m.lo.1));
             let y = m.floor(x, z, BODY_R, next(8.0));
             // By a wall.
@@ -838,7 +849,7 @@ fn nobody_jumping_by_a_wall_stops_on_its_seam() {
     use sim::geom::V3;
     use sim::input::JUMP;
     use sim::movement::{step, Body};
-    for m in ALL.iter().map(|d| d.build()) {
+    for m in maps().iter().map(|d| d.build()) {
         let mut n = 0xD1B5_4A32u32 ^ m.id as u32;
         let mut next = |of: f32| {
             n ^= n << 13;
@@ -916,7 +927,7 @@ fn nobody_goes_through_a_wall() {
     use sim::movement::{step, Body};
     use sim::rng::Pcg32;
     let up = V3::new(0.0, 1.0, 0.0);
-    for m in ALL.iter().map(|d| d.build()) {
+    for m in maps().iter().map(|d| d.build()) {
         let curved: Vec<_> = m.solids.iter().filter(|s| s.is_profile()).collect();
         let hull = m.id == 6;
         for n in 0..if curved.is_empty() { 0 } else { 100 } {
@@ -1061,7 +1072,7 @@ fn nobody_lies_for_good_on_steep_ground() {
     use sim::input::JUMP;
     use sim::movement::{step, Body};
     let mut falls = 0;
-    for d in ALL.iter().filter(|d| d.terrain.is_some()) {
+    for d in maps().into_iter().filter(|d| d.terrain.is_some()) {
         let m = d.build();
         let mut spots = Vec::new();
         // Down against every wall's faces, each tenth of a metre.
@@ -1117,5 +1128,5 @@ fn nobody_lies_for_good_on_steep_ground() {
             assert!(out, "{}: nobody gets out of {:?}", m.name, b.pos);
         }
     }
-    assert!(falls >= 2000, "only {falls} falls tried");
+    assert!(falls >= 2000 || maps().len() == 1, "only {falls} falls tried");
 }

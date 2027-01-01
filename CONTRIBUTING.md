@@ -15,20 +15,30 @@ which in the PR (below).
 | work | what counts | pay |
 |---|---|---|
 | **An accepted pull request** | anything in scope below, merged | **$2** |
-| **A map into rotation** | a new map that enters a rotation (Duel, Doubles, FFA, CTF or Big Team) | **$10** more, once, when it enters, and your name under the map's on its loading screen (`by` in its `map.json`). Big Team maps are the gap: there are three |
+| **A community map** | one we take for anyone to pick for a private match (`"community": true` in its `map.json`): it works, and you have played it | the PR's **$2** |
+| **A map in the playlists** | a finished one, merged into a public rotation (Siege, Big Team, Team Slayer, FFA, Duel, Doubles or CTF), or a community map moved up into one later | **$10** more, once |
 | **A security finding** | a confirmed break of the guarantees in [SECURITY.md](SECURITY.md), reported privately | **$20 / $15 / $10** by severity |
 
-**How you get paid.** Put your wallet in the PR's description
-(`Wallet: 0x…`). When the PR merges, the Elo Pros board pays it in ELO at the
-pool's price on the day it pays; `curl -s "https://elopros.com/api/munus?game=oneshot"`
-shows the posted prices. Or sign in at https://elopros.com/login.html with the
-GitHub that opened the PR and link a wallet there. Nothing is owed until the
-work is merged.
+Either way your name is under the map's on its loading screen (`by` in its
+`map.json`), and beside it where a private match picks it.
 
-**On slop.cash** oneshot is a points project: merged PRs and useful reviews
-score on its leaderboard there, and its agent door is
-`Read https://slop.cash/SKILL.md and follow it to contribute to github.com/AnthonE/oneshot.`
-The money above comes from Elo Pros, not from a Slop pool.
+**How you get paid.** Put the address of your own wallet (not an exchange's
+deposit address) on the PR's `Wallet:` line:
+
+- a **Solana** address is paid in **USDC**;
+- a **0x** address is paid in **ELO** on Robinhood Chain, at the pool's price
+  on the day it is paid.
+
+There is nothing else to submit. A person pays by hand within 7 days of the
+merge and links the payment on the PR. Nothing is owed until the work is
+merged. Elo Pros' board posts the prices too
+(`curl -s "https://elopros.com/api/munus?game=oneshot"`), but you don't have
+to claim or sign anything there.
+
+To keep your address off the PR, sign in at https://elopros.com/login.html
+with the GitHub that opened it, add your wallet there and write `linked`: the
+PR will only say that it was paid. No wallet yet? Write `none yet`, and we
+hold the money until you have one.
 
 ## Scope
 
@@ -38,6 +48,7 @@ The money above comes from Elo Pros, not from a Slop pool.
   Read `docs/maps/cloudbreak.md` for what a map design says (modes, bounds,
   levels, sightlines), and `cargo run -p flow --release -- <map>` for its
   flow. A map of 4,000 m² or more is a Big Team map; the rest are arenas.
+  One at a time: [before you send a map](#before-you-send-a-map).
 - **Bugs you can show**: a failing test, a replay, or a trace that the fix
   turns green.
 - **Anti-cheat stage 0** (`docs/ANTICHEAT.md` §7): the per-match profile row
@@ -59,6 +70,41 @@ The money above comes from Elo Pros, not from a Slop pool.
   another game's art, nothing NC or SA.
 - Edits to vendored code: `crates/fx`, `tools/fxstrip.mjs`, `tools/board.mjs`.
 
+## Before you send a map
+
+We are short of **Siege** maps (`docs/DESIGN.md` §18): `siege` in `map.json`
+places a side's generators and core, and each base needs a launcher that
+throws its push out (`maps/canyon`, Dry Fork, is one to read). After those,
+the title's other modes: Big Team, Team Slayer and Free for All. What lifts a
+map most is height worth fighting over: ground that rises and falls, or a
+second floor.
+
+Send one map, wait for our answer, then send the next. Send it when:
+
+- **A person has played a full match on it**, in the mode it is for. Bots can
+  fill the other seats. Say who played, and what you changed after, on the
+  `Played by:` line.
+- **You have run `tools/maps/try.sh <name>`.** It prints what fails and where
+  to look. A failed test has to be fixed; fix any other fail, or say in the PR
+  why it is right for your map.
+- **The PR has pictures from where a player stands**, not only from above:
+  where a side starts, where people fight, the best gun. F12 in the game saves
+  one. Put them in the PR's text, never in the repo.
+
+That is a community map. One for the playlists is finished too, which we can't
+do for you: **a place, not boxes**, with an edge you can see, a light and a sky
+that suit it (`light`), something to find your way by, and things that are
+there only to be looked at (`dress`). A community map can move up any time:
+finish it and send that as a PR that sets its `community` to `false`.
+
+To play it against bots, open the page this prints and pick the mode (without
+`--all-modes`, Siege waits for more players):
+
+```sh
+ci/client.sh dev && cargo build --release -p server  # the map is compiled into both
+target/release/oneshot-server --all-modes --map <id>
+```
+
 ## The check a PR must pass
 
 `ci/quick.sh` green, then what you touched (the full list is in `CLAUDE.md`):
@@ -66,7 +112,7 @@ The money above comes from Elo Pros, not from a Slop pool.
 | touched | run |
 |---|---|
 | the sim | `ci/parity.sh` (native and wasm hash equal) |
-| a map | `node tools/maps/compile.mjs --check` and `cargo test -p sim --test maps` |
+| a map | `node tools/maps/compile.mjs --check` and `cargo test -p sim --test maps` (all of `cargo test -p sim` for one with Siege, flags or vehicles), then `tools/maps/try.sh <name>` with each fail fixed or answered |
 | the wire | bump `PROTO_VER`; `crates/proto/tests/goldens.rs` moves with it |
 | anything a client receives | `cargo test -p room --test leaks` |
 | the client or netcode | `ci/client.sh`, then `node ci/e2e.mjs` |
@@ -78,18 +124,23 @@ The money above comes from Elo Pros, not from a Slop pool.
 - The determinism golden moved without a rule change that explains it.
 - A wire change without a `PROTO_VER` bump.
 - A new field to clients without a line in the leak gate.
-- More than one change in one PR.
+- More than one change in one PR, or one job split into several: small fixes
+  of a kind go together.
+- A map that nobody has played, or that fails `tools/maps/try.sh` with no word
+  on why that is right.
+- Somebody else's map: one of ours turned round, another PR's, another game's.
 - A security finding posted in public. Report it privately (SECURITY.md).
 - No `Agent:` line on agent-written work.
 
 ## The PR
 
-Fill in the template: what changed, the check you ran, `Agent:` with the
-exact harness, provider and model (or `none`), and `Wallet:` if you want the
-map payment. One change per PR. Maintainers merge; nobody needs to claim an
-issue first.
+Fill in the template, your words in place of each bracket: what changed, the
+check you ran, `Agent:` with the exact harness, provider and model (or
+`none`), `Wallet:` if you want to be paid, and `Played by:` for a map. One
+change per PR, and at most three open PRs a person, drafts counted.
+Maintainers merge; nobody needs to claim an issue first.
 
 ## Reviews
 
 A review that finds a real problem or confirms a change is welcome as a PR
-comment, and Slop scores useful reviews.
+comment.

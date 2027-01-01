@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/sim", "crates/sim-wasm", "crates/proto", "crates/room", "crates/client-net", "crates/server", "tools/flow",
+    # A map's usual faults (tools/maps/try.sh).
+    "tools/maps",
     # Aim windows for the cheat detector (docs/ANTICHEAT.md), cut from bot matches and replays.
     "tools/aim",
     # A load test against a server: headless players on client-net (docs/SCALING.md).
