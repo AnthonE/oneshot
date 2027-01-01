@@ -282,8 +282,27 @@ pub fn step_paced(b: &mut Body, inp: &Input, map: &Map, pace: f32) {
     }
 
     let reach = p.y + if b.grounded { STEP } else { 0.01 };
-    let floor = map.floor_with(p.x, p.z, SIDE, reach, p.y + STEP);
-    let ceil = map.ceiling(p.x, p.z, SIDE, hi);
+    let under = |x: f32, z: f32| {
+        let floor = map.floor_with(x, z, SIDE, reach, p.y + STEP);
+        (floor, map.ceiling(x, z, SIDE, hi))
+    };
+    let (mut floor, mut ceil) = under(p.x, p.z);
+    let low = |x: f32, z: f32, (floor, ceil): (f32, f32)| {
+        floor > p.y && quant_up(floor) + h > ceil + FACE_EPS && floor == map.ground(x, z)
+    };
+    if map.terrain.is_some() && low(p.x, p.z, (floor, ceil)) {
+        // Up a bank to where the head no longer fits under what is over it (a
+        // bridge the bank climbs to): a wall, slid along like any.
+        let fits = |&(x, z): &(f32, f32)| !low(x, z, under(x, z));
+        let (x, z) = [(p.x, b.pos.z), (b.pos.x, p.z)]
+            .into_iter()
+            .find(fits)
+            .unwrap_or((b.pos.x, b.pos.z));
+        v.x = if x == p.x { v.x } else { 0.0 };
+        v.z = if z == p.z { v.z } else { 0.0 };
+        (p.x, p.z) = (x, z);
+        (floor, ceil) = under(x, z);
+    }
     let mut ny = p.y + v.y * DT;
     if ny + h > ceil {
         // On the grid below it: rounded to the nearest, a head stopped at a
@@ -881,6 +900,26 @@ mod tests {
             b.pos
         );
         assert!(b.grounded);
+    }
+
+    /// Under Caldera's road, where the pit's bank climbs to it: whoever walks
+    /// up there stops at the road as at a wall, never with their head in it.
+    #[test]
+    fn a_bank_up_under_a_bridge_ends_where_the_head_does() {
+        let map = crate::maps::caldera::DEF.build();
+        for yaw in (0..64).map(|k| k * 1024) {
+            let mut b = standing(&map, 0.0, 15.0);
+            let run = Input {
+                mz: 127,
+                yaw,
+                ..Input::default()
+            };
+            for _ in 0..TICK_HZ * 8 {
+                step(&mut b, &run, &map);
+                let (p, top) = (b.pos, b.pos.y + b.height() - 0.01);
+                assert!(!map.occupied(p.x, p.z, 0.1, p.y, top), "a head in the road at {p:?}");
+            }
+        }
     }
 
     #[test]
