@@ -28,7 +28,7 @@ pub mod tidegate;
 pub use crate::map::Def;
 
 /// Every map, in id order.
-pub const ALL: [&Def; 22] = [
+pub const ALL: [&Def; 23] = [
     &proving_grounds::DEF,
     &overpass::DEF,
     &cistern::DEF,
