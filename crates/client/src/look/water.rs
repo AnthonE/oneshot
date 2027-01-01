@@ -18,6 +18,9 @@
 //! skirt of geometric rings reaches the camera's far plane. The vertex
 //! stage draws the swell (`water.wgsl`); the CPU writes the phases, once a
 //! frame, into the seas' motion texture (`sea_motion.rs`), and nothing else.
+//!
+//! A flat map has no shore for a sea to be cut from. One that stands by the
+//! sea has it over a wall ([`Beyond`]): the same sheet, from the wall out.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::primitives::Aabb;
@@ -590,10 +593,7 @@ pub fn material(ripples: Handle<Image>, sky: Handle<Image>, sun: Vec3) -> WaterM
 /// `sea_y + CULL_M`, split as the ground mesh splits them (low corner to
 /// high corner). Round it on the +x and ±z sides, rings of geometric
 /// spacing ([`skirt_gaps`]) carry the sea to the far plane, [`DEEP_M`]
-/// deep; the −x end is a closed canyon. Per vertex: position flat at
-/// `sea_y`, normal up, tangent along +x (the ripple map's u), UV_0 world
-/// xz in ripple tiles, UV_1 `(wash, water column)`, and in the colour each
-/// wave's share, `band_weight(spacing) · shoal(depth)`.
+/// deep; the −x end is a closed canyon.
 pub fn mesh(t: &TerrainDef, sea_y: f32) -> (Mesh, Aabb) {
     let (nx, nz) = (t.nx as usize, t.nz as usize);
     let h = |i: usize, j: usize| t.heights[j * nx + i] as f32 / HEIGHT_Q;
@@ -612,7 +612,6 @@ pub fn mesh(t: &TerrainDef, sea_y: f32) -> (Mesh, Aabb) {
     zs.extend(ring.iter().rev().map(|r| t.z0 - r));
     zs.extend((0..nz).map(|j| t.z0 + j as f32 * t.cell));
     zs.extend(ring.iter().map(|r| t.z0 + (nz - 1) as f32 * t.cell + r));
-    let (gx, gz) = (xs.len(), zs.len());
     // The terrain's vertex under a grid vertex, if it is one.
     let core = |ix: usize, jz: usize| -> Option<(usize, usize)> {
         if ix < nx && jz >= rings && jz < rings + nz {
@@ -633,6 +632,60 @@ pub fn mesh(t: &TerrainDef, sea_y: f32) -> (Mesh, Aabb) {
         let top = sea_y + CULL_M;
         h(i, j) < top || h(i + 1, j) < top || h(i, j + 1) < top || h(i + 1, j + 1) < top
     };
+    let column = |ix: usize, jz: usize| -> Column {
+        let Some((i, j)) = core(ix, jz) else {
+            return Column::DEEP;
+        };
+        let depth = sea_y - h(i, j);
+        let dx = (h((i + 1).min(nx - 1), j) - h(i.saturating_sub(1), j)) / (2.0 * t.cell);
+        let dz = (h(i, (j + 1).min(nz - 1)) - h(i, j.saturating_sub(1))) / (2.0 * t.cell);
+        let slope = (dx * dx + dz * dz).sqrt();
+        let wash = if depth > -FOAM_JITTER_M && depth < FOAM_DEPTH_M + FOAM_JITTER_M {
+            shore_foam(depth, slope, foam_noise(xs[ix], zs[jz]))
+        } else {
+            0.0
+        };
+        Column {
+            depth,
+            wash,
+            swell: shoal(depth),
+        }
+    };
+    sheet(&xs, &zs, sea_y, wet, column)
+}
+
+/// The water under a vertex of a [`sheet`]: how deep, how much wash is on
+/// it, and how much of the swell runs there.
+#[derive(Clone, Copy)]
+struct Column {
+    depth: f32,
+    wash: f32,
+    swell: f32,
+}
+
+impl Column {
+    /// Open water.
+    const DEEP: Column = Column {
+        depth: DEEP_M,
+        wash: 0.0,
+        swell: 1.0,
+    };
+}
+
+/// A sheet of sea at `sea_y` over the grid of `xs` and `zs` (each rising):
+/// the cells `wet` says are drawn, by their low corner's place in the grid,
+/// over the water `column` says is under each vertex. Per vertex: position
+/// flat at `sea_y`, normal up, tangent along +x (the ripple map's u), UV_0
+/// world xz in ripple tiles, UV_1 `(wash, water column)`, and in the colour
+/// each wave's share, `band_weight(spacing) · swell`.
+fn sheet(
+    xs: &[f32],
+    zs: &[f32],
+    sea_y: f32,
+    wet: impl Fn(usize, usize) -> bool,
+    column: impl Fn(usize, usize) -> Column,
+) -> (Mesh, Aabb) {
+    let (gx, gz) = (xs.len(), zs.len());
     // The wider of a vertex's two gaps on each axis: at a join it is
     // judged by the coarser side.
     let gap = |c: &[f32], k: usize| -> f32 {
@@ -657,29 +710,14 @@ pub fn mesh(t: &TerrainDef, sea_y: f32) -> (Mesh, Aabb) {
             return id[slot];
         }
         let (x, z) = (xs[ix], zs[jz]);
-        let (depth, wash) = match core(ix, jz) {
-            Some((i, j)) => {
-                let depth = sea_y - h(i, j);
-                let dx = (h((i + 1).min(nx - 1), j) - h(i.saturating_sub(1), j)) / (2.0 * t.cell);
-                let dz = (h(i, (j + 1).min(nz - 1)) - h(i, j.saturating_sub(1))) / (2.0 * t.cell);
-                let slope = (dx * dx + dz * dz).sqrt();
-                let wash = if depth > -FOAM_JITTER_M && depth < FOAM_DEPTH_M + FOAM_JITTER_M {
-                    shore_foam(depth, slope, foam_noise(x, z))
-                } else {
-                    0.0
-                };
-                (depth, wash)
-            }
-            None => (DEEP_M, 0.0),
-        };
-        let spacing = gap(&xs, ix).max(gap(&zs, jz));
-        let share = shoal(depth);
+        let Column { depth, wash, swell } = column(ix, jz);
+        let spacing = gap(xs, ix).max(gap(zs, jz));
         pos.push([x, sea_y, z]);
         nrm.push([0.0, 1.0, 0.0]);
         tan.push([1.0, 0.0, 0.0, -1.0]);
         uv0.push([x / RIPPLE_TILE_M, z / RIPPLE_TILE_M]);
         uv1.push([wash, depth]);
-        col.push(WAVES.map(|w| band_weight(spacing, w.len_m) * share));
+        col.push(WAVES.map(|w| band_weight(spacing, w.len_m) * swell));
         lo = lo.min(Vec2::new(x, z));
         hi = hi.max(Vec2::new(x, z));
         let n = (pos.len() - 1) as u32;
@@ -717,6 +755,74 @@ pub fn mesh(t: &TerrainDef, sea_y: f32) -> (Mesh, Aabb) {
     (mesh, aabb)
 }
 
+/// A sea outside a flat map's wall, which stands higher than the floor
+/// inside. Kept here and not as the map's own `light.sea`: that is the water
+/// a body on the ground wades in (`sound/mod.rs`), and this floor is dry.
+/// Only a wall low enough to see over wants one. Every rung and every target
+/// draws it, as they do a terrain's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beyond {
+    /// How high it stands, m: under its wall's top by more than its waves
+    /// climb ([`surface_bounds`], [`BEYOND_SWELL`] of it).
+    pub y: f32,
+    /// The wall's outer face: the sea lies from there toward -z.
+    pub z: f32,
+    /// How high it stood inside before it was let out, m: the weed on what
+    /// it stood round ([`super::weathering::Tide`]).
+    pub mark: f32,
+}
+
+/// The sea outside map `id`, if it is one that has it: Tidegate's, against
+/// the seaward wall of its lock (5 m, `maps/tidegate/map.json`).
+pub fn beyond(id: u8) -> Option<Beyond> {
+    (id == 10).then_some(Beyond {
+        y: 3.9,
+        z: -50.0,
+        mark: 3.0,
+    })
+}
+
+/// Its cells near the wall, m, fine enough to carry the three long waves
+/// ([`band_weight`]); how far along the wall each way and how far out they
+/// run, m, past which the skirt's rings take it to the horizon.
+const BEYOND_CELL_M: f32 = 4.0;
+const BEYOND_ALONG_M: f32 = 160.0;
+const BEYOND_OUT_M: f32 = 130.0;
+/// How much of the open sea's swell runs there: a harbour's, inside its
+/// breakwater.
+const BEYOND_SWELL: f32 = 0.6;
+
+/// [`Beyond`]'s sheet and the box it can reach: deep everywhere, since
+/// nobody sees where it meets its wall.
+pub fn beyond_mesh(b: &Beyond) -> (Mesh, Aabb) {
+    let run = |to: f32| (0..=(to / BEYOND_CELL_M) as usize).map(|k| k as f32 * BEYOND_CELL_M);
+    // How far out each line of the grid is, from the middle of the wall
+    // along it and from its face out.
+    let rings = |core: f32| {
+        skirt_gaps().into_iter().scan(core, |at, g| {
+            *at += g + BEYOND_CELL_M;
+            Some(*at)
+        })
+    };
+    let along: Vec<f32> = run(BEYOND_ALONG_M).chain(rings(BEYOND_ALONG_M)).collect();
+    let xs: Vec<f32> = along[1..]
+        .iter()
+        .rev()
+        .map(|x| -x)
+        .chain(along.iter().copied())
+        .collect();
+    let mut zs: Vec<f32> = run(BEYOND_OUT_M)
+        .chain(rings(BEYOND_OUT_M))
+        .map(|out| b.z - out)
+        .collect();
+    zs.reverse();
+    let column = Column {
+        swell: BEYOND_SWELL,
+        ..Column::DEEP
+    };
+    sheet(&xs, &zs, b.y, |_, _| true, |_, _| column)
+}
+
 // ---------------------------------------------------------------------------
 // The entity and its one system.
 // ---------------------------------------------------------------------------
@@ -726,18 +832,16 @@ pub fn mesh(t: &TerrainDef, sea_y: f32) -> (Mesh, Aabb) {
 #[derive(Component, Default)]
 pub struct WaterPart;
 
-/// Spawns the sea over `terrain` at `sea_y` (the map's `light.sea`), under
-/// the sun toward `sun` (the map's mood's).
+/// Spawns a sea's sheet ([`mesh`], [`beyond_mesh`]) under the sun toward
+/// `sun` (the map's mood's).
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<WaterMaterial>,
     images: &mut Assets<Image>,
-    terrain: &TerrainDef,
-    sea_y: f32,
+    (mesh, aabb): (Mesh, Aabb),
     sun: Vec3,
 ) -> Entity {
-    let (mesh, aabb) = mesh(terrain, sea_y);
     let ripples = images.add(ripple_map());
     let sky = images.add(black_cube());
     commands
@@ -892,6 +996,30 @@ mod tests {
         let (m, _) = mesh(&t, 0.0);
         assert_eq!(positions(&m).len(), gx * gz);
         assert!(uv1(&m).iter().all(|d| d[1] == 2.0 || d[1] == DEEP_M));
+    }
+
+    /// The sea beyond a wall lies outside it and nowhere else, out to the
+    /// horizon, and no crest of it stands over the wall that holds it back.
+    #[test]
+    fn a_sea_beyond_a_wall_stays_there() {
+        for d in sim::maps::ALL {
+            let Some(b) = beyond(d.id) else { continue };
+            assert!(
+                d.terrain.is_none() && !d.light.sea.is_finite(),
+                "{} has a shore of its own",
+                d.name
+            );
+            let crest = b.y + BEYOND_SWELL * surface_bounds().0;
+            for x in (d.lo.0 as i32..d.hi.0 as i32).map(|x| x as f32 + 0.5) {
+                let holds = |w: &&[f32; 6]| w[0] < x && x < w[3] && w[1] <= 0.0 && w[2] >= b.z && w[5] <= d.lo.1;
+                let top = d.boxes.iter().filter(holds).map(|w| w[4]).fold(0.0, f32::max);
+                assert!(top > crest, "{}: {crest} m over a wall of {top} m at x {x}", d.name);
+            }
+            let (m, aabb) = beyond_mesh(&b);
+            assert!(positions(&m).iter().all(|p| p[2] <= b.z && p[1] == b.y));
+            assert!(aabb.min().z <= b.z - SKIRT_REACH_M);
+            assert!(aabb.min().x <= -SKIRT_REACH_M && aabb.max().x >= SKIRT_REACH_M);
+        }
     }
 
     #[test]

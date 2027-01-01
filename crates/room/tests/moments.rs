@@ -175,18 +175,25 @@ fn lies_there(v: &Value, killer: u8, victim: u8) {
 
 #[test]
 fn the_kills_cut_are_the_kills_told_and_read_as_the_world_was() {
-    let mut m = Match::new(0, Rules::team_slayer(), 4, &["NOVA", "BLITZ", "Vega", "DUSK"]);
-    while m.room.world.phase != Phase::Over {
-        m.step();
-        if m.room.world.tick == 3_000 {
-            // Someone goes, a bot sits there a while, then someone else.
-            let gone = m.hands.remove(1);
-            m.room.leave(gone.slot);
-        }
-        if m.room.world.tick == 5_000 {
-            m.hands.push(Hand::join(&mut m.room, RUDE));
-        }
-    }
+    // Matches till one a person's kill ended.
+    let (seed, mut m) = (4u64..12)
+        .find_map(|seed| {
+            let mut m = Match::new(0, Rules::team_slayer(), seed, &["NOVA", "BLITZ", "Vega", "DUSK"]);
+            while m.room.world.phase != Phase::Over {
+                m.step();
+                if m.room.world.tick == 3_000 {
+                    // Someone goes, a bot sits there a while, then someone else.
+                    let gone = m.hands.remove(1);
+                    m.room.leave(gone.slot);
+                }
+                if m.room.world.tick == 5_000 {
+                    m.hands.push(Hand::join(&mut m.room, RUDE));
+                }
+            }
+            let ended = m.was.last().is_some_and(|w| w.tick == m.room.world.tick);
+            ended.then_some((seed, m))
+        })
+        .expect("a match a person ended");
     let commit = m.room.salt_commit();
     let cuts = m.cut();
     assert!(cuts.len() > 12, "{} kills", cuts.len());
@@ -216,7 +223,8 @@ fn the_kills_cut_are_the_kills_told_and_read_as_the_world_was() {
 
         // Where the two stood.
         let me = at(&v["bodies"], killer, 0.0, 6).expect("the killer");
-        assert!(near(&me, was.killer.1, 1.0));
+        // (Dead already, for a kill from the grave: a body still falling.)
+        assert!(near(&me, was.killer.1, if me[5] == DEAD { 5.0 } else { 1.0 }));
         let turned = (me[3] - was.killer.2 as i64 * 36_000 / 65_536).rem_euclid(36_000);
         assert!(turned.min(36_000 - turned) <= 1);
         let body = at(&v["bodies"], victim, 0.0, 6).expect("the victim");
@@ -295,7 +303,6 @@ fn the_kills_cut_are_the_kills_told_and_read_as_the_world_was() {
     assert!(chains > 0, "somebody made two in a row");
 
     // Nothing that would tell the match by its links, or its draws.
-    let seed = 4u64;
     let secrets: Vec<Vec<u8>> = [&commit[..], &seed.to_le_bytes(), &(!seed).to_le_bytes()]
         .iter()
         .flat_map(|s| {

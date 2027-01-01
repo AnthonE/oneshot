@@ -217,6 +217,28 @@ pub const SUN_SHOWER: Mood = Mood {
     snow: false,
 };
 
+/// Tidegate: a drained tidal lock at slack water, a bright morning between two
+/// showers. The sun (29°) stands over the sea outside, square across the line
+/// between the bases, so each side sees the other, and the walls behind it, in
+/// the same light: under noon's, half way round toward blue's end, red saw blue
+/// against the light and blue saw red lit. Strong enough, and the grade far
+/// enough apart, that a fighter in the brown of his bark stands off a wall of
+/// the same brown; stone still wet from the tide, and the end of a shower.
+pub const SLACK_WATER: Mood = Mood {
+    name: "slack water",
+    sun_elev: 0.5,
+    sun: 1.0,
+    light: 0.95,
+    cover: 0.55,
+    rain: 0.2,
+    grade: Grade {
+        saturation: 1.1,
+        contrast: 1.25,
+        ..Grade::NONE
+    },
+    ..SUN_SHOWER
+};
+
 /// Cistern: a misty morning. A low sun (21°) over the wall between the two
 /// sides' spawns (red holds -x, blue +x), through a ground mist, so the
 /// walls and the pillars cut its light into shafts; a thin mist, a fifth
@@ -567,8 +589,29 @@ pub const INTERIOR: Mood = Mood {
     ..NOON
 };
 
-/// The mood of map `id` (`sim::maps::ALL`'s ids).
+/// The sky a map names (`light.sky` in its map.json), by the names
+/// tools/maps/compile.mjs has (`SKIES`). Pithead's blizzard is not one: its low
+/// sun is set to that map's own line between the sides.
+fn named(sky: &str) -> Option<Mood> {
+    Some(match sky {
+        "noon" => NOON,
+        "desert" => DESERT,
+        "overcast" => OVERCAST,
+        "shower" => SLACK_WATER,
+        "rain" => RAIN_DUSK,
+        "snow" => SNOW_DUSK,
+        "frost" => FROST,
+        _ => return None,
+    })
+}
+
+/// The mood of map `id` (`sim::maps::ALL`'s ids): the sky it names, or its
+/// own here.
 pub fn of(id: u8) -> Mood {
+    let def = sim::maps::ALL.iter().find(|d| d.id == id);
+    if let Some(sky) = def.and_then(|d| named(d.light.sky)) {
+        return sky;
+    }
     match id {
         0 => SNOW_DUSK,
         1 => RAIN_DUSK,
@@ -610,6 +653,7 @@ pub fn of(id: u8) -> Mood {
         7 => OVERCAST,
         8 => BLIZZARD,
         9 => FROST,
+        10 => SLACK_WATER,
         _ => NOON,
     }
 }
@@ -824,8 +868,7 @@ mod tests {
     /// the cloud shadows never taking more than half the sun.
     #[test]
     fn every_mood_keeps_a_fighter_readable() {
-        for id in 0..=9u8 {
-            let m = of(id);
+        for m in sim::maps::ALL.map(|d| of(d.id)) {
             assert!(m.sun_elev > 0.15, "{}: the sun is up", m.name);
             assert!(m.sun >= 0.5 && m.fill >= 0.7, "{}: lit", m.name);
             // What lights a sunlit floor, against noon's, after exposure.
@@ -835,6 +878,17 @@ mod tests {
             // Across an 80 m sightline more than three fifths gets through.
             assert!((-m.fog_sigma() * 80.0).exp() > 0.6, "{}: the air", m.name);
             assert!(m.rain <= 0.4 && m.shade <= 0.5, "{}", m.name);
+        }
+    }
+
+    /// Every sky the map compiler lets a map name is one the client has.
+    #[test]
+    fn every_sky_a_map_can_name_is_here() {
+        let compiler = include_str!("../../../../tools/maps/compile.mjs");
+        let list = compiler.split("SKIES = [").nth(1).and_then(|s| s.split(']').next());
+        for sky in list.expect("its SKIES").split(',') {
+            let sky = sky.trim().trim_matches('\'');
+            assert!(named(sky).is_some(), "{sky}");
         }
     }
 
@@ -862,8 +916,7 @@ mod tests {
                 [0.0, 0.0, 1.0]
             }
         };
-        for id in 0..=9u8 {
-            let m = of(id);
+        for m in sim::maps::ALL.map(|d| of(d.id)) {
             let mut c = ColorGrading::default();
             super::super::rig::grade(m.grade, &mut c);
             let at = |level: f32| {

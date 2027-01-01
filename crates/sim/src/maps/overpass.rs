@@ -13,6 +13,8 @@ use crate::terrain::TerrainDef;
 pub const DEF: Def = Def {
     id: 1,
     name: "Overpass",
+    by: "",
+    community: false,
     practice: false,
     modes: 0,
     lo: (-32.0, -22.0),
@@ -197,5 +199,6 @@ pub const DEF: Def = Def {
         ],
         floor: 19,
         sea: f32::NEG_INFINITY,
+        sky: "",
     },
 };

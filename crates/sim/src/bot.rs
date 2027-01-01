@@ -226,6 +226,10 @@ const DROP_M: f32 = 40.0;
 const BAIL_HEALTH: i32 = 4;
 /// On foot this fast (flat), a body is in the air off a launcher.
 const THROWN: f32 = RUN * 2.0;
+/// The stick turns a launcher's throw back in the air if it is slower than
+/// this (Mooring's 15 m/s, and not Dry Fork's 28); one slower than a run is a
+/// lift, steered off at its top.
+const TURNED: f32 = RUN * 3.5;
 /// Siege: each side's order of the enemy's generators to push, its bots, its
 /// minions and the HUD's mark alike; gen 0 (on Dry Fork under two towers)
 /// last.
@@ -1170,6 +1174,7 @@ impl Bot {
     pub fn think(&mut self, w: &World, slot: usize) -> Input {
         let mut inp = self.decide(w, slot);
         self.cards(w, slot, &mut inp);
+        fly_on(w, slot, &mut inp);
         mind_the_edge(w, slot, &mut inp);
         inp
     }
@@ -2320,6 +2325,21 @@ fn reach(a: &crate::arms::Arm) -> f32 {
 /// Whether the gun at `at` is the one at `kept`.
 fn same(kept: Option<V3>, at: V3) -> bool {
     kept.is_some_and(|k| (k - at).len() < 0.3)
+}
+
+/// Off a launcher whose throw the stick could turn back ([`TURNED`]), a bot
+/// lets go of it till it lands: with its way planned afresh from up there it
+/// turned round, came down by the pad and was thrown again, for most of a
+/// Siege on Mooring.
+fn fly_on(w: &World, slot: usize, inp: &mut Input) {
+    let b = &w.fighters[slot].body;
+    let v = b.vel.flat();
+    if b.grounded || !(RUN..TURNED).contains(&v.len()) {
+        return;
+    }
+    if w.map.launchers.iter().any(|l| (l.vel.flat() - v).len() < 0.1) {
+        (inp.mx, inp.mz) = (0, 0);
+    }
 }
 
 /// On a map with a void, on foot: never walk or jump over the edge. The way

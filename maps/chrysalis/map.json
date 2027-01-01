@@ -1,6 +1,7 @@
 {
   "id": 6,
   "name": "Chrysalis",
+  "community": false,
   "about": "Inside a ship's purple hold, on three decks, mirrored red (-x) to blue (+x). The keel (y 0): a round pit under the chrysalis, ramps up out of it north and south, a low run east and west to the room under each pod. The main deck (y 3.5): 58 by 52 m, round at both ends with an apse north and south, the pit's hole in its middle; to the north a pierced arcade between the pit and the lane, to the south an open plaza. The top (y 7): top mid a saucer of a ring hung from the vault round the chrysalis' spine; bridges to the pods' roofs and to the pulpit in the south apse; a gallery over the arcade from roof to roof. A lift in each pod to its roof, one up from the pit to the ring on each side, one in the north apse to the gallery.",
   "bounds": [-29,29,-26,26],
   "mirror": "x",
@@ -335,6 +336,14 @@
       ]
     },
     {
+      "name": "where the vault meets each half dome: it carries on a metre past the line, and a flat lid lies within its thickness. A body thrown up fast there was put out past the end of one into the other, and went up between them onto the roof",
+      "mirror": true,
+      "boxes": [
+        {"vault": [-11,-19.3,-9,19.3], "along": "x", "spring": 12.5, "crown": 18, "roof": 18.5, "look": "hidden"},
+        [-12,18,-19.1,-8,18.5,19.1, "hidden"]
+      ]
+    },
+    {
       "name": "the half domes over the ends",
       "mirror": true,
       "boxes": [
@@ -560,6 +569,14 @@
       "boxes": [
         {"pipe": [-20.171,13.497], "angle": 217, "length": 18.224, "r": 1.7, "y": 9.9, "look": "alien"},
         {"pipe": [-20.171,-13.497], "angle": 323, "length": 18.224, "r": 1.7, "y": 9.9, "look": "alien"}
+      ]
+    },
+    {
+      "name": "the tanks' backs: shut against the wall, nobody falls in behind one, and too steep along the front to get onto from the gallery's rail",
+      "mirror": true,
+      "boxes": [
+        {"sweep": [-20.171,13.497], "angle": 217, "length": 18.224, "profile": [[-2.4,9,11.6], [0,9,11.6], [0.95,9,11.42], [1.5,9.6,10.6]], "look": "hidden"},
+        {"sweep": [-20.171,-13.497], "angle": 323, "length": 18.224, "profile": [[-2.4,9,11.6], [0,9,11.6], [0.95,9,11.42], [1.5,9.6,10.6]], "look": "hidden"}
       ]
     },
     {

@@ -533,13 +533,14 @@ impl Marks {
         let pad = Vec3::splat(reach + 0.01);
         let mut near = std::mem::take(&mut self.near);
         near.gather(map, lo - pad, hi + pad, &self.bare);
+        let paint = near.paint(lo, hi);
         let mut grid = m.grid;
         for v in grid.iter_mut() {
             let n = v.n;
             match near.cast(map, v.p + n * reach, -n, reach * 2.0) {
                 Some(h) => {
                     v.a *= smooth(0.15, 0.45, h.normal.dot(n));
-                    v.p = h.at;
+                    v.p = h.at + h.normal * (paint - h.out).max(0.0);
                     if h.on == On::Ground {
                         v.p.y += self.skin(h.at.x, h.at.z);
                     }
@@ -1269,6 +1270,25 @@ mod tests {
             } else if c[3] > 0.05 {
                 assert!((p[1] - 1.0 - LIFT_M).abs() < 1e-3, "on the top: {p:?}");
             }
+        }
+    }
+
+    /// On Tidegate a hole in the gate drawn over the seaward wall is in the
+    /// gate, all of it, though the round stopped on the wall; and a scorch
+    /// across a line painted on the road lies over the line.
+    #[test]
+    fn a_mark_lies_on_what_is_laid_over_a_face() {
+        let map = sim::maps::ALL.iter().find(|d| d.id == 10).unwrap().build();
+        let mut pool = Marks::new(4);
+        let wall = Vec3::new(-11.0, 2.0, -48.0);
+        let i = pool.lay(&map, Kind::HoleMetal, 0.12, wall, Vec3::Z, Matter::Metal);
+        for (p, _, _, c, _) in pool.vertices(i.expect("a gate takes a mark")) {
+            assert!((p[2] + 47.92 - LIFT_M).abs() < 1e-3 && c[3] > 0.99, "{p:?} {}", c[3]);
+        }
+        let road = Vec3::new(-30.0, 0.0, -28.5);
+        let i = pool.lay(&map, Kind::Scorch, 2.6, road, Vec3::Y, Matter::Concrete);
+        for (p, ..) in pool.vertices(i.expect("so does a road")) {
+            assert!((p[1] - 0.014 - LIFT_M).abs() < 1e-3, "{p:?}");
         }
     }
 

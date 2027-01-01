@@ -18,7 +18,9 @@ are measured over many matches, not prevented (`docs/ANTICHEAT.md`).
 
 One award per underlying finding, to its first valid report. Once oneshot's
 security program is on slop.cash, awards pay through its private rail, where
-the researcher receives 75% and slop.cash 25%.
+the researcher receives 75% and slop.cash 25%. Until then a person pays by
+hand, as for a pull request ([CONTRIBUTING.md](CONTRIBUTING.md)): put your
+address in the report.
 
 | severity | what | award |
 |---|---|---|

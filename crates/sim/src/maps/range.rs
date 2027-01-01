@@ -13,6 +13,8 @@ use crate::terrain::TerrainDef;
 pub const DEF: Def = Def {
     id: 4,
     name: "The Range",
+    by: "",
+    community: false,
     practice: true,
     modes: 0,
     lo: (-30.0, -20.0),

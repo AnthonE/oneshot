@@ -1,0 +1,276 @@
+{
+  "id": 21,
+  "name": "Mooring",
+  "by": "vintek0",
+  "community": true,
+  "about": "A mountain airfield for two squadrons. Launch from the dispatch gates or take the runway. Above the rocket lane, a gantry links two striped docking masts.",
+  "modes": ["big_team"],
+  "bounds": [-104, 104, -72, 72],
+  "mirror": "x",
+  "terrain": {
+    "cell": 2,
+    "base": 0,
+    "margin": 4,
+    "shapes": [
+      {"ridge": [[-104, -72], [-104, 72]], "w": 18, "h": 76, "mirror": true},
+      {"ridge": [[-104, -72], [104, -72]], "w": 18, "h": 76},
+      {"ridge": [[-104, 72], [104, 72]], "w": 18, "h": 76},
+      {"hill": [-80, -54], "h": 18, "r": 9, "mirror": true},
+      {"hill": [-80, 54], "h": 18, "r": 9, "mirror": true}
+    ]
+  },
+  "light": {
+    "sun": 0.87,
+    "fill": 1.1,
+    "lamps": [
+      {"at": [0, 0, 4], "color": [1, 0.57, 0.23], "lm": 140000},
+      {"at": [-75, 0, 7], "color": [1, 0.4, 0.15], "lm": 92000, "mirror": true}
+    ]
+  },
+  "structures": [
+    {
+      "name": "dispatch hangars",
+      "boxes": [
+        [-84, 0, -5, -82, 11, 5, "blast_dark"],
+        [-84, 10, -16, -71, 11, 16, "steel_red"],
+        [-69, 0, -5, -67, 7, 5, "steel_red"],
+        [-69, 6.5, -5, -66.9, 7, 5, "red_glow"],
+        [-80, 11, -2, -76, 16, 2, "panel_red"],
+        [-81, 16, -3, -75, 17, 3, "red_glow"],
+        [-71, 0, -28, -69, 10, -7, "blast_dark"],
+        [-71, 8, -28, -68.8, 9, -7, "red_glow"],
+        [-84, 0, -16, -82, 10, -14, "steel"],
+        [-84, 0, -27, -80, 3, -24, "steel_red"],
+        [-64, 0, -28, -61, 5, -24, "steel_red"],
+        [-71, 0, 7, -69, 10, 28, "blast_dark"],
+        [-71, 8, 7, -68.8, 9, 28, "red_glow"],
+        [-84, 0, 14, -82, 10, 16, "steel"],
+        [-84, 0, 24, -80, 3, 27, "steel_red"],
+        [-64, 0, 24, -61, 5, 28, "steel_red"]
+      ],
+      "mirror": true
+    },
+    {
+      "name": "landing strips",
+      "boxes": [
+        [-60, -0.2, -33.2, -56, 0.035, -32.8, "gold"],
+        [-51, -0.2, -33.2, -47, 0.035, -32.8, "gold"],
+        [-42, -0.2, -33.2, -38, 0.035, -32.8, "gold"],
+        [-33, -0.2, -33.2, -29, 0.035, -32.8, "gold"],
+        [-24, -0.2, -33.2, -20, 0.035, -32.8, "gold"],
+        [-15, -0.2, -33.2, -11, 0.035, -32.8, "gold"],
+        [-6, -0.2, -33.2, -2, 0.035, -32.8, "gold"],
+        [-67, -0.24, -38, 0, 0.015, -28, "tread"],
+        [-31, 0, -39, -26, 4, -37, "blast"],
+        [-21, 0, -29, -18, 4, -27, "steel_red"],
+        [-5, 0, -40, -2, 3, -37, "steel"],
+        [-5, 3, -40, -2, 3.5, -37, "gold"],
+        [-60, -0.2, 32.8, -56, 0.035, 33.2, "gold"],
+        [-51, -0.2, 32.8, -47, 0.035, 33.2, "gold"],
+        [-42, -0.2, 32.8, -38, 0.035, 33.2, "gold"],
+        [-33, -0.2, 32.8, -29, 0.035, 33.2, "gold"],
+        [-24, -0.2, 32.8, -20, 0.035, 33.2, "gold"],
+        [-15, -0.2, 32.8, -11, 0.035, 33.2, "gold"],
+        [-6, -0.2, 32.8, -2, 0.035, 33.2, "gold"],
+        [-67, -0.24, 28, 0, 0.015, 38, "tread"],
+        [-31, 0, 37, -26, 4, 39, "blast"],
+        [-21, 0, 27, -18, 4, 29, "steel_red"],
+        [-5, 0, 37, -2, 3, 40, "steel"],
+        [-5, 3, 37, -2, 3.5, 40, "gold"]
+      ],
+      "mirror": true
+    },
+    {
+      "name": "service bays",
+      "boxes": [
+        [-53, 0, -23, -50, 5, -15, "blast_dark"],
+        [-49, 0, -25, -43, 3, -22, "steel_red"],
+        [-54, 0, -6, -50, 3, -4, "steel"],
+        [-36, 0, -7, -33, 4, -4, "steel"],
+        [-33, 0, -27, -31, 8, -16, "panel_red"],
+        [-33, 7.6, -27, -30.8, 8, -16, "red_glow"],
+        [-24, 0, -18, -21, 2.5, -14, "blast"],
+        [-27, 0, -47, -25, 5, -41, "steel_red"],
+        [-19, 0, -50, -12, 3, -48, "blast_dark"],
+        [-56, 0, -42, -53, 4, -39, "steel"],
+        [-12, 0, -7, -9, 3, -5, "blast_dark"],
+        [-17, 0, -20, -14, 4, -17, "steel_red"],
+        [-53, 0, 15, -50, 5, 23, "blast_dark"],
+        [-49, 0, 22, -43, 3, 25, "steel_red"],
+        [-54, 0, 4, -50, 3, 6, "steel"],
+        [-36, 0, 4, -33, 4, 7, "steel"],
+        [-33, 0, 16, -31, 8, 27, "panel_red"],
+        [-33, 7.6, 16, -30.8, 8, 27, "red_glow"],
+        [-24, 0, 14, -21, 2.5, 18, "blast"],
+        [-27, 0, 41, -25, 5, 47, "steel_red"],
+        [-19, 0, 48, -12, 3, 50, "blast_dark"],
+        [-56, 0, 39, -53, 4, 42, "steel"],
+        [-12, 0, 5, -9, 3, 7, "blast_dark"],
+        [-17, 0, 17, -14, 4, 20, "steel_red"]
+      ],
+      "mirror": true
+    },
+    {
+      "name": "mooring pylons",
+      "boxes": [
+        {"round": [-6.5, -14], "r": 2.5, "y": [0, 4], "look": "steel"},
+        {"round": [-6.5, -14], "r": 1.5, "y": [4, 8], "look": "steel_red"},
+        {"round": [-6.5, -14], "r": 1.5, "y": [8, 12], "look": "steel"},
+        {"round": [-6.5, -14], "r": 1.5, "y": [12, 16], "look": "steel_red"},
+        {"round": [-6.5, -14], "r": 1.5, "y": [16, 20], "look": "steel"},
+        {"round": [-6.5, -14], "r": 1.5, "y": [20, 24], "look": "steel_red"},
+        {"round": [-6.5, -14], "r": 1.5, "y": [24, 28], "look": "steel"},
+        {"round": [-6.5, -14], "r": 1.7, "y": [28, 29], "look": "red_glow"},
+        [-7.5, 20, -15, 0, 21, -13, "steel"],
+        [-7.5, 12, -15, 0, 13, -13, "gold"],
+        {"round": [-6.5, 14], "r": 2.5, "y": [0, 4], "look": "steel"},
+        {"round": [-6.5, 14], "r": 1.5, "y": [4, 8], "look": "steel_red"},
+        {"round": [-6.5, 14], "r": 1.5, "y": [8, 12], "look": "steel"},
+        {"round": [-6.5, 14], "r": 1.5, "y": [12, 16], "look": "steel_red"},
+        {"round": [-6.5, 14], "r": 1.5, "y": [16, 20], "look": "steel"},
+        {"round": [-6.5, 14], "r": 1.5, "y": [20, 24], "look": "steel_red"},
+        {"round": [-6.5, 14], "r": 1.5, "y": [24, 28], "look": "steel"},
+        {"round": [-6.5, 14], "r": 1.7, "y": [28, 29], "look": "red_glow"},
+        [-7.5, 20, 13, 0, 21, 15, "steel"],
+        [-7.5, 12, 13, 0, 13, 15, "gold"]
+      ],
+      "mirror": true
+    },
+    {
+      "name": "gantry and loading slopes",
+      "boxes": [
+        [-4, 5.15, -10, 4, 6, 10, "tread"],
+        {"ramp": [-4, -26, 4, -10], "up": "+z", "from": 0, "to": 6, "look": "tread"},
+        [-4, 0, -8, 4, 5.2, -6, "blast_dark"],
+        [-4.1, 4.6, -8, 4.1, 5, -6, "gold"],
+        {"ramp": [-4, 10, 4, 26], "up": "-z", "from": 0, "to": 6, "look": "tread"},
+        [-4, 0, 6, 4, 5.2, 8, "blast_dark"],
+        [-4.1, 4.6, 6, 4.1, 5, 8, "gold"]
+      ]
+    },
+    {
+      "name": "crosswalls screening the reserve starts",
+      "mirror": true,
+      "boxes": [
+        [-81, 0, -14, -73, 3.5, -13, "steel_red"],
+        [-81, 0, 13, -73, 3.5, 14, "steel_red"],
+        [-81, 3.5, -14, -73, 3.8, -13, "gold"],
+        [-81, 3.5, 13, -73, 3.8, 14, "gold"]
+      ]
+    }
+  ],
+  "spawns": [
+    {"at": [-80, -11], "team": "red", "yaw": 28, "mirror": true},
+    {"at": [-80, -22], "team": "red", "yaw": 28, "mirror": true},
+    {"at": [-75, -11], "team": "red", "yaw": 28, "mirror": true},
+    {"at": [-75, -22], "team": "red", "yaw": 28, "mirror": true},
+    {"at": [-80, 11], "team": "red", "yaw": -28, "mirror": true},
+    {"at": [-80, 22], "team": "red", "yaw": -28, "mirror": true},
+    {"at": [-75, 11], "team": "red", "yaw": -28, "mirror": true},
+    {"at": [-75, 22], "team": "red", "yaw": -28, "mirror": true}
+  ],
+  "flag": {
+    "at": [-76, 0]
+  },
+  "siege": {
+    "gens": [
+      [-43, 0],
+      [-39, -43],
+      [-39, 43]
+    ],
+    "core": [-77, 0]
+  },
+  "pads": [
+    {"weapon": "br", "at": [-74, 0], "respawn": 24, "mirror": true},
+    {"weapon": "smg", "at": [-73, 16], "respawn": 28, "mirror": true},
+    {"weapon": "frags", "at": [-73, -16], "respawn": 30, "mirror": true},
+    {"weapon": "sniper", "at": [-54, 11], "respawn": 95, "mirror": true},
+    {"weapon": "launcher", "at": [-53, -11], "respawn": 70, "mirror": true},
+    {"weapon": "stickies", "at": [-42, 23], "respawn": 30, "mirror": true},
+    {"weapon": "carbine", "at": [-42, -23], "respawn": 35, "mirror": true},
+    {"weapon": "ion_rifle", "at": [-26, -12], "respawn": 40, "mirror": true},
+    {"weapon": "shotgun", "at": [-22, 8], "respawn": 50, "mirror": true},
+    {"weapon": "shards", "at": [-21, -42], "respawn": 40, "mirror": true},
+    {"weapon": "rocket", "at": [0, 0], "respawn": 110},
+    {"weapon": "camo", "at": [0, 44], "respawn": 115},
+    {"weapon": "beam_rifle", "at": [0, -44], "respawn": 105},
+    {"weapon": "overshield", "at": [0, 0, 6], "respawn": 115}
+  ],
+  "vehicles": [
+    {"at": [-60, -33, 0.035], "yaw": 0, "respawn": 45, "turret": "minigun", "mirror": true},
+    {"at": [-60, 33, 0.035], "yaw": 0, "respawn": 45, "turret": "minigun", "mirror": true},
+    {"at": [-58, 10], "kind": "skimmer", "yaw": 0, "mirror": true, "respawn": 30},
+    {"at": [-65, -46], "kind": "flier", "yaw": 0, "mirror": true, "respawn": 80}
+  ],
+  "launchers": [
+    {"at": [-61, -19], "to": [-13, -23], "size": [2.5, 2.5], "time": 3.3, "mirror": true},
+    {"at": [-61, 19], "to": [-13, 23], "size": [2.5, 2.5], "time": 3.3, "mirror": true},
+    {"at": [-60, 0], "to": [-14, 0], "time": 3.1, "size": [2.5, 2.5], "mirror": true}
+  ],
+  "roam": [
+    [0, 0, 0],
+    [0, 0, 6],
+    [0, -9, 6],
+    [0, -28],
+    [0, -33],
+    [0, -43],
+    [0, 9, 6],
+    [0, 28],
+    [0, 33],
+    [0, 43],
+    [-76, 0],
+    [-60, 0],
+    [-43, 0],
+    [-14, 0],
+    [-76, 20],
+    [-76, -20],
+    [-65, 7],
+    [-65, -7],
+    [-61, 19],
+    [-61, -19],
+    [-40, 13],
+    [-40, -13],
+    [-13, 23],
+    [-13, -23],
+    [-60, 33],
+    [-60, -33],
+    [-35, 33],
+    [-35, -33],
+    [-39, 43],
+    [-39, -43],
+    [-16, 10],
+    [-16, -10],
+    [-15, 43],
+    [-15, -43],
+    [76, 0],
+    [60, 0],
+    [43, 0],
+    [14, 0],
+    [76, 20],
+    [76, -20],
+    [65, 7],
+    [65, -7],
+    [61, 19],
+    [61, -19],
+    [40, 13],
+    [40, -13],
+    [13, 23],
+    [13, -23],
+    [60, 33],
+    [60, -33],
+    [35, 33],
+    [35, -33],
+    [39, 43],
+    [39, -43],
+    [16, 10],
+    [16, -10],
+    [15, 43],
+    [15, -43]
+  ],
+  "callouts": [
+    {"name": "North strip", "at": [0, -33]},
+    {"name": "South strip", "at": [0, 33]},
+    {"name": "Gantry", "at": [0, 0, 6]},
+    {"name": "Freight lane", "at": [0, 0, 0]}
+  ]
+}

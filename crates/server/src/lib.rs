@@ -976,23 +976,6 @@ struct Live {
     events_seen: u64,
 }
 
-/// The rotation a mode is played in (`sim::map::ROT_*`).
-fn rotation_of(mode: u8) -> u16 {
-    use sim::map::*;
-    match mode {
-        MODE_DUEL => ROT_DUEL,
-        MODE_DOUBLES => ROT_DOUBLES,
-        MODE_FFA => ROT_FFA,
-        MODE_GUN_GAME => ROT_GUN_GAME,
-        MODE_CUP => ROT_CUP,
-        MODE_BIG_TEAM => ROT_BIG_TEAM,
-        MODE_CTF => ROT_CTF,
-        MODE_SIEGE => ROT_SIEGE,
-        MODE_TEAM_SLAYER => ROT_TEAM_SLAYER,
-        _ => ROT_CASUAL,
-    }
-}
-
 /// The maps a pick is made from: the `given` ones (a server's `--map`), else
 /// those in rotation `rot`, else any in the rotation that can play it
 /// (flags for Capture the Flag), in id order.
@@ -1008,7 +991,7 @@ fn pool(given: Vec<u8>, rot: u16) -> Vec<u8> {
     let siege = rot & sim::map::ROT_SIEGE != 0;
     sim::maps::ALL
         .iter()
-        .filter(|d| !d.practice && (!ctf || d.flags.len() == 2))
+        .filter(|d| d.public() && (!ctf || d.flags.len() == 2))
         .filter(|d| !siege || d.siege.len() == sim::consts::SIEGE_NODES)
         .map(|d| d.id)
         .collect()
@@ -1311,13 +1294,13 @@ impl Sim {
         // Big Team keeps to its own maps whatever its rules (its flags
         // are on them); Capture the Flag's rotation is the arenas'.
         let rot = if mode == MODE_BIG_TEAM {
-            rotation_of(mode)
+            proto::rotation(mode)
         } else if rules.ctf {
             sim::map::ROT_CTF
         } else if rules.siege {
             sim::map::ROT_SIEGE
         } else {
-            rotation_of(mode)
+            proto::rotation(mode)
         };
         let map = chosen.unwrap_or_else(|| self.pick_map(seed, rot, avoid));
         let big = !ranked && sim::maps::ALL.iter().any(|d| d.id == map.id && d.big());
@@ -2797,7 +2780,7 @@ mod tests {
         assert!(!doubles.is_empty());
         for id in &doubles {
             let d = sim::maps::ALL.iter().find(|d| d.id == *id).unwrap();
-            assert!(!d.practice && !d.big(), "{}", d.name);
+            assert!(d.public() && !d.big(), "{}", d.name);
         }
         let big = pool(Vec::new(), ROT_BIG_TEAM);
         assert!(big
@@ -2817,7 +2800,7 @@ mod tests {
         // not one kept to Big Team (Icefall: too far across for eight).
         let every: Vec<u8> = sim::maps::ALL
             .iter()
-            .filter(|d| !d.practice && d.modes != ROT_BIG_TEAM)
+            .filter(|d| d.public() && d.modes != ROT_BIG_TEAM)
             .map(|d| d.id)
             .collect();
         assert_eq!(pool(Vec::new(), ROT_FFA), every);

@@ -361,8 +361,9 @@ impl Solid {
     /// nearest place it is free, among where the answer can change
     /// ([`profile::turns`]), the far side of the axis's ends and a
     /// sector's edges. Across, a place on the side the body came from
-    /// (`back`) first, so a fast body is never pushed out through a thin
-    /// wall. None if it isn't blocked (or nowhere is free).
+    /// (`back`, if it stood clear there) first, so a fast body is never
+    /// pushed out through a thin wall. None if it isn't blocked (or nowhere
+    /// is free).
     pub fn push_band(&self, x: f32, z: f32, r: f32, band: Band, back: (f32, f32)) -> Option<(f32, f32, f32, f32)> {
         let (k, y, inner) = self.knots()?;
         let b = band.down_by(y);
@@ -371,8 +372,15 @@ impl Solid {
             return None;
         }
         let (s, unit, u) = self.local(x, z);
-        let (sb, _, _) = self.local(back.0, back.1);
-        let side = sb - s;
+        // Where it was says which side is its own only if it stood clear
+        // there. One the band closed on (feet come down on a wall's bulge, a
+        // head up under it) goes the nearest way: stepping off the wall as it
+        // did so once sent it out of the wall's far side.
+        let side = if free(back.0, back.1) {
+            self.local(back.0, back.1).0 - s
+        } else {
+            0.0
+        };
         let mut buf = [0.0f32; 4 * crate::consts::MAX_KNOTS * 2];
         let m = profile::turns(k, r, b, &mut buf);
         let spun = matches!(self.shape, Shape::Revolve { .. });
@@ -492,6 +500,17 @@ impl Solid {
             _ => [0.0, 0.0],
         };
         profile::normal(k, piece, across, end)
+    }
+
+    /// Whether it is in the way of a body at (x, z) in the band `lo` to
+    /// `hi`: a ramp only where its slope stands over `climb`. (Not of a
+    /// profile solid, which has its own rules: [`Self::push_band`].)
+    pub fn in_band(&self, x: f32, z: f32, lo: f32, hi: f32, climb: f32) -> bool {
+        self.y0 < hi
+            && match self.shape {
+                Shape::Ramp { .. } => self.top_at(x, z) > climb,
+                _ => self.y1 > lo,
+            }
     }
 
     /// The top's height at (x, z): flat but on a ramp, where it is the

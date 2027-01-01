@@ -79,10 +79,17 @@ const PLUME_HZ: f32 = 4.0;
 const PLUME_TINT: [f32; 3] = [0.95, 0.97, 1.02];
 
 /// Stacks that smoke, by map: where their tops stand (Pithead's winding
-/// houses, `pithead.py`'s `winding_house`, out over the void, never between
-/// two fighters), puffs a second each, how far from the eye they're drawn,
-/// and the steam's grey-white.
-const STACKS: [(u8, Vec3); 2] = [(8, Vec3::new(-34.0, 8.2, 11.5)), (8, Vec3::new(34.0, 8.2, -11.5))];
+/// houses, `pithead.py`'s `winding_house`, out over the void; Tidegate's four
+/// pumps, 9 m up: never between two fighters), puffs a second each, how far
+/// from the eye they're drawn, and the steam's grey-white.
+const STACKS: [(u8, Vec3); 6] = [
+    (8, Vec3::new(-34.0, 8.2, 11.5)),
+    (8, Vec3::new(34.0, 8.2, -11.5)),
+    (10, Vec3::new(-9.0, 9.1, 20.0)),
+    (10, Vec3::new(9.0, 9.1, 20.0)),
+    (10, Vec3::new(-18.0, 9.1, 38.0)),
+    (10, Vec3::new(18.0, 9.1, 38.0)),
+];
 const STACK_HZ: f32 = 3.0;
 const STACK_DRAW_M: f32 = 140.0;
 const STACK_TINT: [f32; 3] = [0.88, 0.89, 0.92];

@@ -98,13 +98,18 @@ which exits at once, before starting the new build there).
 | Skins | checked against the wallet's items at sign-in (`elo.rs`) |
 | Bans | the game's list on Elo Pros, read at ranked sign-in |
 
-A change to `stats.rs` is two steps: `oneshot-server --print-stats > ops/elo-stats.json`
-(a test fails until it matches), then save the new set on the desk before
-the server that reports it is deployed. An achievement someone holds is never
+After a change to `stats.rs`: `oneshot-server --print-stats > ops/elo-stats.json`,
+and the same as `elo.json`'s `stats` (a test fails until both match). Elo Pros
+reads `elo.json` off `main` within the hour, so merge it that long before the
+server that reports it is deployed. An achievement someone holds is never
 renamed or removed; dropping it archives it on their profile.
 
 ## Day to day
 
+- **Who waits on us:** `python3 ops/desk.py`: pull requests from outside, what the
+  merged ones are owed and by when, what our games' store pages hold for your
+  signature, and how far live is behind `main`. It only reads, with no login.
+  `--map 150` checks that pull request's map on its own.
 - **Release everything:** `ci/release.sh` (a dry run), then `--go`, on this
   box. It builds the server, the page and both launcher depots first, then
   deploys the server, publishes the page, publishes and notarizes the Linux

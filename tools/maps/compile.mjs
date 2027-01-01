@@ -16,6 +16,8 @@
 //   id        u8, what the wire and replays name it by (0..254)
 //   name      shown on the page
 //   about     a sentence
+//   by        whose map it is, as they'd have it written (a contributor's):
+//             under its name on the loading screen. None: ours
 //   bounds    [x0, x1, z0, z1]: where fighters can be (the walls stand
 //             outside it, as boxes like any other, or as the terrain)
 //   void      y: below it there is nothing to stand on (sim::map::Map::void):
@@ -25,8 +27,12 @@
 //   modes     ["doubles", "ffa", ...]: the rotations it is played in (casual,
 //             duel, doubles, ffa, gun_game, cup, big_team, ctf, siege,
 //             team_slayer); none: by its size (Big Team on a big map, the
-//             rest on an arena). `practice` keeps it out of all of them (a
-//             new map: a private match picks it)
+//             rest on an arena)
+//   community true or false, always said: true, it is in none of the
+//             rotations, a private match picks it (the party tab, with `by`)
+//             or a server's --map; false, it is in those `modes` names
+//   practice  true: in none either, and everyone has all the grenades they
+//             can carry (the Range)
 //   mirror    "x": everything marked "mirror" is placed again at -x, red
 //             swapped for blue; "xz": also at -z, and at -x -z; "turn":
 //             again at -x -z only, a half turn about the middle (a pinwheel)
@@ -88,10 +94,22 @@
 //             images for blue (needs "mirror")
 //   callouts  [{ name, at: [x, z, y?] }]: places tools/flow names; not compiled
 //   light     { ev100, sun, fill, lamps: [{ at: [x, z, y], color: [r, g, b],
-//             lm, mirror: bool }], floor: look, sea: y }: drawing only
-//             (sim::map::LightDef). ev100 0 is the client's noon; sun and
+//             lm, mirror: bool }], floor: look, sea: y, sky: name }: drawing
+//             only (sim::map::LightDef). ev100 0 is the client's noon; sun and
 //             fill scale its sun and sky fill; `sea` is the water's surface
-//             (the client draws it there; the sim never reads it)
+//             (the client draws it there; the sim never reads it), or the
+//             cloud's under a map with a `void`; `sky` is
+//             the hour and the weather, one that is over a map of ours:
+//               noon      a clear day: The Range (and a new map naming none)
+//               desert    a dusty afternoon: Dry Fork
+//               overcast  heavy grey cloud: Cloudbreak
+//               shower    a bright wet morning: Tidegate
+//               rain      a rainy dusk: Overpass
+//               snow      a snowy dusk: Proving Grounds
+//               frost     a cold clear morning after snow: Icefall
+//             Snow and frost whiten a terrain and every open top; a flat floor
+//             wants `floor`: snow too. Shower, rain and snow have a low sun
+//             along z, for sides that face each other along x
 // A box is [x0, y0, z0, x1, y1, z1, look]; a look (drawing only) is one of
 // LOOKS. A `vault` box is drawn as a curved ceiling hung from its bottom edges
 // (the sim still collides with the box: put `hidden` boxes under it that step
@@ -178,7 +196,11 @@ export const LOOKS = ['wall', 'block', 'trim', 'red', 'blue', 'dark', 'rock', 'h
   // hull's grey or a side's paint, and ribbed sheet (cargo).
   'plating', 'panel', 'panel_red', 'panel_blue', 'ribbed',
   // A shed's inner sheet (Pithead's shaft houses): ribbed, painted, its tone the kit's.
-  'lining'];
+  'lining',
+  // Plain white paint, as `trim` is plain yellow (Tidegate's tide gauges).
+  'white'];
+/** The skies a map may name (`light.sky`), as the client's look/mood.rs has them (`named`). */
+export const SKIES = ['noon', 'desert', 'overcast', 'shower', 'rain', 'snow', 'frost'];
 /** sim::arms, by the names map.json uses. */
 export const WEAPONS = { ar: 'AR', br: 'BR', magnum: 'MAGNUM', sniper: 'SNIPER', shotgun: 'SHOTGUN', rocket: 'ROCKET', smg: 'SMG', sword: 'SWORD',
   carbine: 'CARBINE', beam_rifle: 'BEAM_RIFLE', ion_rifle: 'ION_RIFLE', ion_pistol: 'ION_PISTOL', shards: 'SHARDS',
@@ -355,10 +377,24 @@ function images(mode) {
   throw new Error(`mirror "${mode}": "x", "xz" or "turn"`);
 }
 
+/** What a map.json may say, and its `light`. */
+const SAYS = ['id', 'name', 'by', 'community', 'practice', 'about', 'bounds', 'void', 'modes', 'mirror', 'prefabs', 'structures', 'spawns', 'pads', 'roam',
+  'terrain', 'rocks', 'launchers', 'vehicles', 'flag', 'siege', 'callouts', 'light'];
+const LIGHT_SAYS = ['ev100', 'sun', 'fill', 'lamps', 'floor', 'sea', 'sky'];
+
 export function compile(spec, where = 'map.json') {
   const fail = (s) => { throw new Error(`${where}: ${s}`); };
+  for (const [o, says, at] of [[spec, SAYS, ''], [spec.light || {}, LIGHT_SAYS, 'light.']]) {
+    for (const k of Object.keys(o)) if (!says.includes(k)) fail(`${at}${k}: no such word here (${says.join(', ')})`);
+  }
   if (!Number.isInteger(spec.id) || spec.id < 0 || spec.id > 254) fail('id: 0 to 254');
   if (typeof spec.name !== 'string' || !spec.name) fail('no name');
+  // What the loading screen's font can draw, and short enough to stand on one line of a phone's.
+  if (spec.by !== undefined && !(typeof spec.by === 'string' && /^[!-~]([ -~]{0,37}[!-~])?$/.test(spec.by))) fail('by: a name of 1 to 39 plain characters');
+  // Said, never left to a default: a map that is not finished would go into public matches without a word.
+  if (typeof spec.community !== 'boolean') fail('community: true (a private match picks it, no public one does) or false (public matches are played on it)');
+  if (spec.community && !spec.by) fail('community: needs "by", whose map it is');
+  for (const k of ['name', 'about']) if (/[\r\n\u2028\u2029]/.test(spec[k] ?? '')) fail(`${k}: one line`);
   const [bx0, bx1, bz0, bz1] = spec.bounds || fail('no bounds: [x0, x1, z0, z1]');
   if (!(bx0 < bx1 && bz0 < bz1)) fail('bounds: [x0, x1, z0, z1]');
   const inside = (x, z, what) => { if (!(x >= bx0 && x <= bx1 && z >= bz0 && z <= bz1)) fail(`${what} at ${x}, ${z} is out of bounds`); };
@@ -367,12 +403,11 @@ export function compile(spec, where = 'map.json') {
     if (!spec.terrain) fail('void: needs a terrain, dug under it where the edge is');
   }
   const mirrors = images(spec.mirror);
-  const SWAP = { husk_red: 'husk_blue', husk_blue: 'husk_red', red: 'blue', blue: 'red', red_glow: 'blue_glow', blue_glow: 'red_glow', alien_red: 'alien_blue', alien_blue: 'alien_red',
-    steel_red: 'steel_blue', steel_blue: 'steel_red' };
-  const swapLook = (l) => SWAP[l] || l;
+  // A look in a side's colour has its twin in the other's, by name.
+  const swapLook = (l) => l.replace(/(?<![a-z])(red|blue)(?![a-z])/, (c) => (c === 'red' ? 'blue' : 'red'));
 
   const L0 = spec.light || {};
-  const light = { ev100: L0.ev100 ?? 0, sun: L0.sun ?? 1, fill: L0.fill ?? 1, lamps: [], floor: 255, sea: null };
+  const light = { ev100: L0.ev100 ?? 0, sun: L0.sun ?? 1, fill: L0.fill ?? 1, lamps: [], floor: 255, sea: null, sky: L0.sky ?? '' };
   if (L0.floor !== undefined) {
     if (!LOOKS.includes(L0.floor)) fail(`light.floor: no look "${L0.floor}"`);
     light.floor = LOOKS.indexOf(L0.floor);
@@ -381,6 +416,7 @@ export function compile(spec, where = 'map.json') {
     if (typeof L0.sea !== 'number' || !Number.isFinite(L0.sea)) fail('light.sea: the water\'s height, m');
     light.sea = L0.sea;
   }
+  if (L0.sky !== undefined && !SKIES.includes(L0.sky)) fail(`light.sky: no sky "${L0.sky}" (${SKIES.join(', ')})`);
   for (const [k, l] of (L0.lamps || []).entries()) {
     const what = `lamp ${k}`;
     if (!Array.isArray(l.at) || l.at.length !== 3) fail(`${what}: at is [x, z, y]`);
@@ -584,7 +620,7 @@ export function compile(spec, where = 'map.json') {
   // Profile solids are a table of their own, after the others in the sim.
   const profiles = solids.filter(isCurve), dressProfiles = dressSolids.filter(isCurve);
   return {
-    id: spec.id, name: spec.name, about: spec.about || '', practice: !!spec.practice, modes, light, lo: [bx0, bz0], hi: [bx1, bz1],
+    id: spec.id, name: spec.name, by: spec.by ?? '', about: spec.about || '', community: spec.community, practice: !!spec.practice, modes, light, lo: [bx0, bz0], hi: [bx1, bz1],
     void: spec.void ?? null, boxes,
     solids: solids.filter((s) => !isCurve(s)), profiles, spawns, pads, roam, terrain, launchers, vehicles, flags, siege, dress,
     dressSolids: dressSolids.filter((s) => !isCurve(s)), dressProfiles, rocks,
@@ -1476,6 +1512,8 @@ export function rust(m, src) {
   L.push('pub const DEF: Def = Def {');
   L.push(`    id: ${m.id},`);
   L.push(`    name: ${JSON.stringify(m.name)},`);
+  L.push(`    by: ${JSON.stringify(m.by)},`);
+  L.push(`    community: ${m.community},`);
   L.push(`    practice: ${m.practice},`);
   L.push(`    modes: ${m.modes},`);
   L.push(`    lo: (${lit(m.lo[0])}, ${lit(m.lo[1])}),`);
@@ -1532,7 +1570,7 @@ export function rust(m, src) {
   L.push(`    flags: &[${m.flags.map((f) => `[${f.map(lit).join(', ')}]`).join(', ')}],`);
   L.push(`    siege: &[${m.siege.map((f) => `[${f.map(lit).join(', ')}]`).join(', ')}],`);
   const lt = m.light;
-  if (lt.ev100 === 0 && lt.sun === 1 && lt.fill === 1 && !lt.lamps.length && lt.floor === 255 && lt.sea === null) L.push('    light: crate::map::LightDef::DAY,');
+  if (lt.ev100 === 0 && lt.sun === 1 && lt.fill === 1 && !lt.lamps.length && lt.floor === 255 && lt.sea === null && !lt.sky) L.push('    light: crate::map::LightDef::DAY,');
   else {
     L.push('    light: crate::map::LightDef {');
     L.push(`        ev100: ${lit(lt.ev100)},`);
@@ -1543,6 +1581,7 @@ export function rust(m, src) {
     L.push('        ],');
     L.push(`        floor: ${lt.floor},`);
     L.push(`        sea: ${lt.sea === null ? 'f32::NEG_INFINITY' : lit(lt.sea)},`);
+    L.push(`        sky: ${JSON.stringify(lt.sky)},`);
     L.push('    },');
   }
   L.push('};');
@@ -1574,7 +1613,13 @@ export function compileAll() {
   const list = [];
   for (const d of dirs) {
     const src = `maps/${d}/map.json`;
-    const m = compile(JSON.parse(readFileSync(join(MAPS, d, 'map.json'), 'utf8')), src);
+    let spec;
+    try {
+      spec = JSON.parse(readFileSync(join(MAPS, d, 'map.json'), 'utf8'));
+    } catch (e) {
+      throw new Error(`${src}: ${e.message}`);
+    }
+    const m = compile(spec, src);
     if (!/^[a-z][a-z0-9_]*$/.test(d)) throw new Error(`${src}: the directory names a Rust module: lower case, digits, _`);
     list.push({ ...m, module: d, src });
   }
@@ -1609,4 +1654,12 @@ function main() {
   if (stale) process.exit(1);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  try {
+    main();
+  } catch (e) {
+    // A map's own mistake says where it is; anything else is ours, trace and all.
+    console.error(e.message?.startsWith('maps/') ? e.message : e);
+    process.exit(1);
+  }
+}

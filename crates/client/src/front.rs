@@ -645,7 +645,7 @@ fn build(
                     Tab::Play => panel(body, front, player, &signin, knocking, party, kills),
                     Tab::Armory => armory_panel(body, front, player, knocking, party, pics),
                     Tab::Party => with_play(body, front, party, knocking, |p| {
-                        party_panel(p, party, streamer, front.peek_code)
+                        party_panel(p, party, front.mode, streamer, front.peek_code)
                     }),
                     Tab::Friends => with_play(body, front, party, knocking, |p| friends_panel(p, party, &signin)),
                     Tab::Challenges => with_play(body, front, party, knocking, |p| {
@@ -848,7 +848,9 @@ fn panel(
             // or not.
             let night = party.night_mode(0);
             let extra = night.filter(|m| !LISTED.contains(m));
-            let listed = || extra.iter().chain(&LISTED).map(|&id| mode(id));
+            // A private match may be for the flag too: some maps are made for it.
+            let flag = (party.alone && extra != Some(proto::MODE_CTF)).then_some(proto::MODE_CTF);
+            let listed = || extra.iter().chain(&LISTED).chain(&flag).map(|&id| mode(id));
             // The two groups are named only while there are two.
             let ranked = listed().any(|m| m.ranked);
             p.spawn(ui::group(if ranked { "CASUAL" } else { "PLAY" }));
@@ -923,6 +925,17 @@ fn rows(scroll: f32) -> impl Bundle {
     )
 }
 
+/// A tab's own rows inside [`rows`], which scrolls them: a list that
+/// scrolled by itself in there went back to its top with every press.
+fn column() -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(7.0),
+        flex_shrink: 0.0,
+        ..default()
+    }
+}
+
 /// The foot of a panel: the status line and PLAY.
 fn play_foot(p: &mut ChildSpawnerCommands, front: &Front, party: &PartyView, knocking: bool) {
     p.spawn((
@@ -952,7 +965,11 @@ fn play_foot(p: &mut ChildSpawnerCommands, front: &Front, party: &PartyView, kno
             .map_or("THE LEADER".into(), |l| l.name.as_str().to_uppercase());
         ("WAITING".to_string(), format!("{who} PICKS THE GAME"))
     } else if size > 1 || party.alone {
-        ("PLAY".to_string(), format!("PARTY OF {size} · {}", m.name))
+        // While a friend is in a match of it still, PLAY is back into theirs.
+        let back = party.others().any(|o| o.playing == m.id);
+        let on = private_map(party, m.id).filter(|_| !back);
+        let on = on.map_or(String::new(), |d| format!(" · {}", d.name.to_uppercase()));
+        ("PLAY".to_string(), format!("PARTY OF {size} · {}{on}", m.name))
     } else {
         ("PLAY".to_string(), format!("{} · {}", m.name, m.short))
     };
@@ -1928,11 +1945,50 @@ fn playing_words(p: u8) -> String {
     }
 }
 
+/// Whether map `d` is made for `mode`.
+fn made_for(d: &sim::map::Def, mode: u8) -> bool {
+    !d.practice && d.suits(proto::rotation(mode))
+}
+
+/// The maps a private match of `mode` can be on, in MAP's order: those made
+/// for it first, ours before the community's. One without the flags or the
+/// generators the mode needs isn't there: the server would pick another.
+fn private_maps(mode: u8) -> Vec<&'static sim::map::Def> {
+    let can = |d: &&'static sim::map::Def| match mode {
+        proto::MODE_CTF => d.flags.len() == 2,
+        proto::MODE_SIEGE => d.siege.len() == sim::consts::SIEGE_NODES,
+        _ => true,
+    };
+    let mut maps: Vec<_> = sim::maps::ALL.into_iter().filter(can).collect();
+    maps.sort_by_key(|d| (!made_for(d, mode), d.community));
+    maps
+}
+
+/// The map our private match of `mode` will be on; None: the server's pick,
+/// or no private match (a rated mode, watching, the party's line down).
+fn private_map(party: &PartyView, mode: u8) -> Option<&'static sim::map::Def> {
+    let room = party.alone && party.connected && (pp::shared(mode) || mode == proto::MODE_CASUAL);
+    let id = party.custom.map.filter(|_| room)?;
+    private_maps(mode).into_iter().find(|d| d.id == id)
+}
+
+/// Whose map `d` is, and which of a private match's modes it is made for.
+fn map_words(d: &sim::map::Def) -> String {
+    if d.practice {
+        return "every gun on a pad, to try them".into();
+    }
+    let suits = LISTED.into_iter().chain([proto::MODE_CTF]).filter(|&m| made_for(d, m));
+    let modes = suits.map(proto::mode_name).collect::<Vec<_>>().join(", ");
+    let by = (!d.by.is_empty()).then(|| format!("by {}", d.by));
+    let made = (!modes.is_empty()).then(|| format!("made for {modes}"));
+    by.into_iter().chain(made).collect::<Vec<_>>().join(" · ")
+}
+
 /// PARTY: who is in it, who leads, who may join, the link, and voice.
-/// `streamer`: streamer mode, which keeps the code off the screen (dots)
-/// until SHOW (`peek`); the links still copy.
-fn party_panel(body: &mut ChildSpawnerCommands, party: &PartyView, streamer: bool, peek: bool) {
-    body.spawn(rows(0.0)).with_children(|p| {
+/// `mode` is the one picked. `streamer`: streamer mode, which keeps the code
+/// off the screen (dots) until SHOW (`peek`); the links still copy.
+fn party_panel(body: &mut ChildSpawnerCommands, party: &PartyView, mode: u8, streamer: bool, peek: bool) {
+    body.spawn(column()).with_children(|p| {
         let Some(info) = party.party.as_ref() else {
             p.spawn(ui::group("PARTY"));
             p.spawn(ui::label("Getting your party ready...", 13.0, ui::DIM));
@@ -2080,17 +2136,15 @@ fn party_panel(body: &mut ChildSpawnerCommands, party: &PartyView, streamer: boo
         let alone = if party.alone { "ON" } else { "OFF" };
         p.spawn(line_row()).with_children(|r| {
             r.spawn(grow())
-                .with_child(ui::strong("PARTY ALONE · BOTS FILL THE REST", 12.0, ui::TEXT_COLOR));
+                .with_child(ui::strong("PRIVATE MATCH · BOTS FILL THE REST", 12.0, ui::TEXT_COLOR));
             r.spawn((chip(44.0), Hit::Alone, Tag("party-alone")))
                 .with_child(chip_label(alone));
         });
         // Alone, the leader sets the room's own map, score and clock.
         if party.alone && lead {
             let c = party.custom;
-            let map = c
-                .map
-                .and_then(|id| sim::maps::ALL.iter().find(|d| d.id == id))
-                .map_or("THE SERVER'S PICK".to_string(), |d| d.name.to_uppercase());
+            let on = private_map(party, mode);
+            let map = on.map_or("THE SERVER'S PICK".to_string(), |d| d.name.to_uppercase());
             let score = match pp::SCORE_LIMITS[c.score as usize] {
                 0 => "THE MODE'S".to_string(),
                 i32::MAX => "NO LIMIT".to_string(),
@@ -2117,9 +2171,16 @@ fn party_panel(body: &mut ChildSpawnerCommands, party: &PartyView, streamer: boo
                         ..default()
                     })
                     .with_child(ui::strong(word, 12.5, ui::TEXT_COLOR));
-                    r.spawn((ui::stepper(), Hit::Custom(k, 1)))
-                        .with_child(ui::strong(">", 14.0, ui::TEXT_COLOR));
+                    let mut next = r.spawn((ui::stepper(), Hit::Custom(k, 1)));
+                    next.with_child(ui::strong(">", 14.0, ui::TEXT_COLOR));
+                    if k == 0 {
+                        next.insert(Tag("map-next"));
+                    }
                 });
+                if let Some(d) = on.filter(|_| k == 0) {
+                    let ink = if made_for(d, mode) { ui::FAINT } else { ui::MARK };
+                    p.spawn(ui::label(map_words(d), 10.5, ink));
+                }
             }
         }
 
@@ -2188,7 +2249,7 @@ fn party_panel(body: &mut ChildSpawnerCommands, party: &PartyView, streamer: boo
 /// (`challenges.rs`), with our progress once we're signed in.
 fn challenges_panel(body: &mut ChildSpawnerCommands, ch: &crate::challenges::Challenges, signin: &SignIn) {
     use crate::challenges::{left_words, progress_words};
-    body.spawn(rows(0.0)).with_children(|p| {
+    body.spawn(column()).with_children(|p| {
         let Some(v) = &ch.view else {
             p.spawn(ui::group("CHALLENGES"));
             p.spawn(ui::label(
@@ -2255,7 +2316,7 @@ fn challenges_panel(body: &mut ChildSpawnerCommands, ch: &crate::challenges::Cha
 }
 
 fn friends_panel(body: &mut ChildSpawnerCommands, party: &PartyView, signin: &SignIn) {
-    body.spawn(rows(0.0)).with_children(|p| {
+    body.spawn(column()).with_children(|p| {
         let here = party.friends.iter().filter(|f| f.at >= pp::AT_HERE).count();
         p.spawn(ui::group(&if party.friends.is_empty() {
             "FRIENDS".to_string()
@@ -2717,9 +2778,9 @@ fn click(
             let c = &mut party.custom;
             match k {
                 0 => {
-                    // None (the server's pick), then every map in order.
+                    // None: the server's pick.
                     let ids: Vec<Option<u8>> = core::iter::once(None)
-                        .chain(sim::maps::ALL.iter().map(|m| Some(m.id)))
+                        .chain(private_maps(front.mode).into_iter().map(|m| Some(m.id)))
                         .collect();
                     let at = ids.iter().position(|&m| m == c.map).unwrap_or(0);
                     c.map = ids[step(at as u8, ids.len()) as usize];

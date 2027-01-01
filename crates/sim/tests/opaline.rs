@@ -7,7 +7,8 @@ use sim::map::by_id;
 #[test]
 fn the_lockers_screen_the_first_wave() {
     let m = by_id(20).unwrap();
-    assert_eq!(m.spawns.len(), 8);
+    assert_eq!(m.spawns.len(), 12);
+    assert_eq!(m.spawns.iter().filter(|s| s.team == sim::map::ANY_TEAM).count(), 4);
     let eye = |p: V3| p + V3::new(0.0, EYE, 0.0);
     for a in m.spawns.iter().filter(|s| s.team == 0) {
         for b in m.spawns.iter().filter(|s| s.team == 1) {
@@ -17,9 +18,10 @@ fn the_lockers_screen_the_first_wave() {
 }
 
 #[test]
-fn all_four_banks_reach_the_camo_and_climb_back_out() {
+fn all_four_banks_reach_the_sword_and_climb_back_out() {
     let m = by_id(20).unwrap();
     let spring = m.pads.iter().find(|p| p.pos.x == 0.0 && p.pos.z == 0.0).unwrap();
+    assert_eq!(spring.arm, sim::arms::SWORD);
     assert!(spring.pos.y > m.light.sea && m.ground(0.0, 0.0) < m.light.sea);
     for (dx, dz) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
         let mut y = spring.pos.y;
@@ -50,5 +52,17 @@ fn both_dry_walks_connect_the_sides() {
                 "blocked at {x}, {z}"
             );
         }
+    }
+}
+
+// Face along the locker corridor or past the rim pier, not into its side.
+#[test]
+fn every_start_can_see_five_metres_ahead() {
+    let m = by_id(20).unwrap();
+    for s in &m.spawns {
+        let (sin, cos) = sim::geom::yaw_sincos(s.yaw);
+        let eye = s.pos + V3::new(0.0, EYE, 0.0);
+        let ahead = V3::new(cos, 0.0, sin);
+        assert!(m.clear(eye, eye + ahead * 5.0), "blocked at {:?}", s.pos);
     }
 }

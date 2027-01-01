@@ -92,6 +92,9 @@ pub const SNAP: f32 = 0.25;
 /// this per metre (tan 46°) stops a step up it.
 pub const WALK_NY: f32 = 0.694_658_4;
 pub const MAX_CLIMB: f32 = 1.035_530_4;
+/// The rise (over run) at which one may still go along a face too steep to
+/// stand on: a tenth, so nobody lies stuck in a notch, nor gets up a cliff.
+pub const ALONG_FACE: f32 = 0.1;
 /// How hard a too-steep slope pushes a body down it, in m/s².
 pub const SLIDE_ACCEL: f32 = 14.0;
 pub const HIT_R: f32 = 0.35;
@@ -415,11 +418,28 @@ pub const VEH_SNAP: f32 = 0.4;
 pub const VEH_CLIMB: f32 = 0.5;
 /// The footprint the floor under its nose and tail is read over.
 pub const VEH_WHEEL_R: f32 = 0.3;
+/// Turning, a hull may swing an end this far into a wall (less than its
+/// corners stick out past its circles), so it turns where it only just
+/// fits; and a wall holds an end no deeper in it than `HULL_HELD`. One
+/// deeper got there another way (dropped past a ledge's lip), and drives
+/// out.
+pub const HULL_SWING: f32 = 0.1;
+pub const HULL_HELD: f32 = 0.12;
+/// Driven against something, a truck turns as it would at this speed (m/s),
+/// however slowly it goes: turning bites with speed, and with none it could
+/// never be steered off a wall, or out of a ditch its nose and tail are up
+/// the sides of.
+pub const HULL_STRAIN: f32 = 0.5;
 /// Hit points (in `PT`s, like a fighter's).
 pub const VEH_HEALTH: i32 = 900 * PT;
 /// How near its middle a fighter must stand to get in: at its nose or its
 /// tail it still can.
 pub const ENTER_R: f32 = 3.6;
+/// Getting out, a fighter stands this far off the hull's side (or its
+/// ends), where the floor is no more than this over or under its wheels: a
+/// step higher is no way out, and one lower is a fall.
+pub const EXIT_GAP: f32 = 0.9;
+pub const EXIT_STEP: f32 = 1.5;
 /// Closing faster than this, it runs a fighter down; from `SPLAT_KILL` on
 /// (barely past a run) the hit is lethal, below it scaled. A fighter it
 /// meets is carried off at its speed and `SPLAT_SHOVE` more, so one hit is
