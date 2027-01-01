@@ -470,6 +470,21 @@ pub const OVERCAST: Mood = Mood {
     snow: false,
 };
 
+/// Rainshadow: the dry side of the mountains, a storm's grey deck going
+/// over it and never raining. [`OVERCAST`]'s sky over a sun high and square
+/// across the line between the sides: the canyon's walls are 68 m and the
+/// map 160 across, and under a lower one its floor was all in shade. The air
+/// is thinner, so the far base keeps its colour down the length of it.
+pub const STORM: Mood = Mood {
+    name: "storm",
+    sun_elev: 1.0,
+    sun_azim: core::f32::consts::PI,
+    sun: 1.5,
+    mist: 0.0015,
+    field_at: [12.0, 21.0],
+    ..OVERCAST
+};
+
 /// Pithead: a mine high in the mountains in a blizzard's lull, late in the
 /// day. A heavy deck the sun comes through low, pale and white (no warmth in
 /// it, across the line between the bases), the sky a pale veil a step under
@@ -597,6 +612,7 @@ fn named(sky: &str) -> Option<Mood> {
         "noon" => NOON,
         "desert" => DESERT,
         "overcast" => OVERCAST,
+        "storm" => STORM,
         "shower" => SLACK_WATER,
         "rain" => RAIN_DUSK,
         "snow" => SNOW_DUSK,

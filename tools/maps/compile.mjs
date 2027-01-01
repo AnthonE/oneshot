@@ -103,6 +103,7 @@
 //               noon      a clear day: The Range (and a new map naming none)
 //               desert    a dusty afternoon: Dry Fork
 //               overcast  heavy grey cloud: Cloudbreak
+//               storm     a storm's deck, the sun high: Rainshadow
 //               shower    a bright wet morning: Tidegate
 //               rain      a rainy dusk: Overpass
 //               snow      a snowy dusk: Proving Grounds
@@ -200,7 +201,7 @@ export const LOOKS = ['wall', 'block', 'trim', 'red', 'blue', 'dark', 'rock', 'h
   // Plain white paint, as `trim` is plain yellow (Tidegate's tide gauges).
   'white'];
 /** The skies a map may name (`light.sky`), as the client's look/mood.rs has them (`named`). */
-export const SKIES = ['noon', 'desert', 'overcast', 'shower', 'rain', 'snow', 'frost'];
+export const SKIES = ['noon', 'desert', 'overcast', 'storm', 'shower', 'rain', 'snow', 'frost'];
 /** sim::arms, by the names map.json uses. */
 export const WEAPONS = { ar: 'AR', br: 'BR', magnum: 'MAGNUM', sniper: 'SNIPER', shotgun: 'SHOTGUN', rocket: 'ROCKET', smg: 'SMG', sword: 'SWORD',
   carbine: 'CARBINE', beam_rifle: 'BEAM_RIFLE', ion_rifle: 'ION_RIFLE', ion_pistol: 'ION_PISTOL', shards: 'SHARDS',

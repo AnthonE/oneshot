@@ -772,6 +772,9 @@ const LAMP_CONE: (f32, f32) = (0.6, 1.05);
 /// A lamp within this of a roof over it is hung from it, and its cone:
 /// near a hemisphere, so it still lies in the floor far down a hall.
 const LAMP_HUNG_M: f32 = 0.8;
+/// How far under something a lamp may be and still be drawn as hung there,
+/// metres (Icefall's hangar: 3.1).
+const LAMP_HANGS_M: f32 = 3.5;
 /// A lamp within this of a wall is on it; how far off the wall its light
 /// stands, and its lit face (wide, tall), m.
 const LAMP_WALL_M: f32 = 0.6;
@@ -2146,6 +2149,12 @@ pub fn build(
             ));
             continue;
         }
+        // In the open, or a storey and more under any roof, it is a light
+        // and no more: its fixture was a disc in mid-air.
+        let up = sim::geom::V3::new(0.0, 1.0, 0.0);
+        if map.ray(sim::geom::V3::new(p[0], p[1], p[2]), up, LAMP_HANGS_M) >= LAMP_HANGS_M {
+            continue;
+        }
         // Its fixture: a lit disc in a dark ring.
         let (fixture_r, fixture_glow) = if p[1] >= LAMP_DOWN_FROM {
             (LAMP_R, LAMP_FIXTURE_GLOW)
@@ -2193,7 +2202,7 @@ pub fn build(
             // island under snow, neither; a valley under snow, dry tufts
             // and dark stones through it.
             let seed = id as u32 * 7919 + 1;
-            let clear = crate::look::grass::Clear::pads(&map).floors(&map);
+            let clear = crate::look::grass::Clear::pads(&map).floors(&map, def.dress);
             let isle = land == Land::Isle;
             let snowed = crate::look::mood::of(id).snow;
             // A valley under snow: dry tufts through it in drifts (as an
@@ -2229,7 +2238,7 @@ pub fn build(
                     bevy::light::NotShadowCaster,
                 ));
             }
-            let clear = crate::look::clutter::clear(&map, t);
+            let clear = crate::look::clutter::clear(&map, t).floors(&map, def.dress);
             let soil = match land {
                 Land::Canyon => crate::look::clutter::Soil::Canyon,
                 Land::Isle => crate::look::clutter::Soil::Isle,
