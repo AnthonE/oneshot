@@ -317,10 +317,10 @@ fn main() {
             |(t, p): &(Vec<usize>, V3)| format!("{:.0} m² round {}, leapt to from {}", area(t), c.middle(t), place(*p));
         let share = 100.0 * sum / area(&floor);
         fault(
-            format!("{sum:.0} m² up on the scenery, over all one walks to, is room for a climber to stand: {share:.0}% of the floor again"),
+            format!("one can climb onto {sum:.0} m² of tops higher than any floor one walks to: as much as {share:.0}% of the floor"),
             high.iter().map(round).collect(),
             &format!(
-                "take away what one climbs by, raise the tops past a leap ({:.1} m), point them (`fin`), lid them (`hidden`) or lead stairs up",
+                "take away what one climbs by, raise the tops past a leap ({:.1} m), point them (`fin`), put a `hidden` box over them or lead stairs up",
                 JUMP_SPEED * JUMP_SPEED / (2.0 * GRAVITY) + CROUCH_LIFT
             ),
         );
@@ -375,7 +375,7 @@ fn main() {
         fault(
             format!("{long:.0} m of the floor's edge has nothing at it: one runs on and stops dead"),
             edges.iter().map(round).collect(),
-            "walls just outside the `bounds`, or ground that falls into a `void`",
+            "walls one can see just outside the `bounds`, or ground that falls into a `void`",
         );
     }
     std::process::exit((faults > 0) as i32);

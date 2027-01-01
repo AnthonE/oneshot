@@ -16,5 +16,5 @@ id=$(sed -n 's/^    id: \([0-9]*\),$/\1/p' "crates/sim/src/maps/$name.rs")
 fail=0
 MAP=$id cargo test -q -p sim --test maps || fail=1
 cargo run -q --release -p faults -- "$id" || fail=1
-[ $fail = 1 ] || echo "$name: none of the usual faults"
+[ $fail = 1 ] || echo "$name: none of the usual faults. Next, a person plays a full match on it (CONTRIBUTING.md)"
 exit $fail
