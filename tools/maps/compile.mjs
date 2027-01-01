@@ -373,9 +373,8 @@ export function compile(spec, where = 'map.json') {
     if (!spec.terrain) fail('void: needs a terrain, dug under it where the edge is');
   }
   const mirrors = images(spec.mirror);
-  const SWAP = { husk_red: 'husk_blue', husk_blue: 'husk_red', red: 'blue', blue: 'red', red_glow: 'blue_glow', blue_glow: 'red_glow', alien_red: 'alien_blue', alien_blue: 'alien_red',
-    steel_red: 'steel_blue', steel_blue: 'steel_red' };
-  const swapLook = (l) => SWAP[l] || l;
+  // A look in a side's colour has its twin in the other's, by name.
+  const swapLook = (l) => l.replace(/(?<![a-z])(red|blue)(?![a-z])/, (c) => (c === 'red' ? 'blue' : 'red'));
 
   const L0 = spec.light || {};
   const light = { ev100: L0.ev100 ?? 0, sun: L0.sun ?? 1, fill: L0.fill ?? 1, lamps: [], floor: 255, sea: null };
