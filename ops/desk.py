@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """What waits on us: pull requests from outside, what the merged ones are owed,
-and how far the live game is behind main.
+what our games' store pages need signed, and how far the live game is behind main.
 
     python3 ops/desk.py              all of it
-    python3 ops/desk.py --today      only what is worth a message today: work sent
-                                     since yesterday, or money due in two days; on a
-                                     Friday, all of it. Nothing to say: no output
+    python3 ops/desk.py --today      only what is worth a message today: work sent or
+                                     a change to sign for since yesterday, money due
+                                     in two days, an elo.json Elo Pros can't take, or
+                                     a page it can't read; on a Friday, all of it.
+                                     Nothing to say: no output
     python3 ops/desk.py --map 150    that pull request's map, and nothing else of it,
                                      on this checkout: compiled and checked
                                      (tools/maps/try.sh)
 
-It reads git, the job board's public page and the live page's build, with no login,
-so whoever runs it needs no rights to anything. It can't see a comment, or a pull
+It reads git, Elo Pros' public pages and the live page's build, with no login, so
+whoever runs it needs no rights to anything. It can't see a comment, or a pull
 request's own words (its `Wallet:` line). An author is a git name, which anybody can
 set: enough for a message, never a reason to pay.
 """
@@ -21,12 +23,16 @@ import json
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BOARD = "https://elopros.com/api/munus?game=oneshot"
+STORE = "https://elopros.com/api/store/repo"  # each game's elo.json as the store took it
 LIVE = "https://elopros.com/games/oneshot/play/build.json"
+# What shows a waiting change and signs for it, on the machine that holds our key.
+SIGN_WITH = "python3 /data/apps/scry-deploy/deploy/publish_game_manifest.py --game"
 # Main as it was before the first pull request from outside: whoever had written
 # any of it is us.
 OURS_TO = "c4f8880"
@@ -35,6 +41,7 @@ NEW_H = 26  # a day, and some for a run that starts late
 MAP_MAX = 128 * 1024  # ours are 65 KB at most
 NOW = dt.datetime.now(dt.timezone.utc)
 NOTES = []  # what it could not tell, said with the rest
+DOWN = []  # a page it could not read, said on any day
 
 
 def git(*a, ok=False):
@@ -49,13 +56,16 @@ def when(iso):
 
 
 def get(url):
-    """A public page's JSON, or None and a note."""
-    try:
-        with urllib.request.urlopen(url, timeout=30) as r:
-            return json.load(r)
-    except Exception as e:  # noqa: BLE001
-        NOTES.append(f"could not read {url} ({type(e).__name__})")
-        return None
+    """A public page's JSON, or None and a word on it."""
+    for pause in (10, 20, None):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                return json.load(r)
+        except Exception as e:  # noqa: BLE001
+            if pause is None:
+                DOWN.append(f"could not read {url} ({type(e).__name__})")
+                return None
+            time.sleep(pause)
 
 
 def word(s):
@@ -122,14 +132,38 @@ def owed(rows, board):
     return [(r, price[q], at + dt.timedelta(days=PAY_DAYS)) for r, q, at in due if q in price and (q, r["n"]) not in paid]
 
 
-def say(rows, debts, live, today):
+def ours(store):
+    """The store's rows of our own games that it has read a file of."""
+    return [t for t in store["titles"] if t.get("applied_at") and str(t.get("repo")).startswith("https://github.com/AnthonE/")]
+
+
+def unsigned(store):
+    """(game, what waits, since when) for each game whose elo.json says something on
+    main that the store holds for a signature."""
+    part = lambda w: w if re.fullmatch(r"[\w.-]{1,60}(\[\d+\])?", w) else "a part with an odd name"  # noqa: E731
+    return [(word(t["game"]), [part(w) for w in t["waits"]], when(t["applied_at"])) for t in ours(store) if t.get("waits")]
+
+
+def stuck(store):
+    """(game, every day) for each file of ours that Elo Pros can't take. Said every day for
+    a game whose merges land by themselves, as they don't until it is mended. Why is the
+    command's to say: the store's reason can hold words out of the file."""
+    return [(word(t["game"]), t["game"] == "oneshot" or bool(t.get("takes_commits"))) for t in ours(store)
+            if t.get("last_error") and not re.match(r"could not fetch|http \d|404|art ", t["last_error"])]
+
+
+def say(rows, debts, held, broken, live, today):
     day = lambda t: t.astimezone().strftime("%a %-d %b")  # noqa: E731
     nums = lambda ns: ", ".join(f"#{n}" for n in sorted(set(ns)))  # noqa: E731
     all_of_it = not today or NOW.astimezone().weekday() == 4
     new = [r for r in rows if not r["landed"] and NOW - r["sent"] < dt.timedelta(hours=NEW_H)]
     soon = [d for d in debts if d[2] - NOW < dt.timedelta(days=2)]
-    if today and not (all_of_it or new or soon):
+    sign = [h for h in held if all_of_it or NOW - h[2] < dt.timedelta(hours=NEW_H)]
+    broken = [game for game, daily in broken if all_of_it or daily]
+    if today and not (all_of_it or new or soon or sign or broken or DOWN):
         return
+    for game in broken:
+        print(f"STUCK    {game}: Elo Pros can't take its file. See why with {SIGN_WITH} {game}")
     for r in new:
         maps = ", ".join(m.split("/")[1] for m in r["maps"]) or "no map"
         print(f"NEW      #{r['n']} by {r['who']}: {maps}, {len(r['files'])} files")
@@ -142,13 +176,16 @@ def say(rows, debts, live, today):
             if part:
                 late = ", LATE" if min(d[2] for d in part) < NOW else ""
                 print(f"OWED     {who}: ${sum(d[1] for d in part):g} by {due}{late}, for {nums(d[0]['n'] for d in part)}")
+    for game, what, _ in sign:
+        print(f"SIGN     {game}: {', '.join(what[:6])}{f' and {len(what) - 6} more' if len(what) > 6 else ''}"
+              f" needs you: {SIGN_WITH} {game}")
     if live and all_of_it:
         behind = int(git("rev-list", "--count", f"{live}..origin/main"))
         old = (NOW - when(git("log", "-1", "--format=%cI", live))).days
         shut = [r for r in rows if r["landed"] and git("rev-list", "-n1", r["landed"], "--not", live)]
         if behind:
             print(f"NOT LIVE the game is {old} days old, {behind} commits behind" + (f"; from outside: {nums(r['n'] for r in shut)}" if shut else ""))
-    for x in NOTES:
+    for x in DOWN + NOTES:
         print(f"({x})")
 
 
@@ -178,10 +215,11 @@ def main(argv):
     if argv not in ([], ["--today"]):
         print(__doc__)
         return 2
-    rows, board, build = outside(), get(BOARD), get(LIVE)
+    rows, board, store, build = outside(), get(BOARD), get(STORE), get(LIVE)
     live = (build or {}).get("commit", "")
     live = live if re.fullmatch(r"[0-9a-f]{7,40}", live) and git("rev-parse", "-q", "--verify", f"{live}^{{commit}}", ok=True) else None
-    say(rows, owed(rows, board) if board else [], live, argv == ["--today"])
+    say(rows, owed(rows, board) if board else [], unsigned(store) if store else [], stuck(store) if store else [],
+        live, argv == ["--today"])
     return 0
 
 
