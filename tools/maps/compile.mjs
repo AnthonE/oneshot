@@ -90,10 +90,21 @@
 //             images for blue (needs "mirror")
 //   callouts  [{ name, at: [x, z, y?] }]: places tools/flow names; not compiled
 //   light     { ev100, sun, fill, lamps: [{ at: [x, z, y], color: [r, g, b],
-//             lm, mirror: bool }], floor: look, sea: y }: drawing only
-//             (sim::map::LightDef). ev100 0 is the client's noon; sun and
+//             lm, mirror: bool }], floor: look, sea: y, sky: name }: drawing
+//             only (sim::map::LightDef). ev100 0 is the client's noon; sun and
 //             fill scale its sun and sky fill; `sea` is the water's surface
-//             (the client draws it there; the sim never reads it)
+//             (the client draws it there; the sim never reads it); `sky` is
+//             the hour and the weather, one that is over a map of ours:
+//               noon      a clear day: The Range (and a new map naming none)
+//               desert    a dusty afternoon: Dry Fork
+//               overcast  heavy grey cloud: Cloudbreak
+//               shower    a bright wet morning: Tidegate
+//               rain      a rainy dusk: Overpass
+//               snow      a snowy dusk: Proving Grounds
+//               frost     a cold clear morning after snow: Icefall
+//             Snow and frost whiten a terrain and every open top; a flat floor
+//             wants `floor`: snow too. Shower, rain and snow have a low sun
+//             along z, for sides that face each other along x
 // A box is [x0, y0, z0, x1, y1, z1, look]; a look (drawing only) is one of
 // LOOKS. A `vault` box is drawn as a curved ceiling hung from its bottom edges
 // (the sim still collides with the box: put `hidden` boxes under it that step
@@ -183,6 +194,8 @@ export const LOOKS = ['wall', 'block', 'trim', 'red', 'blue', 'dark', 'rock', 'h
   'lining',
   // Plain white paint, as `trim` is plain yellow (Tidegate's tide gauges).
   'white'];
+/** The skies a map may name (`light.sky`), as the client's look/mood.rs has them (`named`). */
+export const SKIES = ['noon', 'desert', 'overcast', 'shower', 'rain', 'snow', 'frost'];
 /** sim::arms, by the names map.json uses. */
 export const WEAPONS = { ar: 'AR', br: 'BR', magnum: 'MAGNUM', sniper: 'SNIPER', shotgun: 'SHOTGUN', rocket: 'ROCKET', smg: 'SMG', sword: 'SWORD',
   carbine: 'CARBINE', beam_rifle: 'BEAM_RIFLE', ion_rifle: 'ION_RIFLE', ion_pistol: 'ION_PISTOL', shards: 'SHARDS',
@@ -377,7 +390,7 @@ export function compile(spec, where = 'map.json') {
   const swapLook = (l) => l.replace(/(?<![a-z])(red|blue)(?![a-z])/, (c) => (c === 'red' ? 'blue' : 'red'));
 
   const L0 = spec.light || {};
-  const light = { ev100: L0.ev100 ?? 0, sun: L0.sun ?? 1, fill: L0.fill ?? 1, lamps: [], floor: 255, sea: null };
+  const light = { ev100: L0.ev100 ?? 0, sun: L0.sun ?? 1, fill: L0.fill ?? 1, lamps: [], floor: 255, sea: null, sky: L0.sky ?? '' };
   if (L0.floor !== undefined) {
     if (!LOOKS.includes(L0.floor)) fail(`light.floor: no look "${L0.floor}"`);
     light.floor = LOOKS.indexOf(L0.floor);
@@ -386,6 +399,7 @@ export function compile(spec, where = 'map.json') {
     if (typeof L0.sea !== 'number' || !Number.isFinite(L0.sea)) fail('light.sea: the water\'s height, m');
     light.sea = L0.sea;
   }
+  if (L0.sky !== undefined && !SKIES.includes(L0.sky)) fail(`light.sky: no sky "${L0.sky}" (${SKIES.join(', ')})`);
   for (const [k, l] of (L0.lamps || []).entries()) {
     const what = `lamp ${k}`;
     if (!Array.isArray(l.at) || l.at.length !== 3) fail(`${what}: at is [x, z, y]`);
@@ -1538,7 +1552,7 @@ export function rust(m, src) {
   L.push(`    flags: &[${m.flags.map((f) => `[${f.map(lit).join(', ')}]`).join(', ')}],`);
   L.push(`    siege: &[${m.siege.map((f) => `[${f.map(lit).join(', ')}]`).join(', ')}],`);
   const lt = m.light;
-  if (lt.ev100 === 0 && lt.sun === 1 && lt.fill === 1 && !lt.lamps.length && lt.floor === 255 && lt.sea === null) L.push('    light: crate::map::LightDef::DAY,');
+  if (lt.ev100 === 0 && lt.sun === 1 && lt.fill === 1 && !lt.lamps.length && lt.floor === 255 && lt.sea === null && !lt.sky) L.push('    light: crate::map::LightDef::DAY,');
   else {
     L.push('    light: crate::map::LightDef {');
     L.push(`        ev100: ${lit(lt.ev100)},`);
@@ -1549,6 +1563,7 @@ export function rust(m, src) {
     L.push('        ],');
     L.push(`        floor: ${lt.floor},`);
     L.push(`        sea: ${lt.sea === null ? 'f32::NEG_INFINITY' : lit(lt.sea)},`);
+    L.push(`        sky: ${JSON.stringify(lt.sky)},`);
     L.push('    },');
   }
   L.push('};');

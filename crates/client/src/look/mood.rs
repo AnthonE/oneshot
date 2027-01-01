@@ -589,8 +589,29 @@ pub const INTERIOR: Mood = Mood {
     ..NOON
 };
 
-/// The mood of map `id` (`sim::maps::ALL`'s ids).
+/// The sky a map names (`light.sky` in its map.json), by the names
+/// tools/maps/compile.mjs has (`SKIES`). Pithead's blizzard is not one: its low
+/// sun is set to that map's own line between the sides.
+fn named(sky: &str) -> Option<Mood> {
+    Some(match sky {
+        "noon" => NOON,
+        "desert" => DESERT,
+        "overcast" => OVERCAST,
+        "shower" => SLACK_WATER,
+        "rain" => RAIN_DUSK,
+        "snow" => SNOW_DUSK,
+        "frost" => FROST,
+        _ => return None,
+    })
+}
+
+/// The mood of map `id` (`sim::maps::ALL`'s ids): the sky it names, or its
+/// own here.
 pub fn of(id: u8) -> Mood {
+    let def = sim::maps::ALL.iter().find(|d| d.id == id);
+    if let Some(sky) = def.and_then(|d| named(d.light.sky)) {
+        return sky;
+    }
     match id {
         0 => SNOW_DUSK,
         1 => RAIN_DUSK,
@@ -857,6 +878,17 @@ mod tests {
             // Across an 80 m sightline more than three fifths gets through.
             assert!((-m.fog_sigma() * 80.0).exp() > 0.6, "{}: the air", m.name);
             assert!(m.rain <= 0.4 && m.shade <= 0.5, "{}", m.name);
+        }
+    }
+
+    /// Every sky the map compiler lets a map name is one the client has.
+    #[test]
+    fn every_sky_a_map_can_name_is_here() {
+        let compiler = include_str!("../../../../tools/maps/compile.mjs");
+        let list = compiler.split("SKIES = [").nth(1).and_then(|s| s.split(']').next());
+        for sky in list.expect("its SKIES").split(',') {
+            let sky = sky.trim().trim_matches('\'');
+            assert!(named(sky).is_some(), "{sky}");
         }
     }
 

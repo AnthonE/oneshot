@@ -361,5 +361,6 @@ pub const DEF: Def = Def {
         ],
         floor: 255,
         sea: -60.0,
+        sky: "",
     },
 };
