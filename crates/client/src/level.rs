@@ -193,14 +193,16 @@ pub fn files(def: &sim::map::Def) -> Vec<std::path::PathBuf> {
         .filter_map(set_of)
         .collect();
     let (land, snow) = (Land::of(def), crate::look::mood::of(def.id).snow);
-    if def.terrain.is_some() {
+    if let Some(t) = &def.terrain {
         sets.extend(
             textures::layers(land == Land::Isle, snow)
                 .iter()
                 .map(|&l| textures::GROUND[l]),
         );
-        // Nothing grows on an island under snow.
-        if !snow || land == Land::Alpine {
+        // Nothing grows on an island under snow, nor on ground that is all
+        // under the void (decks over open water).
+        let dry = t.heights.iter().any(|&h| h as f32 / HEIGHT_Q > def.void);
+        if dry && (!snow || land == Land::Alpine) {
             files.push(textures::GRASS_CARD.into());
         }
     }
@@ -473,9 +475,10 @@ pub fn round_sides(r: f32) -> usize {
 }
 
 /// A round solid: its side smooth (a facet every 25 cm or so of its
-/// rim: [`round_sides`]), its top a disc; about its own middle, y from 0
-/// to `h`.
-fn round_mesh(r: f32, h: f32, tile: f32) -> Mesh {
+/// rim: [`round_sides`]), its top a disc, and its underside too if it is
+/// `up` off the ground (a kiln's roof, seen from inside); about its own
+/// middle, y from 0 to `h`.
+fn round_mesh(r: f32, h: f32, tile: f32, up: bool) -> Mesh {
     let n = round_sides(r);
     let mut f = Faces::default();
     let ring = |i: usize| {
@@ -495,19 +498,23 @@ fn round_mesh(r: f32, h: f32, tile: f32) -> Mesh {
         // Outward: bottom, top, next top; bottom, next top, next bottom.
         f.idx.extend_from_slice(&[a, a + 1, b + 1, a, b + 1, b]);
     }
-    // The top, a fan.
-    let mid = f.pos.len() as u32;
-    f.pos.push([0.0, h, 0.0]);
-    f.nor.push([0.0, 1.0, 0.0]);
-    f.uv.push([0.0, 0.0]);
-    for i in 0..=n {
-        let (c, s, _) = ring(i);
-        f.pos.push([c * r, h, s * r]);
-        f.nor.push([0.0, 1.0, 0.0]);
-        f.uv.push([c * r, s * r]);
-    }
-    for i in 0..n as u32 {
-        f.idx.extend_from_slice(&[mid, mid + 2 + i, mid + 1 + i]);
+    // The top, a fan, and the underside, wound the other way.
+    let under = up.then_some((0.0, -1.0));
+    for (y, ny) in core::iter::once((h, 1.0)).chain(under) {
+        let mid = f.pos.len() as u32;
+        f.pos.push([0.0, y, 0.0]);
+        f.nor.push([0.0, ny, 0.0]);
+        f.uv.push([0.0, 0.0]);
+        for i in 0..=n {
+            let (c, s, _) = ring(i);
+            f.pos.push([c * r, y, s * r]);
+            f.nor.push([0.0, ny, 0.0]);
+            f.uv.push([c * r, s * r]);
+        }
+        for i in mid + 1..=mid + n as u32 {
+            f.idx
+                .extend_from_slice(&if ny > 0.0 { [mid, i + 1, i] } else { [mid, i, i + 1] });
+        }
     }
     f.mesh(tile)
 }
@@ -1907,7 +1914,11 @@ pub fn build(
         };
         let (mesh, at) = match sol.shape {
             sim::solid::Shape::Round { x, z, r } => {
-                (round_mesh(r, sol.y1 - sol.y0, tile), Transform::from_xyz(x, sol.y0, z))
+                let up = sol.y0 > ground_at(x, z) + 0.1;
+                (
+                    round_mesh(r, sol.y1 - sol.y0, tile, up),
+                    Transform::from_xyz(x, sol.y0, z),
+                )
             }
             sim::solid::Shape::Turned { x, z, hx, hz, c, s } => {
                 let h = sol.y1 - sol.y0;
@@ -2469,12 +2480,13 @@ mod tests {
     use super::*;
 
     /// A ramp with its low end on its own base has sides of three corners:
-    /// they face out like the rest, whichever way it climbs.
+    /// they face out like the rest, whichever way it climbs. A round slab's
+    /// underside faces down.
     #[test]
-    fn a_ramps_faces_all_face_out() {
-        for dir in 0..4 {
-            let s = sim::solid::Solid::from_def(2, [-3.0, -5.0, 3.0, 5.0, dir as f32, 0.0, 0.0, 6.0]);
-            let m = ramp_mesh(&s, 1.0).expect("a ramp");
+    fn a_solids_faces_all_face_out() {
+        let ramp = |dir| sim::solid::Solid::from_def(2, [-3.0, -5.0, 3.0, 5.0, dir as f32, 0.0, 0.0, 6.0]);
+        let ramps = (0..4).map(|dir| ramp_mesh(&ramp(dir), 1.0).expect("a ramp"));
+        for (n, m) in ramps.chain([round_mesh(3.0, 1.0, 1.0, true)]).enumerate() {
             let read = |a| match m.attribute(a) {
                 Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.clone(),
                 _ => panic!("no such attribute"),
@@ -2484,7 +2496,7 @@ mod tests {
             for t in idx.chunks(3) {
                 let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(pos[t[k]]));
                 let faces = (b - a).cross(c - a).dot(Vec3::from(nor[t[0]]));
-                assert!(faces > -1e-6, "climbing way {dir}: {a} {b} {c}");
+                assert!(faces > -1e-6, "solid {n}: {a} {b} {c}");
             }
         }
     }
