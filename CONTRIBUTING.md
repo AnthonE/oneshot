@@ -35,10 +35,17 @@ merged. Elo Pros' board posts the prices too
 (`curl -s "https://elopros.com/api/munus?game=oneshot"`), but you don't have
 to claim or sign anything there.
 
-To keep your address off the PR, sign in at https://elopros.com/login.html
-with the GitHub that opened it, add your wallet there and write `linked`: the
-PR will only say that it was paid. No wallet yet? Write `none yet`, and we
-hold the money until you have one.
+To keep your address off the PR, write `private` on that line and send it as
+a [private report](https://github.com/AnthonE/oneshot/security/advisories/new)
+(the repository's Security and quality tab, Report a vulnerability) titled
+"Payout address". Only you and the maintainers see it, and the PR will only
+say that it was paid. Or make a new, empty address just for this: it says
+nothing about your other funds. No wallet yet? Write `none yet`, and we hold
+the money until you have one.
+
+We only pay an address sent by the GitHub account that opened the PR. We
+never ask you to connect a wallet, sign anything or pay a fee. Whoever does
+isn't us.
 
 ## Scope
 

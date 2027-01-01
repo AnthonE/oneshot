@@ -35,8 +35,9 @@ and the page says so.
 
 - **Once oneshot is listed on slop.cash:** the project's *Report privately*
   form, signed in with your GitHub.
-- **Until then:** GitHub's private vulnerability report on this repository
-  (Security, Report a vulnerability).
+- **Until then:** GitHub's
+  [private report](https://github.com/AnthonE/oneshot/security/advisories/new)
+  on this repository (Security and quality, Report a vulnerability).
 
 Never in a public issue, PR, comment or test name.
 
