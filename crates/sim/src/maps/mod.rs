@@ -12,12 +12,13 @@ pub mod overpass;
 pub mod pithead;
 pub mod proving_grounds;
 pub mod range;
+pub mod sunmill;
 pub mod tidegate;
 
 pub use crate::map::Def;
 
 /// Every map, in id order.
-pub const ALL: [&Def; 12] = [
+pub const ALL: [&Def; 13] = [
     &proving_grounds::DEF,
     &overpass::DEF,
     &cistern::DEF,
@@ -29,5 +30,6 @@ pub const ALL: [&Def; 12] = [
     &pithead::DEF,
     &icefall::DEF,
     &tidegate::DEF,
+    &sunmill::DEF,
     &bellglass::DEF,
 ];
