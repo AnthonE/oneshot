@@ -19,7 +19,7 @@ use crate::consts::{BODY_H, BODY_R, MAX_LAUNCHERS, STEP, TICK_HZ, VEH_H, VEH_HAL
 use crate::fmath::round;
 use crate::geom::V3;
 use crate::input::Input;
-use crate::map::Map;
+use crate::map::{Map, TEST_MAP};
 use crate::movement::{step, too_steep, Body};
 
 /// Not reachable.
@@ -122,7 +122,9 @@ pub struct Nav {
     siege0: usize,
 }
 
-static NAVS: [OnceLock<Option<Nav>>; 32] = [const { OnceLock::new() }; 32];
+/// By the map's id, one for each there can be: a map past the end had bots that
+/// found no way anywhere.
+static NAVS: [OnceLock<Option<Nav>>; TEST_MAP as usize] = [const { OnceLock::new() }; TEST_MAP as usize];
 
 impl Nav {
     /// The waypoints of `map` if it is one of the game's (by its id and
