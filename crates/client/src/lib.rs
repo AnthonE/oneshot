@@ -2411,6 +2411,8 @@ fn expose(
         set(&po, "code", p.code_text().into());
         set(&po, "n", (p.members().len() as u32).into());
         set(&po, "leads", p.leads().into());
+        // The map its private match is set to.
+        set(&po, "map", p.custom.map.into());
         let names = js_sys::Array::new();
         for m in p.members() {
             names.push(&JsValue::from_str(m.name.as_str()));

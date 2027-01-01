@@ -6,6 +6,8 @@
 // open mic) and the second plays its frames; the leader picks Free for all
 // on the title and presses PLAY, and both pages land in one match, each
 // naming the other. Screenshots of PARTY go to traces/party-*.png.
+//   node ci/party.mjs 12    the same in a private match, on the map with that
+//                           id, picked on the PARTY tab (a community map's)
 
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -19,6 +21,8 @@ const { chromium } = (() => {
   throw new Error('playwright not found: npm ci');
 })();
 
+/** The map of a private match, by id; null: a public one. */
+const on = process.argv[2] === undefined ? null : Number(process.argv[2]);
 const server = spawn('target/release/oneshot-server', [
   '--bind', '127.0.0.1:0', '--http', '127.0.0.1:0', '--web', 'crates/client/dist', '--passive-bots', '--all-modes',
 ], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -107,6 +111,12 @@ try {
   // The leader picks Free for all and presses PLAY: both go.
   await press(a, 'nav-play');
   await press(a, 'mode3');
+  if (on !== null) {
+    await press(a, 'nav-party');
+    await press(a, 'party-alone');
+    for (let i = 0; i < 40 && (await party(a)).map !== on; i++) await press(a, 'map-next');
+    await a.screenshot({ path: 'traces/party-map.png' });
+  }
   await press(a, 'go');
   const playing = async (p) => p.evaluate(() => (window.__oneshot?.connected && window.__oneshot.screen === 'playing'
     ? window.__oneshot.names : null));
@@ -119,6 +129,10 @@ try {
     return x?.includes('bravo') && y?.includes('alpha') ? x : null;
   }, 60000).catch(() => null);
   checks.push([`one match: each page names the other (${(seen ?? na).join(', ')})`, !!seen]);
+  if (on !== null) {
+    const maps = [await a.evaluate(() => window.__oneshot.map), await b.evaluate(() => window.__oneshot.map)];
+    checks.push([`the private match is on map ${on} (${maps.join(', ')})`, maps.every((m) => m === on)]);
+  }
   const still = await party(b);
   checks.push(['the party stays up through the match', still.connected && still.n === 2]);
 } catch (e) {

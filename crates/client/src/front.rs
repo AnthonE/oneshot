@@ -923,6 +923,17 @@ fn rows(scroll: f32) -> impl Bundle {
     )
 }
 
+/// A tab's own rows inside [`rows`], which scrolls them: a list that
+/// scrolled by itself in there went back to its top with every press.
+fn column() -> Node {
+    Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(7.0),
+        flex_shrink: 0.0,
+        ..default()
+    }
+}
+
 /// The foot of a panel: the status line and PLAY.
 fn play_foot(p: &mut ChildSpawnerCommands, front: &Front, party: &PartyView, knocking: bool) {
     p.spawn((
@@ -1929,9 +1940,14 @@ fn playing_words(p: u8) -> String {
     }
 }
 
-/// The maps a private match of `mode` can be on, in MAP's order: ours, then
-/// the community's. The server swaps one without the flags or the
-/// generators the mode needs for a pick of its own.
+/// Whether map `d` is made for `mode`.
+fn made_for(d: &sim::map::Def, mode: u8) -> bool {
+    !d.practice && d.suits(proto::rotation(mode))
+}
+
+/// The maps a private match of `mode` can be on, in MAP's order: those made
+/// for it first, ours before the community's. One without the flags or the
+/// generators the mode needs isn't there: the server would pick another.
 fn private_maps(mode: u8) -> Vec<&'static sim::map::Def> {
     let can = |d: &&'static sim::map::Def| match mode {
         proto::MODE_CTF => d.flags.len() == 2,
@@ -1939,7 +1955,7 @@ fn private_maps(mode: u8) -> Vec<&'static sim::map::Def> {
         _ => true,
     };
     let mut maps: Vec<_> = sim::maps::ALL.into_iter().filter(can).collect();
-    maps.sort_by_key(|d| d.community);
+    maps.sort_by_key(|d| (!made_for(d, mode), d.community));
     maps
 }
 
@@ -1954,7 +1970,7 @@ fn map_words(d: &sim::map::Def) -> String {
     if d.practice {
         return "every gun on a pad, to try them".into();
     }
-    let suits = LISTED.into_iter().filter(|&m| d.suits(proto::rotation(m)));
+    let suits = LISTED.into_iter().filter(|&m| made_for(d, m));
     let modes = suits.map(proto::mode_name).collect::<Vec<_>>().join(", ");
     let by = (!d.by.is_empty()).then(|| format!("by {}", d.by));
     let made = (!modes.is_empty()).then(|| format!("made for {modes}"));
@@ -1965,7 +1981,7 @@ fn map_words(d: &sim::map::Def) -> String {
 /// `mode` is the one picked. `streamer`: streamer mode, which keeps the code
 /// off the screen (dots) until SHOW (`peek`); the links still copy.
 fn party_panel(body: &mut ChildSpawnerCommands, party: &PartyView, mode: u8, streamer: bool, peek: bool) {
-    body.spawn(rows(0.0)).with_children(|p| {
+    body.spawn(column()).with_children(|p| {
         let Some(info) = party.party.as_ref() else {
             p.spawn(ui::group("PARTY"));
             p.spawn(ui::label("Getting your party ready...", 13.0, ui::DIM));
@@ -2113,7 +2129,7 @@ fn party_panel(body: &mut ChildSpawnerCommands, party: &PartyView, mode: u8, str
         let alone = if party.alone { "ON" } else { "OFF" };
         p.spawn(line_row()).with_children(|r| {
             r.spawn(grow())
-                .with_child(ui::strong("PARTY ALONE · BOTS FILL THE REST", 12.0, ui::TEXT_COLOR));
+                .with_child(ui::strong("PRIVATE MATCH · BOTS FILL THE REST", 12.0, ui::TEXT_COLOR));
             r.spawn((chip(44.0), Hit::Alone, Tag("party-alone")))
                 .with_child(chip_label(alone));
         });
@@ -2148,12 +2164,15 @@ fn party_panel(body: &mut ChildSpawnerCommands, party: &PartyView, mode: u8, str
                         ..default()
                     })
                     .with_child(ui::strong(word, 12.5, ui::TEXT_COLOR));
-                    let next = ["map-next", "score-next", "clock-next"][k as usize];
-                    r.spawn((ui::stepper(), Hit::Custom(k, 1), Tag(next)))
-                        .with_child(ui::strong(">", 14.0, ui::TEXT_COLOR));
+                    let mut next = r.spawn((ui::stepper(), Hit::Custom(k, 1)));
+                    next.with_child(ui::strong(">", 14.0, ui::TEXT_COLOR));
+                    if k == 0 {
+                        next.insert(Tag("map-next"));
+                    }
                 });
                 if let Some(d) = on.filter(|_| k == 0) {
-                    p.spawn(ui::label(map_words(d), 10.5, ui::FAINT));
+                    let ink = if made_for(d, mode) { ui::FAINT } else { ui::MARK };
+                    p.spawn(ui::label(map_words(d), 10.5, ink));
                 }
             }
         }
@@ -2223,7 +2242,7 @@ fn party_panel(body: &mut ChildSpawnerCommands, party: &PartyView, mode: u8, str
 /// (`challenges.rs`), with our progress once we're signed in.
 fn challenges_panel(body: &mut ChildSpawnerCommands, ch: &crate::challenges::Challenges, signin: &SignIn) {
     use crate::challenges::{left_words, progress_words};
-    body.spawn(rows(0.0)).with_children(|p| {
+    body.spawn(column()).with_children(|p| {
         let Some(v) = &ch.view else {
             p.spawn(ui::group("CHALLENGES"));
             p.spawn(ui::label(
@@ -2290,7 +2309,7 @@ fn challenges_panel(body: &mut ChildSpawnerCommands, ch: &crate::challenges::Cha
 }
 
 fn friends_panel(body: &mut ChildSpawnerCommands, party: &PartyView, signin: &SignIn) {
-    body.spawn(rows(0.0)).with_children(|p| {
+    body.spawn(column()).with_children(|p| {
         let here = party.friends.iter().filter(|f| f.at >= pp::AT_HERE).count();
         p.spawn(ui::group(&if party.friends.is_empty() {
             "FRIENDS".to_string()
