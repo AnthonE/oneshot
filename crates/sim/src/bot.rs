@@ -367,8 +367,13 @@ pub fn plan(w: &World, side: usize) -> [Job; MAX_FIGHTERS] {
     let thief = held(side).filter(|&c| w.fighters[c].active());
     let theirs_at = w.map.flags.map(|b| b[side ^ 1]);
 
+    let pickup = carrier
+        .filter(|&c| free[c] && w.fighters[c].riding().is_none())
+        .map(|c| w.fighters[c].body.pos);
+    let mut nearest = FETCH_M;
+    let mut fetching = None;
+
     // Whoever rides stays in: drivers drive, riders ride.
-    let mut fetching = 255u8;
     for (i, v) in w.vehicles.iter().enumerate() {
         if !v.active {
             continue;
@@ -384,17 +389,17 @@ pub fn plan(w: &World, side: usize) -> [Job; MAX_FIGHTERS] {
                 thief.map_or(Trip::Roam, |e| Trip::Hunt(e as u8))
             } else if rider.is_some() && rider == carrier {
                 Trip::Home
-            } else if let Some(c) = carrier.filter(|&c| {
-                let f = &w.fighters[c];
-                f.riding().is_none()
-                    && rider.is_none()
-                    && v.kind == TRUCK
-                    && (f.body.pos - v.pos).flat().len() < FETCH_M
-            }) {
-                if fetching == 255 {
-                    fetching = i as u8;
+            } else if let Some(distance) = pickup
+                .filter(|_| rider.is_none())
+                .map(|at| (at - v.pos).flat().len())
+                .filter(|&distance| distance < FETCH_M)
+            {
+                // Keep the other pickup drivers on patrol. Only an empty seat can take the flag.
+                if distance < nearest && v.seats[PASSENGER] == 0 && v.health * BAIL_HEALTH >= v.spec().health {
+                    nearest = distance;
+                    fetching = Some((i as u8, d));
                 }
-                Trip::Fetch(c as u8)
+                Trip::Roam
             } else if let Some(e) = thief {
                 Trip::Hunt(e as u8)
             } else if carrier.is_some() {
@@ -415,7 +420,12 @@ pub fn plan(w: &World, side: usize) -> [Job; MAX_FIGHTERS] {
     }
     if let Some(c) = carrier.filter(|&c| free[c]) {
         free[c] = false;
-        jobs[c] = Job::Carry(fetching);
+        if let Some((i, d)) = fetching {
+            jobs[d] = Job::Drive(i, Trip::Fetch(c as u8), false);
+            jobs[c] = Job::Carry(i);
+        } else {
+            jobs[c] = Job::Carry(255);
+        }
     }
     let left = |free: &[bool; MAX_FIGHTERS]| free.iter().filter(|&&f| f).count();
     // The enemy carrying ours: all but two after them.

@@ -7,7 +7,7 @@
 //! alone (no touch return); a respawn longer than Slayer's; sudden death;
 //! and bots that play it on every map with flags.
 
-use sim::bot::{bot_match_on, Bot};
+use sim::bot::{bot_match_on, plan, Bot, Job, Trip};
 use sim::consts::*;
 use sim::events::Kind as Ev;
 use sim::geom::V3;
@@ -255,6 +255,41 @@ fn a_carrier_rides_never_drives_and_scores_from_the_seat() {
     tap(&mut w, 1, USE);
     assert_eq!(w.fighters[1].riding(), None);
     assert!(w.fighters[1].flag);
+}
+
+#[test]
+fn only_the_nearer_truck_picks_up_the_carrier() {
+    let mut w = World::new(sim::map::by_id(3).unwrap(), Rules::big_ctf(), 1, (5, 6));
+    for s in [0, 1, 2, 4] {
+        w.seat(s, (s & 1) as u8);
+    }
+    while w.phase == Phase::Countdown {
+        idle(&mut w);
+    }
+    for (s, i) in [(2, 1), (4, 3)] {
+        let v = &w.vehicles[i];
+        w.fighters[s].body.pos = v.pos + v.axes().1 * 2.5;
+        tap(&mut w, s, USE);
+    }
+    let [red, blue] = w.map.flags.unwrap();
+    take(&mut w, 0, blue);
+    take(&mut w, 1, red);
+
+    // Both trucks are in range on Dry Fork, but the carrier is beside the second.
+    let v = &w.vehicles[3];
+    w.fighters[0].body.pos = v.pos + v.axes().1 * 2.5;
+    w.flags[1].pos = w.fighters[0].body.pos;
+    let jobs = plan(&w, 0);
+    assert_eq!(jobs[0], Job::Carry(3));
+    assert_eq!(jobs[4], Job::Drive(3, Trip::Fetch(0), false));
+    assert_eq!(jobs[2], Job::Drive(1, Trip::Roam, false));
+
+    let mut inputs = [Input::default(); MAX_FIGHTERS];
+    inputs[0] = Bot::new(1, 0, BOT_SKILL).think(&w, 0);
+    w.step(&inputs, &NO_LAG);
+    assert_eq!(w.fighters[0].riding(), Some((3, PASSENGER)));
+    assert!(w.fighters[0].flag);
+    assert_eq!(plan(&w, 0)[4], Job::Drive(3, Trip::Home, false));
 }
 
 #[test]
