@@ -258,7 +258,7 @@ fn a_carrier_rides_never_drives_and_scores_from_the_seat() {
 }
 
 #[test]
-fn only_the_nearer_truck_picks_up_the_carrier() {
+fn the_carrier_goes_to_the_nearer_truck() {
     let mut w = World::new(sim::map::by_id(3).unwrap(), Rules::big_ctf(), 1, (5, 6));
     for s in [0, 1, 2, 4] {
         w.seat(s, (s & 1) as u8);
@@ -282,7 +282,8 @@ fn only_the_nearer_truck_picks_up_the_carrier() {
     let jobs = plan(&w, 0);
     assert_eq!(jobs[0], Job::Carry(3));
     assert_eq!(jobs[4], Job::Drive(3, Trip::Fetch(0), false));
-    assert_eq!(jobs[2], Job::Drive(1, Trip::Roam, false));
+    // The other comes too: the nearer may have a person at its wheel.
+    assert_eq!(jobs[2], Job::Drive(1, Trip::Fetch(0), false));
 
     let mut inputs = [Input::default(); MAX_FIGHTERS];
     inputs[0] = Bot::new(1, 0, BOT_SKILL).think(&w, 0);
@@ -290,6 +291,61 @@ fn only_the_nearer_truck_picks_up_the_carrier() {
     assert_eq!(w.fighters[0].riding(), Some((3, PASSENGER)));
     assert!(w.fighters[0].flag);
     assert_eq!(plan(&w, 0)[4], Job::Drive(3, Trip::Home, false));
+}
+
+#[test]
+fn a_carrier_let_off_by_home_walks_in() {
+    let mut w = World::new(sim::map::by_id(3).unwrap(), Rules::ctf(), 1, (5, 6));
+    for s in [0, 1, 2] {
+        w.seat(s, (s & 1) as u8);
+    }
+    while w.phase == Phase::Countdown {
+        idle(&mut w);
+    }
+    let [_, blue] = w.map.flags.unwrap();
+    take(&mut w, 0, blue);
+    // Both in red's truck, stopped where it starts, 34 m from its base.
+    for s in [2, 0] {
+        w.fighters[s].body.pos = w.vehicles[0].pos + w.vehicles[0].axes().1 * 2.5;
+        tap(&mut w, s, USE);
+    }
+    assert_eq!(w.fighters[0].riding(), Some((0, PASSENGER)));
+    let mut bots = [0, 2].map(|s| (s, Bot::new(1, s, BOT_SKILL)));
+    let (mut out, mut back) = (0, 0);
+    while w.score[0] == 0 && w.tick < 60 * TICK_HZ {
+        let mut inputs = [Input::default(); MAX_FIGHTERS];
+        for (s, b) in bots.iter_mut() {
+            inputs[*s] = b.think(&w, *s);
+        }
+        w.step(&inputs, &NO_LAG);
+        for e in w.events.as_slice().iter().filter(|e| e.kind == Ev::Ride && e.a == 0) {
+            out += (e.c != 0) as u32;
+            back += (e.c == 0) as u32;
+        }
+    }
+    assert_eq!((w.score[0], out, back), (1, 1, 0));
+}
+
+#[test]
+fn a_carrier_gets_round_a_post() {
+    let mut w = World::new(sim::map::by_id(5).unwrap(), Rules::ctf(), 1, (5, 6));
+    for s in 0..2 {
+        w.seat(s, s as u8);
+    }
+    while w.phase == Phase::Countdown {
+        idle(&mut w);
+    }
+    let [red, _] = w.map.flags.unwrap();
+    take(&mut w, 1, red);
+    // Headed home dead centre at one under Bulkhead's walkway.
+    w.fighters[1].body.pos = V3::new(12.5, 0.0, 0.0);
+    let mut bot = Bot::new(1, 1, BOT_SKILL);
+    for _ in 0..10 * TICK_HZ {
+        let mut inputs = [Input::default(); MAX_FIGHTERS];
+        inputs[1] = bot.think(&w, 1);
+        w.step(&inputs, &NO_LAG);
+    }
+    assert_eq!(w.score[1], 1);
 }
 
 #[test]

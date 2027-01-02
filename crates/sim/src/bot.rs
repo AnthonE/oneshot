@@ -347,6 +347,15 @@ const EDGE_DROP: f32 = 1.0;
 const H: f32 = core::f32::consts::FRAC_1_SQRT_2;
 const EDGE_TURNS: [(f32, f32); 6] = [(H, H), (-H, H), (1.0, 0.0), (-1.0, 0.0), (H, -H), (-H, -H)];
 
+/// Whether `side`'s carrier, on foot at `at`, is as near home as a vehicle
+/// lets a bot off ([`DROP_M`]): it walks the rest, or it would get in and
+/// out of it there for good.
+fn walks_in(w: &World, side: usize, at: V3) -> bool {
+    w.map
+        .flags
+        .is_some_and(|b| (at - b[side]).flat().len() < DROP_M + ENTER_R)
+}
+
 /// Its side's plan: every seat's job ([`Job`]), the side's bots and people
 /// alike (a person's is what it would be asked, and they do as they
 /// please). A pure function of the world, so every bot of the side makes
@@ -369,9 +378,11 @@ pub fn plan(w: &World, side: usize) -> [Job; MAX_FIGHTERS] {
 
     let pickup = carrier
         .filter(|&c| free[c] && w.fighters[c].riding().is_none())
-        .map(|c| w.fighters[c].body.pos);
+        .map(|c| (c, w.fighters[c].body.pos))
+        // By home with ours gone too, a truck does more after who has it.
+        .filter(|&(_, at)| thief.is_none() || !walks_in(w, side, at));
     let mut nearest = FETCH_M;
-    let mut fetching = None;
+    let mut fetching = 255u8;
 
     // Whoever rides stays in: drivers drive, riders ride.
     for (i, v) in w.vehicles.iter().enumerate() {
@@ -389,17 +400,18 @@ pub fn plan(w: &World, side: usize) -> [Job; MAX_FIGHTERS] {
                 thief.map_or(Trip::Roam, |e| Trip::Hunt(e as u8))
             } else if rider.is_some() && rider == carrier {
                 Trip::Home
-            } else if let Some(distance) = pickup
-                .filter(|_| rider.is_none())
-                .map(|at| (at - v.pos).flat().len())
-                .filter(|&distance| distance < FETCH_M)
+            } else if let Some((c, distance)) = pickup
+                .filter(|_| v.seats[PASSENGER] == 0 && v.health * BAIL_HEALTH >= v.spec().health)
+                .map(|(c, at)| (c, (at - v.pos).flat().len()))
+                .filter(|&(_, distance)| distance < FETCH_M)
             {
-                // Keep the other pickup drivers on patrol. Only an empty seat can take the flag.
-                if distance < nearest && v.seats[PASSENGER] == 0 && v.health * BAIL_HEALTH >= v.spec().health {
+                // Everyone near comes: the nearest may be a person's, who
+                // needn't. The carrier goes to the nearest.
+                if distance < nearest {
                     nearest = distance;
-                    fetching = Some((i as u8, d));
+                    fetching = i as u8;
                 }
-                Trip::Roam
+                Trip::Fetch(c as u8)
             } else if let Some(e) = thief {
                 Trip::Hunt(e as u8)
             } else if carrier.is_some() {
@@ -420,12 +432,7 @@ pub fn plan(w: &World, side: usize) -> [Job; MAX_FIGHTERS] {
     }
     if let Some(c) = carrier.filter(|&c| free[c]) {
         free[c] = false;
-        if let Some((i, d)) = fetching {
-            jobs[d] = Job::Drive(i, Trip::Fetch(c as u8), false);
-            jobs[c] = Job::Carry(i);
-        } else {
-            jobs[c] = Job::Carry(255);
-        }
+        jobs[c] = Job::Carry(fetching);
     }
     let left = |free: &[bool; MAX_FIGHTERS]| free.iter().filter(|&&f| f).count();
     // The enemy carrying ours: all but two after them.
@@ -1651,6 +1658,10 @@ impl Bot {
             } else {
                 plan(w, side)[slot]
             };
+            // A turn aside it was making for another job isn't a carrier's.
+            if matches!(new, Job::Carry(_)) && !matches!(self.job, Job::Carry(_)) {
+                self.detour = 0;
+            }
             self.job = new;
             self.job_tick = w.tick;
         }
@@ -1813,29 +1824,7 @@ impl Bot {
             }
         }
         if !fighting {
-            // Pushing at a wall and going nowhere: a second along it, and
-            // the way found afresh.
-            if !there && me.body.grounded && me.body.vel.flat().len() < 0.5 {
-                self.foot_stuck = self.foot_stuck.saturating_add(1);
-            } else {
-                self.foot_stuck = 0;
-            }
-            if self.foot_stuck as u32 > TICK_HZ / 2 {
-                self.foot_stuck = 0;
-                self.detour = TICK_HZ as u16;
-                self.goal_for = 0;
-                self.strafe = -self.strafe;
-                self.way = u16::MAX;
-                if self.unit() < 0.5 {
-                    inp.buttons |= JUMP;
-                }
-            }
-            let detour = if self.detour > 0 {
-                self.detour -= 1;
-                self.strafe as f32 * 0.25
-            } else {
-                0.0
-            };
+            let detour = self.turn_off(me, !there, &mut inp);
             if there {
                 let watch = self.watch(w, slot);
                 self.hold(me, watch, &mut inp);
@@ -1922,6 +1911,32 @@ impl Bot {
         self.wob.1 = self.wob.1 * 0.98 + (self.unit() - 0.5) * AIM_WOB * 0.5 * rough;
     }
 
+    /// On foot and `walking`, but pushing at a wall and going nowhere: a
+    /// second along it, and the way found afresh. How far to turn from the
+    /// way, in turns.
+    fn turn_off(&mut self, me: &Fighter, walking: bool, inp: &mut Input) -> f32 {
+        if walking && me.body.grounded && me.body.vel.flat().len() < 0.5 {
+            self.foot_stuck = self.foot_stuck.saturating_add(1);
+        } else {
+            self.foot_stuck = 0;
+        }
+        if self.foot_stuck as u32 > TICK_HZ / 2 {
+            self.foot_stuck = 0;
+            self.detour = TICK_HZ as u16;
+            self.goal_for = 0;
+            self.strafe = -self.strafe;
+            self.way = u16::MAX;
+            if self.unit() < 0.5 {
+                inp.buttons |= JUMP;
+            }
+        }
+        if self.detour == 0 {
+            return 0.0;
+        }
+        self.detour -= 1;
+        self.strafe as f32 * 0.25
+    }
+
     /// The carrier, on foot: home by the waypoints (to the vehicle coming
     /// for it, if one has come near), and there it waits for its own flag
     /// to be home; a swing at whoever is in its way.
@@ -1930,7 +1945,10 @@ impl Bot {
         let ride = match self.job {
             Job::Carry(i) if (i as usize) < MAX_VEHICLES => {
                 let v = &w.vehicles[i as usize];
-                let ready = v.active && v.driver().is_some() && v.seats[PASSENGER] == 0;
+                let ready = v.active
+                    && v.driver().is_some()
+                    && v.seats[PASSENGER] == 0
+                    && !walks_in(w, me.team as usize & 1, me.body.pos);
                 (ready && (v.pos - me.body.pos).flat().len() < CREW_M).then_some(v.pos)
             }
             _ => None,
@@ -1945,7 +1963,8 @@ impl Bot {
             None => self.goal_of(w, slot, look),
         };
         let to_goal = (goal.at - me.body.pos).flat();
-        if ride.is_some_and(|at| (at - me.body.pos).flat().len() < ENTER_R - 0.4) {
+        // Met head on, its hull stops a body 3.2 m from its middle.
+        if ride.is_some_and(|at| (at - me.body.pos).flat().len() < ENTER_R - 0.2) {
             Self::tap_use(&mut inp, me.last_buttons);
         }
         if look || self.steer == V3::ZERO {
@@ -1966,19 +1985,10 @@ impl Bot {
         if to.len() < 0.3 {
             return inp;
         }
-        inp.yaw = rad_to_yaw(turns(to) * core::f32::consts::TAU);
+        let detour = self.turn_off(me, true, &mut inp);
+        inp.yaw = rad_to_yaw((turns(to) + detour) * core::f32::consts::TAU);
         inp.pitch = 0;
         inp.mz = 127;
-        if me.body.grounded && me.body.vel.flat().len() < 0.5 {
-            self.foot_stuck = self.foot_stuck.saturating_add(1);
-            if self.foot_stuck as u32 > TICK_HZ / 2 {
-                self.foot_stuck = 0;
-                self.way = u16::MAX;
-                inp.buttons |= JUMP;
-            }
-        } else {
-            self.foot_stuck = 0;
-        }
         if self.unit() < 0.01 {
             inp.buttons |= JUMP;
         }
