@@ -26,8 +26,9 @@ Either way your name is under the map's on its loading screen (`by` in its
 deposit address) on the PR's `Wallet:` line:
 
 - a **Solana** address is paid in **USDC**;
-- a **0x** address is paid in **ELO** on Robinhood Chain, at the pool's price
-  on the day it is paid.
+- a **0x** address is paid in **USDG** on Robinhood Chain.
+
+Both are dollars: a $2 PR is 2 USDC or 2 USDG.
 
 There is nothing else to submit. A person pays by hand within 7 days of the
 merge and links the payment on the PR. Nothing is owed until the work is
