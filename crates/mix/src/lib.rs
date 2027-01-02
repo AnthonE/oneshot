@@ -394,9 +394,26 @@ fn step_of(src_rate: f32, rate: f32, out_rate: f32) -> f32 {
     (src_rate / out_rate * rate).clamp(0.05, 8.0)
 }
 
+/// Converts a one-pole low-pass coefficient computed at [`RATE`] so its
+/// corner frequency stays the same at `out_rate`.
+fn lp_of(lp: f32, out_rate: f32) -> f32 {
+    if out_rate == RATE as f32 || !lp.is_finite() {
+        return lp;
+    }
+    if lp <= 0.0 {
+        return 0.0;
+    }
+    if lp >= 1.0 {
+        return 1.0;
+    }
+    let a = -((-f64::from(lp)).ln_1p() * (RATE as f64 / f64::from(out_rate))).exp_m1();
+    (a as f32).clamp(0.0, 1.0)
+}
+
 impl Engine {
-    /// The output runs at `hz`, not [`RATE`]: a clip's pitch and a delay's
-    /// length stay what they are. Before anything plays.
+    /// The output runs at `hz`, not [`RATE`]: a clip's pitch, a delay's
+    /// length and its low-pass corner stay what they are. Before anything
+    /// plays.
     pub fn set_rate(&mut self, hz: u32) {
         if hz > 0 {
             self.out_rate = hz as f32;
@@ -483,7 +500,7 @@ impl Engine {
                     frac: 0.0,
                     l: at.l,
                     r: at.r,
-                    lp: at.lp,
+                    lp: lp_of(at.lp, self.out_rate),
                     y: 0.0,
                     // Frames at RATE, as the game counts them.
                     wait: (delay as f64 * self.out_rate as f64 / RATE as f64) as u32,
@@ -502,7 +519,12 @@ impl Engine {
                     return;
                 };
                 if let Some(h) = self.held.get_mut(slot as usize) {
-                    let to = [at.l, at.r, step_of(clip.rate as f32, at.rate, self.out_rate), at.lp];
+                    let to = [
+                        at.l,
+                        at.r,
+                        step_of(clip.rate as f32, at.rate, self.out_rate),
+                        lp_of(at.lp, self.out_rate),
+                    ];
                     // The loop already there plays on, eased to where it is
                     // wanted (back up, if it was stopping): never a cut.
                     if h.pcm.as_ref().is_some_and(|p| Arc::ptr_eq(p, &clip.pcm)) {
@@ -529,7 +551,12 @@ impl Engine {
                     if let Some((_, want)) = &mut h.waiting {
                         *want = at;
                     } else if h.pcm.is_some() && !h.stopping {
-                        h.to = [at.l, at.r, step_of(h.src_rate, at.rate, self.out_rate), at.lp];
+                        h.to = [
+                            at.l,
+                            at.r,
+                            step_of(h.src_rate, at.rate, self.out_rate),
+                            lp_of(at.lp, self.out_rate),
+                        ];
                     }
                 }
             }
@@ -961,5 +988,150 @@ mod tests {
         b.render(&mut y);
         b.render(&mut y);
         assert_eq!(b.stats().held, 0);
+    }
+
+    /// When the output runs at another sample rate, a low-pass coefficient
+    /// from [`lp_coeff`] keeps the same corner frequency across one-shots,
+    /// loops, moves and pending loops, while 48 kHz and bypass (`1.0`) stay
+    /// unchanged.
+    #[test]
+    fn low_pass_corner_holds_across_output_rates() {
+        let corner = 900.0f32;
+        let lp = lp_coeff(corner);
+        assert_eq!(lp_of(lp, RATE as f32), lp);
+        assert_eq!(lp_of(1.0, 96_000.0), 1.0);
+        assert_eq!(lp_of(0.0, 44_100.0), 0.0);
+        assert_eq!(lp_of(-0.5, 44_100.0), 0.0);
+        assert_eq!(lp_of(1.5, 44_100.0), 1.0);
+
+        // Constant step clip: after one sample from y = 0, out[0] = x * a
+        // (for Hold/Pending, gain ramps linearly from 0 by 1/BLOCK on sample 0).
+        let step_clip = |rate| Clip {
+            pcm: vec![8191i16; 2048].into(),
+            rate,
+        };
+        let x0 = 8191.0 * PCM;
+        let at = Place {
+            l: 1.0,
+            r: 0.0,
+            rate: 1.0,
+            lp,
+        };
+
+        for hz in [32_000u32, 44_100, 48_000, 88_200, 96_000, 192_000] {
+            let check_pole = |a: f32, label: &str| {
+                let pole = -(hz as f64) * (-f64::from(a)).ln_1p() / core::f64::consts::TAU;
+                assert!(
+                    (pole - f64::from(corner)).abs() < 0.05,
+                    "{label} at {hz} Hz: expected ~{corner} Hz, got {pole:.3} Hz (a={a})"
+                );
+            };
+
+            // 1. One-shot Play (including mismatched source clip rate).
+            for src_rate in [hz, 22_050] {
+                let mut e = Engine::default();
+                e.set_rate(hz);
+                e.apply(Cmd::Install {
+                    id: TONE,
+                    clip: step_clip(src_rate),
+                });
+                e.apply(Cmd::Play {
+                    clip: TONE,
+                    at,
+                    delay: 0,
+                });
+                let mut b = [0.0; BLOCK * 2];
+                e.render(&mut b);
+                check_pole(b[0] / x0, "play");
+            }
+
+            // 2. Held loop started directly.
+            let mut e = Engine::default();
+            e.set_rate(hz);
+            e.apply(Cmd::Install {
+                id: TONE,
+                clip: step_clip(hz),
+            });
+            e.apply(Cmd::Hold {
+                slot: 0,
+                clip: TONE,
+                at,
+            });
+            let mut b = [0.0; BLOCK * 2];
+            e.render(&mut b);
+            check_pole(b[0] * BLOCK as f32 / x0, "hold");
+
+            // 3. Held loop moved from open (1.0) to filtered after a silent lead-in.
+            let mut moved_pcm = vec![0i16; 2048];
+            moved_pcm[2 * BLOCK..].fill(8191);
+            let mut e = Engine::default();
+            e.set_rate(hz);
+            e.apply(Cmd::Install {
+                id: TONE,
+                clip: Clip {
+                    pcm: moved_pcm.into(),
+                    rate: hz,
+                },
+            });
+            e.apply(Cmd::Hold {
+                slot: 0,
+                clip: TONE,
+                at: Place {
+                    l: 1.0,
+                    r: 0.0,
+                    rate: 1.0,
+                    lp: 1.0,
+                },
+            });
+            let mut b = [0.0; BLOCK * 2];
+            e.render(&mut b);
+            e.apply(Cmd::Move { slot: 0, at });
+            e.render(&mut b);
+            e.render(&mut b);
+            check_pole(b[0] / x0, "move");
+
+            // 4. Held loop requested and moved before clip install (browser decode path).
+            let mut e = Engine::default();
+            e.set_rate(hz);
+            e.apply(Cmd::Hold {
+                slot: 0,
+                clip: TONE,
+                at: Place {
+                    l: 1.0,
+                    r: 0.0,
+                    rate: 1.0,
+                    lp: 1.0,
+                },
+            });
+            e.apply(Cmd::Move { slot: 0, at });
+            e.apply(Cmd::Install {
+                id: TONE,
+                clip: step_clip(96_000),
+            });
+            let mut b = [0.0; BLOCK * 2];
+            e.render(&mut b);
+            check_pole(b[0] * BLOCK as f32 / x0, "pending");
+
+            // 5. Unfiltered bypass stays exact 1.0 at every output rate.
+            let mut e = Engine::default();
+            e.set_rate(hz);
+            e.apply(Cmd::Install {
+                id: TONE,
+                clip: step_clip(hz),
+            });
+            e.apply(Cmd::Play {
+                clip: TONE,
+                at: Place {
+                    l: 1.0,
+                    r: 0.0,
+                    rate: 1.0,
+                    lp: 1.0,
+                },
+                delay: 0,
+            });
+            let mut b = [0.0; BLOCK * 2];
+            e.render(&mut b);
+            assert_eq!(b[0] / x0, 1.0);
+        }
     }
 }
