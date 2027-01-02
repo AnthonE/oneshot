@@ -371,6 +371,37 @@ fn time_runs_out_with_a_flag_away_and_it_is_sudden_death() {
 }
 
 #[test]
+fn either_team_scores_when_its_flag_returns_on_the_last_tick() {
+    let bases = [RED, BLUE];
+    for s in 0..2 {
+        let mut w = world();
+        take(&mut w, s, bases[s ^ 1]);
+        w.fighters[s].body.pos = bases[s];
+        w.flags[s] = sim::world::Flag {
+            state: FLAG_DOWN,
+            pos: V3::ZERO,
+            home_in: 2,
+            ..Default::default()
+        };
+        w.clock = 0;
+        w.overtime = ticks(SUDDEN_DEATH_MS) - 1;
+
+        assert!(idle(&mut w).is_empty());
+        assert_eq!(w.score, [0; MAX_FIGHTERS]);
+        assert_eq!(w.flags[s].home_in, 1);
+        assert_eq!(w.phase, Phase::Playing);
+
+        let team = s as u8;
+        assert_eq!(idle(&mut w), vec![(2, NO_WINNER, team), (3, team, team ^ 1)]);
+        assert!(w.flags.iter().all(|f| f.state == FLAG_HOME));
+        assert_eq!(w.score[s], 1);
+        assert_eq!(w.score[s ^ 1], 0);
+        assert_eq!(w.phase, Phase::Over);
+        assert_eq!(w.winner, team);
+    }
+}
+
+#[test]
 fn kills_dont_score_and_three_captures_win() {
     let mut w = world();
     for n in 1..=3 {

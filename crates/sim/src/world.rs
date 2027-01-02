@@ -2868,46 +2868,48 @@ impl World {
         let Some(bases) = self.map.flags.filter(|_| self.rules.ctf && self.rules.teams) else {
             return;
         };
+        // Settle both returns before either team can score this tick.
+        for t in 0..2 {
+            if self.flags[t].state != FLAG_DOWN {
+                continue;
+            }
+            if self.flags[t].flying {
+                self.fly_flag(t);
+            }
+            let fl = self.flags[t];
+            // Out of the world, home.
+            if fl.pos.y < self.map.void {
+                self.flag_home(t, NO_WINNER);
+                continue;
+            }
+            let left = fl.home_in.saturating_sub(1);
+            self.flags[t].home_in = left;
+            if left == 0 {
+                self.flag_home(t, NO_WINNER);
+            }
+        }
         for t in 0..2 {
             let fl = self.flags[t];
-            match fl.state {
-                FLAG_HELD => {
-                    let c = fl.carrier as usize;
-                    let at = self.fighters[c].body.pos;
-                    self.flags[t].pos = at;
-                    let own = t ^ 1;
-                    // Riding, the hull on the base's ring is the carrier there.
-                    let there = touches(at, bases[own])
-                        || self.fighters[c]
-                            .riding()
-                            .is_some_and(|(i, _)| self.vehicles[i].touches(bases[own], 0.0, FLAG_RISE));
-                    if self.flags[own].state == FLAG_HOME && there {
-                        self.fighters[c].flag = false;
-                        self.flags[t] = Flag {
-                            pos: bases[t],
-                            ..Flag::default()
-                        };
-                        self.flag_event(3, c as u8, t, bases[own]);
-                        self.score[own] += 1;
-                    }
-                }
-                FLAG_DOWN => {
-                    if fl.flying {
-                        self.fly_flag(t);
-                    }
-                    let fl = self.flags[t];
-                    // Out of the world, home.
-                    if fl.pos.y < self.map.void {
-                        self.flag_home(t, NO_WINNER);
-                        continue;
-                    }
-                    let left = fl.home_in.saturating_sub(1);
-                    self.flags[t].home_in = left;
-                    if left == 0 {
-                        self.flag_home(t, NO_WINNER);
-                    }
-                }
-                _ => {}
+            if fl.state != FLAG_HELD {
+                continue;
+            }
+            let c = fl.carrier as usize;
+            let at = self.fighters[c].body.pos;
+            self.flags[t].pos = at;
+            let own = t ^ 1;
+            // Riding, the hull on the base's ring is the carrier there.
+            let there = touches(at, bases[own])
+                || self.fighters[c]
+                    .riding()
+                    .is_some_and(|(i, _)| self.vehicles[i].touches(bases[own], 0.0, FLAG_RISE));
+            if self.flags[own].state == FLAG_HOME && there {
+                self.fighters[c].flag = false;
+                self.flags[t] = Flag {
+                    pos: bases[t],
+                    ..Flag::default()
+                };
+                self.flag_event(3, c as u8, t, bases[own]);
+                self.score[own] += 1;
             }
         }
     }
